@@ -4,11 +4,18 @@ import { getApiErrorDetails } from "@/lib/http";
 import { isTurnstileEnabled } from "@/lib/turnstile";
 import { isValidEmail } from "@/lib/validation";
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Loader2, ArrowLeft, Mail } from "lucide-react";
 import TurnstileWidget from "@/components/TurnstileWidget";
 
 const ForgotPassword = () => {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const isFromAdmin =
+    searchParams.get("from") === "admin" ||
+    (location.state as { from?: string } | null)?.from === "/admin/login";
+  const backTo = isFromAdmin ? "/admin/login" : "/login";
+  const backLabel = isFromAdmin ? "Kembali ke Login Admin" : "Kembali ke Login";
   const [email, setEmail] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -67,8 +74,8 @@ const ForgotPassword = () => {
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
       <div className="bg-white p-8 rounded-2xl shadow-xl border border-slate-100 w-full max-w-md">
-        <Link to="/login" className="flex items-center gap-1 text-slate-400 text-sm hover:text-slate-600 mb-6 font-bold">
-          <ArrowLeft size={16} /> Kembali ke Login
+        <Link to={backTo} className="flex items-center gap-1 text-slate-400 text-sm hover:text-slate-600 mb-6 font-bold">
+          <ArrowLeft size={16} /> {backLabel}
         </Link>
 
         <div className="text-center mb-8">

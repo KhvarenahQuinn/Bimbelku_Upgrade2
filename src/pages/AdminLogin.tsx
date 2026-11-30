@@ -231,7 +231,7 @@ export default function AdminLogin() {
             </label>
 
             <div className="flex justify-end">
-              <Link to="/forgot-password" className="inline-flex min-h-9 items-center text-sm font-bold text-orange-700">
+              <Link to="/forgot-password?from=admin" state={{ from: "/admin/login" }} className="inline-flex min-h-9 items-center text-sm font-bold text-orange-700">
                 Lupa kata sandi?
               </Link>
             </div>

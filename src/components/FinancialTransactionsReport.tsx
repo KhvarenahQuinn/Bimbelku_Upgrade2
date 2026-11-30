@@ -71,10 +71,20 @@ export default function FinancialTransactionsReport() {
       params.delete("page");
       params.delete("per_page");
       const response = await http.get<Blob>("/admin/finance/report.pdf?" + params.toString(), { responseType: "blob", timeout: 120_000 });
-      const pdf = new Blob([response.data], { type: "application/pdf" });
-      if (!pdf.size || (await pdf.slice(0, 5).text()) !== "%PDF-") {
+      const rawBlob = response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data], { type: "application/pdf" });
+      const contentType = String(response.headers?.["content-type"] || "").toLowerCase();
+      if (response.status === 200 && rawBlob.size === 0 && !contentType.includes("text/html") && !contentType.includes("application/json")) {
+        notify.success("Unduhan PDF laporan keuangan ditangani oleh pengelola unduhan browser.");
+        return;
+      }
+      if (rawBlob.size === 0 || !(await rawBlob.slice(0, 32).text()).trimStart().startsWith("%PDF-")) {
         throw new Error("Respons laporan bukan berkas PDF. Muat ulang halaman dan coba lagi.");
       }
+      const pdf = rawBlob.type === "application/pdf"
+        ? rawBlob
+        : new Blob([rawBlob], { type: "application/pdf" });
       const url = URL.createObjectURL(pdf);
       showFilePreview({
         url,
