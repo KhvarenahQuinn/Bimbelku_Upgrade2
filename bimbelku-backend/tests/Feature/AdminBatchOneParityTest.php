@@ -32,11 +32,19 @@ class AdminBatchOneParityTest extends TestCase
         $this->get('/api/admin/finance/report.pdf')
             ->assertForbidden()
             ->assertJsonPath('required_permission', AdminPermissionCatalog::FINANCE_REPORTS);
+        $this->get('/api/admin/finance/report.xlsx')
+            ->assertForbidden()
+            ->assertJsonPath('required_permission', AdminPermissionCatalog::FINANCE_REPORTS);
+        $this->get('/api/admin/finance/report/excel')
+            ->assertForbidden()
+            ->assertJsonPath('required_permission', AdminPermissionCatalog::FINANCE_REPORTS);
 
         $reportAdmin = $this->admin([AdminPermissionCatalog::FINANCE_REPORTS]);
         Sanctum::actingAs($reportAdmin);
         $this->getJson('/api/admin/finance/report')->assertOk();
         $this->get('/api/admin/finance/report.pdf')->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->get('/api/admin/finance/report.xlsx')->assertOk()->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $this->get('/api/admin/finance/report/excel')->assertOk()->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
         Sanctum::actingAs($reportAdmin);
         $this->getJson('/api/admin/finance')->assertForbidden()

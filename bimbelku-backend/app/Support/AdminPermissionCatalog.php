@@ -113,7 +113,7 @@ class AdminPermissionCatalog
             '#^tutor-searches(?:/|$)#' => self::MATCHING_MANAGE,
             '#^(?:pending-payments|finance/payments|verify-payment|orders|payment-settings)(?:/|$)#' => self::FINANCE_PAYMENTS,
             '#^(?:finance/refunds|refunds)(?:/|$)#' => self::FINANCE_REFUNDS,
-            '#^finance/report(?:\.pdf)?$#' => self::FINANCE_REPORTS,
+            '#^finance/report(?:\.(?:pdf|xlsx)|/excel)?$#' => self::FINANCE_REPORTS,
             '#^(?:finance|payout|commission-setting)(?:/|$)#' => self::FINANCE_PAYOUTS,
             '#^(?:pending-teachers|history-teachers|verify-teacher|teachers/.+/(?:verification-stage|schedule))(?:/|$)#' => self::TEACHERS_MANAGE,
             '#^(?:users|accounts)(?:/|$)#' => self::USERS_MANAGE,

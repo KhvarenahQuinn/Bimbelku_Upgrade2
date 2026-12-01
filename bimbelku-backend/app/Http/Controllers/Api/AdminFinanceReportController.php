@@ -10,6 +10,8 @@ use App\Models\Order;
 use App\Models\PaymentSubmission;
 use App\Models\Payout;
 use App\Models\Refund;
+use App\Support\SimpleXlsxExporter;
+use Carbon\Carbon;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,6 +21,71 @@ use Illuminate\Validation\Rule;
 
 class AdminFinanceReportController extends Controller
 {
+    private const EVENT_TYPE_LABELS = [
+        'wallet_credited' => 'Saldo BimbelKu masuk',
+        'wallet_debited' => 'Pemakaian Saldo BimbelKu',
+        'order_paid' => 'Pembayaran pesanan',
+        'payment_received' => 'Pembayaran diterima',
+        'external_payment_received' => 'Pembayaran transfer diterima',
+        'overpayment_wallet_credit' => 'Kelebihan bayar ke Saldo BimbelKu',
+        'expired_partial_wallet_credit' => 'Dana sebagian ke Saldo BimbelKu',
+        'booking_settled' => 'Penyelesaian sesi',
+        'refund_queued' => 'Refund dijadwalkan',
+        'refund_paid' => 'Refund dicairkan',
+        'refund_wallet_credited' => 'Refund ke Saldo BimbelKu',
+        'refund_session_adjusted' => 'Penyesuaian refund sesi',
+        'payout_completed' => 'Pencairan tutor selesai',
+        'payout_reversed' => 'Pencairan tutor dikembalikan',
+    ];
+
+    private const ACCOUNT_CODE_LABELS = [
+        'customer_funds' => 'Dana transaksi murid',
+        'customer_wallet_liability' => 'Liabilitas Saldo BimbelKu',
+        'customer_payment_deposits' => 'Titipan pembayaran murid',
+        'platform_cash' => 'Kas platform',
+        'platform_revenue' => 'Pendapatan platform',
+        'tutor_payable' => 'Hak tutor tersisa',
+        'tutor_receivable' => 'Piutang tutor',
+        'refunds_payable' => 'Kewajiban refund',
+        'tax_payable' => 'Utang pajak',
+        'gateway_clearing' => 'Dana transit Xendit',
+    ];
+
+    private const INDONESIAN_MONTHS = [
+        1 => 'Jan',
+        2 => 'Feb',
+        3 => 'Mar',
+        4 => 'Apr',
+        5 => 'Mei',
+        6 => 'Jun',
+        7 => 'Jul',
+        8 => 'Agu',
+        9 => 'Sep',
+        10 => 'Okt',
+        11 => 'Nov',
+        12 => 'Des',
+    ];
+
+    public static function eventTypeLabel(?string $eventType): string
+    {
+        $key = trim((string) $eventType);
+        if ($key === '') {
+            return 'Semua jenis transaksi';
+        }
+
+        return self::EVENT_TYPE_LABELS[$key] ?? ucfirst(str_replace('_', ' ', $key));
+    }
+
+    public static function accountCodeLabel(?string $accountCode): string
+    {
+        $key = trim((string) $accountCode);
+        if ($key === '') {
+            return 'Semua akun buku besar';
+        }
+
+        return self::ACCOUNT_CODE_LABELS[$key] ?? ucfirst(str_replace('_', ' ', $key));
+    }
+
     public function index(Request $request)
     {
         $filters = $this->filters($request);
@@ -30,11 +97,27 @@ class AdminFinanceReportController extends Controller
             ->withQueryString();
         $this->decorateRows($rows->getCollection());
 
+        $eventTypes = FinancialJournal::query()->distinct()->orderBy('event_type')->pluck('event_type')->values();
+        $accountCodes = FinancialLedgerEntry::query()->distinct()->orderBy('account_code')->pluck('account_code')->values();
+
+        $eventTypeLabels = self::EVENT_TYPE_LABELS;
+        foreach ($eventTypes as $code) {
+            $eventTypeLabels[(string) $code] = self::eventTypeLabel((string) $code);
+        }
+
+        $accountCodeLabels = self::ACCOUNT_CODE_LABELS;
+        foreach ($accountCodes as $code) {
+            $accountCodeLabels[(string) $code] = self::accountCodeLabel((string) $code);
+        }
+
         return response()->json([
             'summary' => $this->summary($filters),
+            'filtered_summary' => $this->filteredSummary($filters),
             'filters' => $filters,
-            'event_types' => FinancialJournal::query()->distinct()->orderBy('event_type')->pluck('event_type')->values(),
-            'account_codes' => FinancialLedgerEntry::query()->distinct()->orderBy('account_code')->pluck('account_code')->values(),
+            'event_types' => $eventTypes,
+            'account_codes' => $accountCodes,
+            'event_type_labels' => $eventTypeLabels,
+            'account_code_labels' => $accountCodeLabels,
             'data' => $rows->items(),
             'meta' => [
                 'current_page' => $rows->currentPage(),
@@ -58,6 +141,10 @@ class AdminFinanceReportController extends Controller
             ->get();
         $this->decorateRows($rows);
 
+        $summary = $this->summary($filters);
+        $filteredSummary = $this->filteredSummary($filters);
+        $generatedAt = now()->timezone('Asia/Jakarta');
+
         $options = new Options;
         $options->set('isRemoteEnabled', false);
         $options->set('isPhpEnabled', false);
@@ -65,13 +152,15 @@ class AdminFinanceReportController extends Controller
         $dompdf->setPaper('A4', 'landscape');
         $dompdf->loadHtml(view('reports.finance', [
             'rows' => $rows,
-            'summary' => $this->summary($filters),
+            'summary' => $summary,
+            'filteredSummary' => $filteredSummary,
             'filters' => $filters,
-            'generatedAt' => now(),
+            'filterLabels' => $this->filterLabels($filters),
+            'generatedAt' => $generatedAt,
         ])->render());
         $dompdf->render();
 
-        $filename = 'laporan-keuangan-bimbelku-'.now()->format('Ymd-His').'.pdf';
+        $filename = 'laporan-keuangan-bimbelku-'.$generatedAt->format('Ymd-His').'.pdf';
 
         return response($dompdf->output(), 200, [
             'Content-Type' => 'application/pdf',
@@ -81,10 +170,178 @@ class AdminFinanceReportController extends Controller
         ]);
     }
 
+    public function excel(Request $request)
+    {
+        $filters = $this->filters($request);
+        $rows = $this->query($filters)
+            ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
+            ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
+            ->limit(2000)
+            ->get();
+        $this->decorateRows($rows);
+
+        $summary = $this->summary($filters);
+        $filteredSummary = $this->filteredSummary($filters);
+        $filterLabels = $this->filterLabels($filters);
+        $generatedAt = now()->timezone('Asia/Jakarta');
+
+        $subtitle = sprintf(
+            'Dibuat %s WIB | Periode: %s | Jenis: %s | Akun: %s',
+            $generatedAt->format('d M Y H:i'),
+            $filterLabels['period'],
+            $filterLabels['event_type'],
+            $filterLabels['account_code']
+        );
+
+        $labelCell = fn (string $label): array => [
+            'value' => $label,
+            'style' => SimpleXlsxExporter::STYLE_LABEL,
+        ];
+        $textValueCell = fn (string $value): array => [
+            'value' => $value,
+            'style' => SimpleXlsxExporter::STYLE_VALUE_TEXT,
+        ];
+        $countValueCell = fn (int $value): array => [
+            'value' => $value,
+            'style' => SimpleXlsxExporter::STYLE_VALUE_COUNT,
+        ];
+        $currencyValueCell = fn (float|int $value): array => [
+            'value' => $this->numericValue($value),
+            'style' => SimpleXlsxExporter::STYLE_VALUE_CURRENCY,
+        ];
+
+        $summaryRows = [
+            ['section' => 'Informasi ekspor'],
+            ['height' => 21, 'cells' => [$labelCell('Waktu dibuat'), $textValueCell($generatedAt->format('d M Y H:i').' WIB')]],
+            ['height' => 21, 'cells' => [$labelCell('Periode'), $textValueCell($filterLabels['period'])]],
+            ['height' => 21, 'cells' => [$labelCell('Jenis transaksi'), $textValueCell($filterLabels['event_type'])]],
+            ['height' => 21, 'cells' => [$labelCell('Akun buku besar'), $textValueCell($filterLabels['account_code'])]],
+            ['section' => 'Ringkasan hasil filter'],
+            ['height' => 21, 'cells' => [$labelCell('Jumlah jurnal'), $countValueCell((int) $filteredSummary['count'])]],
+            ['height' => 21, 'cells' => [$labelCell('Total nominal terfilter (Rp)'), $currencyValueCell($filteredSummary['total_amount'])]],
+            ['section' => 'Ringkasan periode (semua akun)'],
+            ['height' => 21, 'cells' => [$labelCell('Pembayaran diterima (Rp)'), $currencyValueCell($summary['payments_received'])]],
+            ['height' => 21, 'cells' => [$labelCell('Pendapatan platform (Rp)'), $currencyValueCell($summary['platform_revenue'])]],
+            ['height' => 21, 'cells' => [$labelCell('Refund selesai (Rp)'), $currencyValueCell($summary['refunds_completed'])]],
+            ['height' => 21, 'cells' => [$labelCell('Pencairan tutor (Rp)'), $currencyValueCell($summary['payouts_completed'])]],
+            ['height' => 21, 'cells' => [$labelCell('Hak tutor tersisa (Rp)'), $currencyValueCell($summary['tutor_payable_balance'])]],
+        ];
+
+        $journalHeaders = [
+            'No',
+            'Waktu',
+            'Kode jenis',
+            'Jenis transaksi',
+            'Referensi',
+            'Kanal pembayaran',
+            'Pengguna',
+            'Email pengguna',
+            'Referensi Xendit',
+            'Keterangan',
+            'UUID',
+            'Akun debit',
+            'Nominal debit (Rp)',
+            'Akun kredit',
+            'Nominal kredit (Rp)',
+            'Entri buku besar',
+        ];
+
+        $journalRows = [];
+        foreach ($rows->values() as $idx => $row) {
+            $debitEntries = $row->entries->where('side', 'debit');
+            $creditEntries = $row->entries->where('side', 'credit');
+
+            $debitAccounts = $debitEntries
+                ->map(fn ($entry) => (string) ($entry->account_label ?? self::accountCodeLabel((string) $entry->account_code)))
+                ->unique()
+                ->implode(', ');
+
+            $creditAccounts = $creditEntries
+                ->map(fn ($entry) => (string) ($entry->account_label ?? self::accountCodeLabel((string) $entry->account_code)))
+                ->unique()
+                ->implode(', ');
+
+            $totalDebit = round((float) ($row->total_debit ?? $debitEntries->sum('amount')), 2);
+            $totalCredit = round((float) $creditEntries->sum('amount'), 2);
+
+            $fullEntries = $row->entries
+                ->map(function ($entry): string {
+                    $side = $entry->side === 'debit' ? 'Debit' : 'Kredit';
+                    $label = (string) ($entry->account_label ?? self::accountCodeLabel((string) $entry->account_code));
+                    $formatted = number_format((float) $entry->amount, 0, ',', '.');
+
+                    return "{$side} · {$label} ({$entry->account_code}): Rp {$formatted}";
+                })
+                ->implode(' | ');
+
+            $xenditRefs = ! empty($row->external_references)
+                ? implode('; ', array_map(
+                    fn (array $ref): string => $ref['label'].': '.$ref['value'],
+                    $row->external_references
+                ))
+                : 'Tidak ada referensi';
+
+            $referenceText = $row->reference_label
+                ?: ($row->reference_id
+                    ? (class_basename((string) $row->reference_type) ?: 'Referensi').' #'.$row->reference_id
+                    : 'Tanpa referensi');
+
+            $journalRows[] = [
+                $idx + 1,
+                $row->occurred_at ? $row->occurred_at->timezone('Asia/Jakarta')->format('d/m/Y H:i').' WIB' : '-',
+                (string) $row->event_type,
+                (string) ($row->event_type_label ?? self::eventTypeLabel((string) $row->event_type)),
+                (string) $referenceText,
+                (string) ($row->payment_channel ?: 'Internal'),
+                (string) ($row->user_name ?: 'Sistem'),
+                (string) ($row->user_email ?: '-'),
+                $xenditRefs,
+                (string) $row->description,
+                (string) $row->uuid,
+                $debitAccounts !== '' ? $debitAccounts : '-',
+                $this->numericValue($totalDebit),
+                $creditAccounts !== '' ? $creditAccounts : '-',
+                $this->numericValue($totalCredit),
+                $fullEntries !== '' ? $fullEntries : '-',
+            ];
+        }
+
+        $xlsx = SimpleXlsxExporter::build([
+            [
+                'name' => 'Ringkasan',
+                'title' => 'Laporan keuangan BimbelKu',
+                'subtitle' => $subtitle,
+                'headers' => [],
+                'col_widths' => [1 => 36, 2 => 34],
+                'rows' => $summaryRows,
+            ],
+            [
+                'name' => 'Jurnal keuangan',
+                'title' => 'Jurnal keuangan BimbelKu',
+                'subtitle' => $subtitle,
+                'headers' => $journalHeaders,
+                'zebra' => true,
+                'wrap_cols' => [9, 10, 16],
+                'currency_cols' => [13, 15],
+                'rows' => $journalRows,
+            ],
+        ]);
+
+        $filename = 'laporan-keuangan-bimbelku-'.$generatedAt->format('Ymd-His').'.xlsx';
+
+        return response($xlsx, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     /**
-     * Tambahkan identitas pengguna dan referensi eksternal Xendit pada setiap
-     * baris jurnal. Nilai ini tidak disimpan di tabel jurnal agar hash ledger
-     * tetap stabil; pencocokan dilakukan saat laporan dibaca.
+     * Tambahkan identitas pengguna, label bahasa Indonesia, dan referensi
+     * eksternal Xendit pada setiap baris jurnal. Nilai ini tidak disimpan di
+     * tabel jurnal agar hash ledger tetap stabil; pencocokan dilakukan saat
+     * laporan dibaca.
      */
     private function decorateRows(Collection $rows): void
     {
@@ -150,11 +407,18 @@ class AdminFinanceReportController extends Controller
                 $label = ($type ?: 'Referensi').' #'.$row->reference_id;
             }
 
+            $row->setAttribute('event_type_label', self::eventTypeLabel((string) $row->event_type));
             $row->setAttribute('reference_label', $label);
             $row->setAttribute('user_name', $user?->name);
             $row->setAttribute('user_email', $user?->email);
             $row->setAttribute('external_references', $references);
             $row->setAttribute('payment_channel', $channel);
+
+            if ($row->relationLoaded('entries')) {
+                foreach ($row->entries as $entry) {
+                    $entry->setAttribute('account_label', self::accountCodeLabel((string) $entry->account_code));
+                }
+            }
         }
     }
 
@@ -204,7 +468,7 @@ class AdminFinanceReportController extends Controller
         ]);
     }
 
-    private function query(array $filters): Builder
+    private function filteredBaseQuery(array $filters): Builder
     {
         $query = FinancialJournal::query();
         if (filled($filters['event_type'] ?? null)) {
@@ -256,12 +520,81 @@ class AdminFinanceReportController extends Controller
             $query->whereDoesntHave('entries', fn (Builder $entries) => $entries->where('side', 'debit')->where('amount', '>', $filters['max_amount']));
         }
 
+        return $query;
+    }
+
+    private function query(array $filters): Builder
+    {
+        $query = $this->filteredBaseQuery($filters);
+
         return match ($filters['sort'] ?? 'newest') {
             'oldest' => $query->oldest('occurred_at')->oldest('id'),
             'amount_desc' => $query->withSum(['entries as sort_amount' => fn ($entry) => $entry->where('side', 'debit')], 'amount')->orderByDesc('sort_amount')->orderByDesc('id'),
             'amount_asc' => $query->withSum(['entries as sort_amount' => fn ($entry) => $entry->where('side', 'debit')], 'amount')->orderBy('sort_amount')->orderBy('id'),
             default => $query->latest('occurred_at')->latest('id'),
         };
+    }
+
+    /**
+     * @return array{count: int, total_amount: float}
+     */
+    private function filteredSummary(array $filters): array
+    {
+        $base = $this->filteredBaseQuery($filters);
+        $count = (int) (clone $base)->count();
+        $totalAmount = round((float) FinancialLedgerEntry::query()
+            ->where('side', 'debit')
+            ->whereIn('financial_journal_id', (clone $base)->select('financial_journals.id'))
+            ->sum('amount'), 2);
+
+        return [
+            'count' => $count,
+            'total_amount' => $totalAmount,
+        ];
+    }
+
+    /**
+     * @return array{period: string, event_type: string, account_code: string}
+     */
+    private function filterLabels(array $filters): array
+    {
+        $from = filled($filters['date_from'] ?? null) ? $this->formatDateId((string) $filters['date_from']) : null;
+        $to = filled($filters['date_to'] ?? null) ? $this->formatDateId((string) $filters['date_to']) : null;
+
+        if ($from && $to) {
+            $period = "{$from} s.d. {$to}";
+        } elseif ($from) {
+            $period = "Mulai {$from} s.d. hari ini";
+        } elseif ($to) {
+            $period = "Awal data s.d. {$to}";
+        } else {
+            $period = 'Semua periode';
+        }
+
+        return [
+            'period' => $period,
+            'event_type' => filled($filters['event_type'] ?? null)
+                ? self::eventTypeLabel((string) $filters['event_type'])
+                : 'Semua jenis transaksi',
+            'account_code' => filled($filters['account_code'] ?? null)
+                ? self::accountCodeLabel((string) $filters['account_code'])
+                : 'Semua akun buku besar',
+        ];
+    }
+
+    private function formatDateId(string $ymd): string
+    {
+        $date = Carbon::createFromFormat('Y-m-d', $ymd, 'Asia/Jakarta');
+        $month = self::INDONESIAN_MONTHS[(int) $date->month] ?? $date->format('M');
+
+        return $date->format('d').' '.$month.' '.$date->format('Y');
+    }
+
+    private function numericValue(float|int $amount): int|float
+    {
+        $rounded = round((float) $amount, 2);
+
+        return abs($rounded - round($rounded)) < 0.00001 ? (int) round($rounded) : $rounded;
     }
 
     private function summary(array $filters): array

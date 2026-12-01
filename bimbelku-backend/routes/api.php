@@ -357,6 +357,8 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::get('/finance/payments', [AdminFinanceOperationsController::class, 'payments']);
         Route::get('/finance/report', [AdminFinanceReportController::class, 'index']);
         Route::get('/finance/report.pdf', [AdminFinanceReportController::class, 'pdf']);
+        Route::get('/finance/report.xlsx', [AdminFinanceReportController::class, 'excel']);
+        Route::get('/finance/report/excel', [AdminFinanceReportController::class, 'excel']);
         Route::get('/finance/refunds', [AdminFinanceOperationsController::class, 'refunds']);
         Route::post('/verify-payment', [AdminController::class, 'verifyPayment'])
             ->middleware(['idempotency', 'finance.audit:payment_verification']);
