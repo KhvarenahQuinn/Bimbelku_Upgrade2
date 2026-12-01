@@ -190,6 +190,9 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::post('/student/refunds/{refund}/sync', [StudentRefundController::class, 'sync'])
             ->middleware('throttle:student-refund-sync');
         Route::get('/student/orders/{order}/wallet-quote', [CustomerWalletController::class, 'quote']);
+        Route::get('/student/orders/{order}/receipt', [OrderController::class, 'receipt'])
+            ->whereNumber('order')
+            ->middleware('throttle:student-order-receipt');
         Route::get('/student/classes', [StudentController::class, 'getMyClasses']);
         Route::get('/student/class-joins', [PrivateClassJoinController::class, 'mine']);
         Route::post('/student/class-joins', [PrivateClassJoinController::class, 'requestJoin'])->middleware('throttle:student-class-join-request');

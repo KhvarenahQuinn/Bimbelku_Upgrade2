@@ -213,6 +213,7 @@ class AppServiceProvider extends ServiceProvider
         $registerIsolatedLimiter('admin-teacher-replacement-review', 10, 'Keputusan penggantian guru dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['teacherReplacement']);
         $registerIsolatedLimiter('student-promotion-preview', 20, 'Pengecekan promo dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('student-promotion-claim', 10, 'Klaim promo dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['promotion']);
+        $registerIsolatedLimiter('student-order-receipt', 10, 'Kuitansi pembayaran diunduh terlalu sering. Tunggu :seconds detik lalu coba lagi.');
 
         // Existing package/payment buckets retained with their established API error codes.
         $registerIsolatedLimiter(

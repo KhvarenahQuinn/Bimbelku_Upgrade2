@@ -1,0 +1,281 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\LearningPackage;
+use App\Models\Order;
+use App\Models\PackagePlan;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class StudentOrderReceiptTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_student_can_download_pdf_receipt_for_paid_split_wallet_and_xendit_order(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-SPLIT-001',
+            'subtotal_amount' => 220000,
+            'discount_amount' => 20000,
+            'amount' => 200000,
+            'status' => 'paid',
+            'payment_provider' => 'wallet_plus_xendit',
+            'wallet_applied_amount' => 50000,
+            'external_received_amount' => 150000,
+            'gateway_payment_id' => 'pay-xendit-123',
+            'gateway_paid_at' => '2026-11-30 10:00:00',
+        ]);
+
+        Sanctum::actingAs($student);
+
+        $ordersResponse = $this->getJson('/api/orders')->assertOk();
+        $row = collect($ordersResponse->json('data'))->firstWhere('id', $order->id);
+        $this->assertNotNull($row);
+        $this->assertSame(150000.0, (float) $row['settled_external_amount']);
+        $this->assertSame(50000.0, (float) $row['wallet_applied_amount']);
+        $this->assertSame('pay-xendit-123', $row['payment_reference']);
+        $this->assertTrue((bool) $row['receipt_eligible']);
+        $this->assertSame('Online', $row['learning_mode']);
+        $this->assertSame('Saldo BimbelKu + Xendit', $row['payment_channel_label']);
+
+        $pdf = $this->get("/api/student/orders/{$order->id}/receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('x-content-type-options', 'nosniff');
+
+        $disposition = (string) $pdf->headers->get('Content-Disposition');
+        $this->assertStringContainsString('attachment;', $disposition);
+        $this->assertStringContainsString('Kuitansi-BimbelKu-ORD-SPLIT-001.pdf', $disposition);
+        $this->assertStringContainsString('no-store', (string) $pdf->headers->get('Cache-Control'));
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+    }
+
+    public function test_receipt_allowed_for_refund_pending_and_refunded_orders_with_status_stamps(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $refundPending = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-REFPEND-001',
+            'status' => 'refund_pending',
+            'payment_provider' => 'xendit',
+            'external_received_amount' => 90000,
+            'gateway_reference_id' => 'ref-xendit-pending',
+            'class_details_snapshot' => [
+                'subject' => '<script>alert(1)</script>Fisika',
+                'method' => 'offline',
+                'teacher_name' => 'Tutor Ani',
+            ],
+        ]);
+        $refunded = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-REFUNDED-001',
+            'status' => 'refunded',
+            'payment_provider' => 'xendit',
+            'external_received_amount' => 90000,
+            'gateway_reference_id' => 'ref-xendit-done',
+        ]);
+
+        Sanctum::actingAs($student);
+
+        $pendingPdf = $this->get("/api/student/orders/{$refundPending->id}/receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pendingPdf->getContent());
+
+        $refundedPdf = $this->get("/api/student/orders/{$refunded->id}/receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $refundedPdf->getContent());
+
+        $htmlPending = view('reports.payment-receipt', [
+            'order' => $refundPending,
+            'student' => $student,
+            'receipt' => [
+                'order_code' => 'ORD-REFPEND-001',
+                'subject' => '<script>alert(1)</script>Fisika',
+                'tutor_name' => 'Tutor Ani',
+                'package_name' => 'Paket Reguler',
+                'learning_mode' => 'Tatap Muka',
+                'order_kind' => 'package',
+                'amount' => 90000,
+                'subtotal_amount' => 100000,
+                'discount_amount' => 10000,
+                'wallet_applied_amount' => 0,
+                'settled_external_amount' => 90000,
+                'payment_channel_label' => 'Xendit (Pembayaran Otomatis)',
+                'payment_reference' => 'ref-xendit-pending',
+                'paid_at_wib_label' => '30 Nov 2026, 17:00 WIB',
+                'receipt_status_label' => 'PROSES REFUND',
+                'receipt_status_tone' => 'refund_pending',
+            ],
+            'generatedAt' => now(),
+        ])->render();
+
+        $this->assertStringContainsString('PROSES REFUND', $htmlPending);
+        $this->assertStringContainsString('Bukti Pembayaran Internal (Bukan Faktur Pajak)', $htmlPending);
+        $this->assertStringNotContainsString('<script>alert(1)</script>', $htmlPending);
+        $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;Fisika', $htmlPending);
+    }
+
+    public function test_wallet_only_zero_discount_and_legacy_paid_fallback_settlement_math(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $walletOnly = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-WALLET-ONLY',
+            'amount' => 100000,
+            'status' => 'paid',
+            'payment_provider' => 'bimbelku_wallet',
+            'wallet_applied_amount' => 100000,
+            'external_received_amount' => 0,
+        ]);
+        $freeOrder = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-FREE-100',
+            'amount' => 0,
+            'subtotal_amount' => 100000,
+            'discount_amount' => 100000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'wallet_applied_amount' => 0,
+            'external_received_amount' => 0,
+        ]);
+        $legacyPaid = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-LEGACY-MANUAL',
+            'amount' => 120000,
+            'status' => 'paid',
+            'payment_provider' => 'manual_transfer',
+            'wallet_applied_amount' => 20000,
+            'external_received_amount' => 0,
+        ]);
+
+        Sanctum::actingAs($student);
+
+        $items = collect($this->getJson('/api/orders')->assertOk()->json('data'))->keyBy('id');
+
+        $this->assertSame(0.0, (float) $items[$walletOnly->id]['settled_external_amount']);
+        $this->assertSame(0.0, (float) $items[$freeOrder->id]['settled_external_amount']);
+        $this->assertSame(100000.0, (float) $items[$legacyPaid->id]['settled_external_amount']);
+    }
+
+    public function test_cross_student_idor_demo_order_and_non_numeric_id_return_uniform_404(): void
+    {
+        $owner = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $attacker = User::factory()->create(['role' => 'student', 'status' => 'active']);
+
+        $foreignOrder = $this->createPackageOrder($owner, ['status' => 'paid']);
+        $demoOrder = $this->createPackageOrder($attacker, [
+            'order_id' => 'DEMO-RENEW-OLD-001',
+            'status' => 'paid',
+        ]);
+
+        Sanctum::actingAs($attacker);
+
+        $this->getJson("/api/student/orders/{$foreignOrder->id}/receipt")->assertNotFound();
+        $this->getJson("/api/student/orders/{$demoOrder->id}/receipt")->assertNotFound();
+        $this->getJson('/api/student/orders/abc/receipt')->assertNotFound();
+    }
+
+    public function test_unpaid_orders_return_409_conflict(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        Sanctum::actingAs($student);
+
+        foreach (['pending', 'submitted', 'cancelled', 'expired'] as $status) {
+            $order = $this->createPackageOrder($student, ['status' => $status]);
+            $this->getJson("/api/student/orders/{$order->id}/receipt")
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'receipt_not_eligible');
+        }
+    }
+
+    public function test_unauthenticated_returns_401_and_non_student_returns_403(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $teacher = User::factory()->create(['role' => 'teacher', 'status' => 'active']);
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, ['status' => 'paid']);
+
+        $this->getJson("/api/student/orders/{$order->id}/receipt")->assertUnauthorized();
+
+        Sanctum::actingAs($teacher);
+        $this->getJson("/api/student/orders/{$order->id}/receipt")->assertForbidden();
+
+        Sanctum::actingAs($admin);
+        $this->getJson("/api/student/orders/{$order->id}/receipt")->assertForbidden();
+    }
+
+    public function test_concurrent_receipt_generation_for_same_student_returns_429(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, ['status' => 'paid']);
+
+        Sanctum::actingAs($student);
+
+        $lock = Cache::lock('student-receipt:'.$student->id, 15);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->getJson("/api/student/orders/{$order->id}/receipt")
+                ->assertStatus(429)
+                ->assertJsonPath('error_code', 'student_receipt_in_progress');
+        } finally {
+            $lock->release();
+        }
+
+        $this->get("/api/student/orders/{$order->id}/receipt")->assertOk();
+    }
+
+    private function createPackageOrder(User $student, array $overrides = []): Order
+    {
+        $plan = PackagePlan::firstOrCreate(
+            ['slug' => 'receipt-test'],
+            [
+                'name' => 'Paket Reguler',
+                'session_count' => 1,
+                'validity_days' => 30,
+                'maximum_subjects' => 1,
+                'is_active' => true,
+            ]
+        );
+        $package = LearningPackage::create([
+            'student_id' => $student->id,
+            'package_plan_id' => $plan->id,
+            'package_code' => 'PKG-RCPT-'.Str::uuid(),
+            'education_level' => 'SMP',
+            'learning_mode' => 'online',
+            'duration_hours' => 2,
+            'total_sessions' => 1,
+            'subtotal_amount' => 100000,
+            'total_amount' => 90000,
+            'status' => 'awaiting_payment',
+            'payment_due_at' => now()->addHour(),
+        ]);
+
+        $order = new Order;
+        $order->forceFill(array_merge([
+            'user_id' => $student->id,
+            'learning_package_id' => $package->id,
+            'order_id' => 'ORD-TEST-'.Str::upper(Str::random(6)),
+            'amount' => 90000,
+            'subtotal_amount' => 100000,
+            'discount_amount' => 10000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'wallet_applied_amount' => 0,
+            'wallet_reserved_amount' => 0,
+            'external_received_amount' => 90000,
+            'class_details_snapshot' => [
+                'subject' => 'Matematika',
+                'method' => 'online',
+                'teacher_name' => 'Tutor Budi',
+                'duration_hours' => 2,
+            ],
+        ], $overrides));
+        $order->save();
+
+        return $order;
+    }
+}

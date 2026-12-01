@@ -22,7 +22,10 @@ use App\Services\ScheduleReleaseService;
 use App\Services\UploadSecurityService;
 use App\Services\XenditPaymentService;
 use App\Support\RefundStatusPresenter;
+use Dompdf\Dompdf;
+use Dompdf\Options;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -30,6 +33,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class OrderController extends Controller
 {
+    private const RECEIPT_ELIGIBLE_STATUSES = ['paid', 'refund_pending', 'refunded'];
     public function pay(
         Request $request,
         int $id,
@@ -355,6 +359,7 @@ class OrderController extends Controller
             $orderKind = $isCheapClass ? 'cheap_class' : 'package';
             $cheapEnrollment = $order->cheapClassEnrollment;
             $cheapClass = $cheapEnrollment?->cheapClass;
+            $presentation = $this->buildReceiptPresentation($order);
             $refundPayload = null;
             if ($order->refund) {
                 $breakdown = $order->refund->tenderBreakdown();
@@ -371,6 +376,8 @@ class OrderController extends Controller
                 'status' => $order->status,
                 'created_at' => $order->created_at,
                 'verified_at' => $order->verified_at,
+                'gateway_paid_at' => $order->gateway_paid_at,
+                'paid_at' => $presentation['paid_at'],
                 'payment_proof_url' => $order->payment_proof_url,
                 'subject' => $details['subject'] ?? '-',
                 'tutor_name' => $details['teacher_name'] ?? '-',
@@ -379,6 +386,7 @@ class OrderController extends Controller
                         ? 'Kelas Kelompok'
                         : 'Paket Belajar'
                 ),
+                'learning_mode' => $presentation['learning_mode'],
                 'schedule' => $details['start_at'] ?? null,
                 'payment_due_at' => $order->learningPackage?->payment_due_at ?? $order->cheapClassEnrollment?->seat_expires_at,
                 'booking_id' => $order->booking_id,
@@ -386,14 +394,19 @@ class OrderController extends Controller
                 'renewal_of_id' => $order->learningPackage?->renewal_of_id,
                 'package_name' => $order->learningPackage?->plan?->name,
                 'order_kind' => $orderKind,
-                'duration_hours' => (int) ($details['duration_hours'] ?? $order->learningPackage?->duration_hours ?? 1),
-                'total_learning_hours' => (int) ($details['total_learning_hours'] ?? 0),
+                'duration_hours' => $presentation['duration_hours'],
+                'total_learning_hours' => $presentation['total_learning_hours'],
                 'subtotal_amount' => $order->subtotal_amount,
                 'discount_amount' => $order->discount_amount,
                 'wallet_reserved_amount' => (float) $order->wallet_reserved_amount,
-                'wallet_applied_amount' => (float) $order->wallet_applied_amount,
+                'wallet_applied_amount' => $presentation['wallet_applied_amount'],
                 'external_payment_amount' => round(max(0, (float) $order->amount - (float) $order->wallet_reserved_amount - (float) $order->wallet_applied_amount - (float) $order->external_received_amount), 2),
+                'external_received_amount' => $presentation['external_received_amount'],
+                'settled_external_amount' => $presentation['settled_external_amount'],
                 'payment_provider' => $order->payment_provider,
+                'payment_channel_label' => $presentation['payment_channel_label'],
+                'payment_reference' => $presentation['payment_reference'],
+                'receipt_eligible' => $presentation['receipt_eligible'],
                 'gateway_status' => $order->gateway_status,
                 'gateway_session_id' => $order->gateway_session_id,
                 'gateway_expires_at' => $order->gateway_expires_at,
@@ -406,6 +419,153 @@ class OrderController extends Controller
         });
 
         return response()->json($orders);
+    }
+
+    public function receipt(Request $request, int $order)
+    {
+        $record = Order::query()
+            ->whereKey($order)
+            ->where('user_id', $request->user()->id)
+            ->where(function ($query) {
+                $query->whereNull('order_id')
+                    ->orWhere('order_id', 'not like', 'DEMO-RENEW-OLD-%');
+            })
+            ->with(['user:id,name,email', 'learningPackage.plan', 'cheapClassEnrollment.cheapClass', 'refund'])
+            ->firstOrFail();
+
+        if (! in_array((string) $record->status, self::RECEIPT_ELIGIBLE_STATUSES, true)) {
+            return response()->json([
+                'message' => 'Kuitansi hanya tersedia untuk transaksi yang sudah dibayar atau diselesaikan.',
+                'error_code' => 'receipt_not_eligible',
+            ], 409);
+        }
+
+        $lock = Cache::lock('student-receipt:'.$request->user()->id, 15);
+        if (! $lock->get()) {
+            return response()->json([
+                'message' => 'Pembuatan kuitansi PDF sebelumnya masih berjalan. Tunggu beberapa detik lalu coba lagi.',
+                'error_code' => 'student_receipt_in_progress',
+            ], 429);
+        }
+
+        try {
+            $receipt = $this->buildReceiptPresentation($record);
+            $generatedAt = now()->timezone('Asia/Jakarta');
+
+            $options = new Options;
+            $options->set('isRemoteEnabled', false);
+            $options->set('isPhpEnabled', false);
+            $dompdf = new Dompdf($options);
+            $dompdf->setPaper('A4', 'portrait');
+            $dompdf->loadHtml(view('reports.payment-receipt', [
+                'order' => $record,
+                'student' => $record->user,
+                'receipt' => $receipt,
+                'generatedAt' => $generatedAt,
+            ])->render());
+            $dompdf->render();
+
+            $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '', (string) $receipt['order_code']);
+            if (! is_string($safeCode) || $safeCode === '') {
+                $safeCode = 'order-'.$record->id;
+            }
+            $filename = 'Kuitansi-BimbelKu-'.$safeCode.'.pdf';
+
+            return response($dompdf->output(), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+                'Cache-Control' => 'private, no-store, max-age=0',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Satu sumber kebenaran nominal & metadata kuitansi untuk modal detail dan PDF.
+     */
+    private function buildReceiptPresentation(Order $order): array
+    {
+        $details = is_array($order->class_details_snapshot)
+            ? $order->class_details_snapshot
+            : (json_decode((string) $order->class_details_snapshot, true) ?: []);
+        $isCheapClass = $order->cheap_class_enrollment_id !== null;
+        $orderKind = $isCheapClass ? 'cheap_class' : ($order->learning_package_id ? 'package' : 'booking');
+
+        $rawMode = $details['method'] ?? $order->learningPackage?->learning_mode ?? ($isCheapClass ? 'online' : null);
+        $learningMode = match (strtolower(trim((string) $rawMode))) {
+            'offline', 'tatap_muka', 'tatap muka' => 'Tatap Muka',
+            default => 'Online',
+        };
+
+        $receiptEligible = in_array((string) $order->status, self::RECEIPT_ELIGIBLE_STATUSES, true);
+        $amount = round((float) $order->amount, 2);
+        $subtotalAmount = round((float) ($order->subtotal_amount ?? $amount), 2);
+        $discountAmount = round((float) ($order->discount_amount ?? 0), 2);
+        $walletAppliedAmount = round(max(0, (float) $order->wallet_applied_amount), 2);
+        $externalReceivedAmount = round(max(0, (float) $order->external_received_amount), 2);
+
+        $settledExternalAmount = $externalReceivedAmount > 0
+            ? $externalReceivedAmount
+            : (($receiptEligible && $amount > 0 && $order->payment_provider !== 'bimbelku_wallet')
+                ? round(max(0, $amount - $walletAppliedAmount), 2)
+                : 0.0);
+
+        $paymentChannelLabel = match ($order->payment_provider) {
+            'bimbelku_wallet' => 'Saldo BimbelKu',
+            'xendit' => 'Xendit (Pembayaran Otomatis)',
+            'wallet_plus_xendit' => 'Saldo BimbelKu + Xendit',
+            'manual_transfer' => 'Transfer Manual',
+            'wallet_plus_manual_transfer' => 'Saldo BimbelKu + Transfer Manual',
+            default => $walletAppliedAmount > 0 && $settledExternalAmount <= 0 ? 'Saldo BimbelKu' : 'Pembayaran BimbelKu',
+        };
+
+        $paymentReference = collect([
+            $order->gateway_payment_id,
+            $order->gateway_reference_id,
+            $order->xendit_payment_request_id,
+            $order->gateway_payment_request_id,
+        ])->first(fn ($value) => filled($value));
+
+        $paidAtRaw = $receiptEligible
+            ? ($order->gateway_paid_at ?? $order->verified_at ?? $order->payment_submitted_at ?? $order->created_at)
+            : null;
+        $paidAtWib = $paidAtRaw ? Carbon::parse($paidAtRaw)->timezone('Asia/Jakarta') : null;
+
+        $statusStamp = match ((string) $order->status) {
+            'paid' => ['label' => 'LUNAS', 'tone' => 'paid'],
+            'refund_pending' => ['label' => 'PROSES REFUND', 'tone' => 'refund_pending'],
+            'refunded' => ['label' => 'DANA DIKEMBALIKAN', 'tone' => 'refunded'],
+            default => ['label' => strtoupper((string) $order->status), 'tone' => 'other'],
+        };
+
+        return [
+            'order_code' => $order->order_id ?: 'ORD-'.$order->id,
+            'subject' => trim((string) ($details['subject'] ?? '')) ?: 'Kelas BimbelKu',
+            'tutor_name' => trim((string) ($details['teacher_name'] ?? '')) ?: '-',
+            'package_name' => $order->learningPackage?->plan?->name
+                ?? ($details['package_name'] ?? ($isCheapClass ? ($order->cheapClassEnrollment?->cheapClass?->title ?? 'Kelas Bersama') : null)),
+            'learning_mode' => $learningMode,
+            'order_kind' => $orderKind,
+            'amount' => $amount,
+            'subtotal_amount' => $subtotalAmount,
+            'discount_amount' => $discountAmount,
+            'wallet_applied_amount' => $walletAppliedAmount,
+            'external_received_amount' => $externalReceivedAmount,
+            'settled_external_amount' => $settledExternalAmount,
+            'payment_provider' => $order->payment_provider,
+            'payment_channel_label' => $paymentChannelLabel,
+            'payment_reference' => $paymentReference ? (string) $paymentReference : null,
+            'paid_at' => $paidAtWib?->toIso8601String(),
+            'paid_at_wib_label' => $paidAtWib ? $paidAtWib->format('d M Y, H:i').' WIB' : null,
+            'receipt_eligible' => $receiptEligible,
+            'receipt_status_label' => $statusStamp['label'],
+            'receipt_status_tone' => $statusStamp['tone'],
+            'duration_hours' => (int) ($details['duration_hours'] ?? $order->learningPackage?->duration_hours ?? 1),
+            'total_learning_hours' => (int) ($details['total_learning_hours'] ?? 0),
+            'schedule' => $details['start_at'] ?? null,
+        ];
     }
 
     private function payCheapClass(Request $request, Order $order, array $validated, CheapClassService $cheapClassService, PaymentReconciliationService $reconciliation, UploadSecurityService $uploads)
