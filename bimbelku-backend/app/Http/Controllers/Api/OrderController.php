@@ -9,6 +9,7 @@ use App\Models\Notification;
 use App\Models\Order;
 use App\Models\PackageRenewal;
 use App\Models\PackageSession;
+use App\Models\PaymentGatewayEvent;
 use App\Models\PaymentSetting;
 use App\Models\User;
 use App\Services\CheapClassService;
@@ -22,10 +23,12 @@ use App\Services\ScheduleReleaseService;
 use App\Services\UploadSecurityService;
 use App\Services\XenditPaymentService;
 use App\Support\RefundStatusPresenter;
+use App\Support\XenditPaymentChannel;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -351,7 +354,11 @@ class OrderController extends Controller
             ->latest()
             ->paginate(20);
 
-        $orders->getCollection()->transform(function (Order $order) {
+        // Resolve the paid channel once for the whole page so the detail modal
+        // and the PDF show the same specific method without an N+1 lookup.
+        $xenditChannelCodes = $this->resolveXenditChannelCodes($orders->getCollection());
+
+        $orders->getCollection()->transform(function (Order $order) use ($xenditChannelCodes) {
             $details = is_array($order->class_details_snapshot)
                 ? $order->class_details_snapshot
                 : json_decode((string) $order->class_details_snapshot, true);
@@ -359,7 +366,7 @@ class OrderController extends Controller
             $orderKind = $isCheapClass ? 'cheap_class' : 'package';
             $cheapEnrollment = $order->cheapClassEnrollment;
             $cheapClass = $cheapEnrollment?->cheapClass;
-            $presentation = $this->buildReceiptPresentation($order);
+            $presentation = $this->buildReceiptPresentation($order, $xenditChannelCodes[$order->id] ?? null);
             $refundPayload = null;
             if ($order->refund) {
                 $breakdown = $order->refund->tenderBreakdown();
@@ -449,7 +456,10 @@ class OrderController extends Controller
         }
 
         try {
-            $receipt = $this->buildReceiptPresentation($record);
+            $receipt = $this->buildReceiptPresentation(
+                $record,
+                $this->resolveXenditChannelCodes(collect([$record]))[$record->id] ?? null
+            );
             $generatedAt = now()->timezone('Asia/Jakarta');
 
             $options = new Options;
@@ -483,9 +493,49 @@ class OrderController extends Controller
     }
 
     /**
+     * Kanal pembayaran yang benar-benar dipakai, dibaca dari payload gateway
+     * yang tersimpan. Satu query untuk satu halaman riwayat.
+     *
+     * @param  Collection<int, Order>  $orders
+     * @return array<int, string>
+     */
+    private function resolveXenditChannelCodes(Collection $orders): array
+    {
+        $orderIds = $orders
+            ->filter(fn (Order $order) => in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true))
+            ->pluck('id')
+            ->all();
+        if ($orderIds === []) {
+            return [];
+        }
+
+        $codes = [];
+        PaymentGatewayEvent::query()
+            ->whereIn('order_id', $orderIds)
+            ->where('provider', 'xendit')
+            // Only an accepted event proves how the money arrived. A failed or
+            // ignored attempt must not relabel a receipt.
+            ->where('status', 'processed')
+            ->orderByDesc('id')
+            ->get(['id', 'order_id', 'payload'])
+            ->each(function (PaymentGatewayEvent $event) use (&$codes) {
+                $orderId = (int) $event->order_id;
+                if (isset($codes[$orderId])) {
+                    return;
+                }
+                $code = XenditPaymentChannel::codeFromPayload(is_array($event->payload) ? $event->payload : null);
+                if ($code !== null) {
+                    $codes[$orderId] = $code;
+                }
+            });
+
+        return $codes;
+    }
+
+    /**
      * Satu sumber kebenaran nominal & metadata kuitansi untuk modal detail dan PDF.
      */
-    private function buildReceiptPresentation(Order $order): array
+    private function buildReceiptPresentation(Order $order, ?string $xenditChannelCode = null): array
     {
         $details = is_array($order->class_details_snapshot)
             ? $order->class_details_snapshot
@@ -514,7 +564,7 @@ class OrderController extends Controller
 
         $paymentChannelLabel = match ($order->payment_provider) {
             'bimbelku_wallet' => 'Saldo BimbelKu',
-            'xendit' => 'Xendit (Pembayaran Otomatis)',
+            'xendit' => XenditPaymentChannel::label($xenditChannelCode),
             'wallet_plus_xendit' => 'Saldo BimbelKu + Xendit',
             'manual_transfer' => 'Transfer Manual',
             'wallet_plus_manual_transfer' => 'Saldo BimbelKu + Transfer Manual',

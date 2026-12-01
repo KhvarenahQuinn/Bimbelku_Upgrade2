@@ -722,7 +722,7 @@ export default function TransactionHistory() {
                 <dd className="mt-1 font-black text-slate-900">{selectedOrder.tutor_name || "-"}</dd>
               </div>
               <div>
-                <dt className="font-bold text-slate-400">Kanal pembayaran</dt>
+                <dt className="font-bold text-slate-400">Metode pembayaran</dt>
                 <dd className="mt-1 font-black text-slate-900">{selectedOrder.payment_channel_label || "Pembayaran BimbelKu"}</dd>
               </div>
               <div>
@@ -751,7 +751,7 @@ export default function TransactionHistory() {
                   <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
                 </div>
                 <div className="flex justify-between gap-4 text-slate-600">
-                  <span>{isReceiptEligible(selectedOrder) ? "Pembayaran Xendit / Eksternal" : "Sisa tagihan eksternal"}</span>
+                  <span>{isReceiptEligible(selectedOrder) ? (selectedOrder.payment_provider === "xendit" ? "Pembayaran Xendit" : "Pembayaran via Xendit") : "Sisa tagihan eksternal"}</span>
                   <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
                 </div>
                 <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">

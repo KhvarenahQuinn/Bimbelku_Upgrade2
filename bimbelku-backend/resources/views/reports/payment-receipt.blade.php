@@ -90,7 +90,7 @@
       @endif
     </td>
     <td>
-      <span class="meta-label">Metode / Kanal Pembayaran</span>
+      <span class="meta-label">Metode pembayaran</span>
       <span class="meta-value">{{ $receipt['payment_channel_label'] }}</span>
     </td>
   </tr>
@@ -145,7 +145,7 @@
     </tr>
   @endif
   <tr class="summary-total">
-    <td>Total yang harus dibayar</td>
+    <td>Total tagihan</td>
     <td class="amount">Rp {{ number_format((float) $receipt['amount'], 0, ',', '.') }}</td>
   </tr>
   <tr>
@@ -153,7 +153,7 @@
     <td class="amount">Rp {{ number_format((float) $receipt['wallet_applied_amount'], 0, ',', '.') }}</td>
   </tr>
   <tr>
-    <td>Pembayaran via Xendit / Eksternal</td>
+    <td>{{ ($receipt['payment_provider'] ?? null) === 'xendit' ? 'Pembayaran Xendit' : 'Pembayaran via Xendit' }}</td>
     <td class="amount">Rp {{ number_format((float) $receipt['settled_external_amount'], 0, ',', '.') }}</td>
   </tr>
 </table>

@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\LearningPackage;
 use App\Models\Order;
 use App\Models\PackagePlan;
+use App\Models\PaymentGatewayEvent;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -117,8 +119,117 @@ class StudentOrderReceiptTest extends TestCase
 
         $this->assertStringContainsString('PROSES REFUND', $htmlPending);
         $this->assertStringContainsString('Bukti Pembayaran Internal (Bukan Faktur Pajak)', $htmlPending);
+        $this->assertStringContainsString('Total tagihan', $htmlPending);
+        $this->assertStringNotContainsString('Total yang harus dibayar', $htmlPending);
+        $this->assertStringContainsString('Metode pembayaran', $htmlPending);
+        $this->assertStringNotContainsString('Kanal Pembayaran', $htmlPending);
+        $this->assertStringContainsString('Pembayaran via Xendit', $htmlPending);
         $this->assertStringNotContainsString('<script>alert(1)</script>', $htmlPending);
         $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;Fisika', $htmlPending);
+    }
+
+    public function test_gateway_channel_resolves_specific_xendit_label_and_falls_back(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $cases = [
+            'ORD-CH-QRIS' => ['Xendit (QRIS)', ['payment_method' => ['type' => 'QR_CODE', 'channel_code' => 'QRIS']]],
+            'ORD-CH-BCA-VA' => ['Xendit (Virtual Account BCA)', ['payment_channel' => 'BCA_VIRTUAL_ACCOUNT']],
+            'ORD-CH-MANDIRI' => ['Xendit (Virtual Account Mandiri)', ['data' => ['payment_method' => ['virtual_account' => ['channel_code' => 'MANDIRI']]]]],
+            'ORD-CH-DANA' => ['Xendit (DANA)', ['payment_method' => ['type' => 'EWALLET', 'ewallet' => ['channel_code' => 'ID_DANA']]]],
+            // A newer failed attempt must not relabel an order it never paid.
+            'ORD-CH-STALE-ATTEMPT' => ['Xendit (Virtual Account BNI)', ['payment_channel' => 'BNI']],
+            // A provider code this app does not know must never leak raw to the student.
+            'ORD-CH-UNKNOWN' => ['Xendit (Pembayaran Otomatis)', ['gateway_channel' => 'TELKOMSEL_CASH_V9']],
+            'ORD-CH-NO-PAYLOAD' => ['Xendit (Pembayaran Otomatis)', null],
+        ];
+
+        $orders = [];
+        foreach ($cases as $code => [$expected, $payload]) {
+            $orders[$code] = $this->createPackageOrder($student, [
+                'order_id' => $code,
+                'status' => 'paid',
+                'payment_provider' => 'xendit',
+            ]);
+            if ($payload !== null) {
+                PaymentGatewayEvent::create([
+                    'provider' => 'xendit',
+                    'event_id' => 'xendit:test-channel-'.$code,
+                    'event_type' => 'payment_session.completed',
+                    'order_id' => $orders[$code]->id,
+                    'status' => 'processed',
+                    'payload' => $payload,
+                ]);
+            }
+        }
+        $walletOrder = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-CH-WALLET',
+            'status' => 'paid',
+            'payment_provider' => 'bimbelku_wallet',
+            'wallet_applied_amount' => 90000,
+            'external_received_amount' => 0,
+        ]);
+        // Same order, a later failed QRIS attempt sitting above the paid event.
+        PaymentGatewayEvent::create([
+            'provider' => 'xendit',
+            'event_id' => 'xendit:test-channel-stale-'.$orders['ORD-CH-STALE-ATTEMPT']->id,
+            'event_type' => 'payment_session.failed',
+            'order_id' => $orders['ORD-CH-STALE-ATTEMPT']->id,
+            'status' => 'failed',
+            'payload' => ['payment_method' => ['channel_code' => 'QRIS']],
+        ]);
+
+        Sanctum::actingAs($student);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $items = collect($this->getJson('/api/orders')->assertOk()->json('data'))->keyBy('id');
+        $eventQueries = collect(DB::getQueryLog())
+            ->filter(fn (array $query) => str_contains((string) $query['query'], 'payment_gateway_events'))
+            ->count();
+        DB::disableQueryLog();
+
+        foreach ($cases as $code => [$expected, $payload]) {
+            $this->assertSame($expected, $items[$orders[$code]->id]['payment_channel_label'], $code);
+        }
+        $this->assertSame('Saldo BimbelKu', $items[$walletOrder->id]['payment_channel_label']);
+        // The whole history page must resolve channels in one query, not per row.
+        $this->assertSame(1, $eventQueries);
+
+        $this->get("/api/student/orders/{$orders['ORD-CH-QRIS']->id}/receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+
+        $html = view('reports.payment-receipt', [
+            'order' => $orders['ORD-CH-QRIS'],
+            'student' => $student,
+            'receipt' => [
+                'order_code' => 'ORD-CH-QRIS',
+                'subject' => 'Matematika',
+                'tutor_name' => 'Tutor Budi',
+                'package_name' => 'Paket Reguler',
+                'learning_mode' => 'Online',
+                'order_kind' => 'package',
+                'amount' => 90000,
+                'subtotal_amount' => 90000,
+                'discount_amount' => 0,
+                'wallet_applied_amount' => 0,
+                'settled_external_amount' => 90000,
+                'payment_provider' => 'xendit',
+                'payment_channel_label' => 'Xendit (QRIS)',
+                'payment_reference' => 'pay-xendit-qris',
+                'paid_at_wib_label' => '30 Nov 2026, 17:00 WIB',
+                'receipt_status_label' => 'LUNAS',
+                'receipt_status_tone' => 'paid',
+            ],
+            'generatedAt' => now(),
+        ])->render();
+
+        $this->assertStringContainsString('Xendit (QRIS)', $html);
+        $this->assertStringContainsString('Metode pembayaran', $html);
+        $this->assertStringContainsString('Pembayaran Xendit', $html);
+        $this->assertStringNotContainsString('Pembayaran via Xendit', $html);
+        $this->assertStringContainsString('Total tagihan', $html);
+        $this->assertStringNotContainsString('Total yang harus dibayar', $html);
     }
 
     public function test_wallet_only_zero_discount_and_legacy_paid_fallback_settlement_math(): void
