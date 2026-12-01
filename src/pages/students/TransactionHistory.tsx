@@ -6,7 +6,10 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
+  Copy,
   CreditCard,
+  Download,
+  FileText,
   Loader2,
   Receipt,
   RefreshCw,
@@ -72,9 +75,12 @@ interface OrderItem {
   status: string;
   created_at: string;
   verified_at?: string;
+  gateway_paid_at?: string | null;
+  paid_at?: string | null;
   subject: string;
   tutor_name: string;
   type: string;
+  learning_mode?: string | null;
   schedule?: string;
   payment_proof_url?: string;
   payment_rejection_reason?: string;
@@ -89,7 +95,12 @@ interface OrderItem {
   wallet_reserved_amount?: number;
   wallet_applied_amount?: number;
   external_payment_amount?: number;
+  external_received_amount?: number;
+  settled_external_amount?: number;
   payment_provider?: string | null;
+  payment_channel_label?: string | null;
+  payment_reference?: string | null;
+  receipt_eligible?: boolean;
   enrollment_status?: string | null;
   cheap_class_status?: string | null;
   cheap_class_cancellation_reason?: string | null;
@@ -184,6 +195,54 @@ const orderKindLabel = (kind: OrderItem["order_kind"], renewalOfId?: number | nu
     ? "Paket Baru"
     : "Privat lama";
 
+const isReceiptEligible = (order: OrderItem) =>
+  order.receipt_eligible ?? ["paid", "refund_pending", "refunded"].includes(order.status);
+
+const walletAmountFor = (order: OrderItem) =>
+  Number(order.wallet_applied_amount || 0) + Number(order.wallet_reserved_amount || 0);
+
+const externalAmountFor = (order: OrderItem) => {
+  if (isReceiptEligible(order)) {
+    if (typeof order.settled_external_amount === "number") return order.settled_external_amount;
+    if (typeof order.external_received_amount === "number" && order.external_received_amount > 0) {
+      return order.external_received_amount;
+    }
+    if (order.payment_provider !== "bimbelku_wallet" && Number(order.amount || 0) > 0) {
+      return Math.max(0, Number(order.amount || 0) - Number(order.wallet_applied_amount || 0));
+    }
+    return 0;
+  }
+  return order.external_payment_amount ?? Math.max(0, Number(order.amount || 0) - walletAmountFor(order));
+};
+
+const parseDownloadFilename = (disposition: unknown, fallback: string) => {
+  if (typeof disposition !== "string") return fallback;
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ""));
+    } catch {
+      return fallback;
+    }
+  }
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+  return plainMatch?.[1]?.trim() || fallback;
+};
+
+const extractBlobErrorMessage = async (err: unknown, fallback: string) => {
+  if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await err.response.data.text()) as { message?: unknown };
+      if (typeof parsed?.message === "string" && parsed.message.trim()) {
+        return parsed.message;
+      }
+    } catch {
+      // Abaikan respons error non-JSON seperti 502 HTML.
+    }
+  }
+  return getApiError(err, fallback);
+};
+
 export default function TransactionHistory() {
   const navigate = useNavigate();
   const [orders, setOrders] = useState<OrderItem[]>([]);
@@ -198,6 +257,8 @@ export default function TransactionHistory() {
   const [refundAccountNumber, setRefundAccountNumber] = useState("");
   const [refundSubmitting, setRefundSubmitting] = useState<number | null>(null);
   const [refundChoice, setRefundChoice] = useState<{ refund: RefundItem; method: "bimbelku_balance" | "xendit_original" } | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
+  const [downloadingReceiptId, setDownloadingReceiptId] = useState<number | null>(null);
 
   useEffect(() => {
     void load();
@@ -257,6 +318,56 @@ export default function TransactionHistory() {
   };
 
   const handleRetry = () => { setError(null); void load(); };
+
+  const downloadReceipt = async (order: OrderItem) => {
+    if (downloadingReceiptId !== null) return;
+    setDownloadingReceiptId(order.id);
+    try {
+      const response = await http.get<Blob>(`/student/orders/${order.id}/receipt`, {
+        responseType: "blob",
+        timeout: 60_000,
+      });
+      const rawBlob =
+        response.data instanceof Blob
+          ? response.data
+          : new Blob([response.data], { type: "application/pdf" });
+      if (rawBlob.size <= 4 || !(await rawBlob.slice(0, 5).text()).startsWith("%PDF-")) {
+        throw new Error("Berkas kuitansi PDF tidak valid. Silakan coba lagi.");
+      }
+      const pdfBlob =
+        rawBlob.type === "application/pdf"
+          ? rawBlob
+          : new Blob([rawBlob], { type: "application/pdf" });
+      const fallbackName = `Kuitansi-BimbelKu-${String(order.order_id || order.id).replace(/[^A-Za-z0-9_-]/g, "")}.pdf`;
+      const filename = parseDownloadFilename(response.headers?.["content-disposition"], fallbackName);
+      const url = URL.createObjectURL(pdfBlob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify.success("Kuitansi pembayaran (PDF) berhasil diunduh.");
+    } catch (err: unknown) {
+      notify.error(
+        err instanceof Error && err.message.startsWith("Berkas kuitansi")
+          ? err.message
+          : await extractBlobErrorMessage(err, "Kuitansi PDF gagal diunduh."),
+      );
+    } finally {
+      setDownloadingReceiptId(null);
+    }
+  };
+
+  const copyReference = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      notify.success("Referensi pembayaran berhasil disalin.");
+    } catch {
+      notify.error("Gagal menyalin referensi pembayaran.");
+    }
+  };
 
   const confirmRefundChoice = async () => {
     if (!refundChoice || refundSubmitting !== null) return;
@@ -374,7 +485,18 @@ export default function TransactionHistory() {
                   <div className="flex min-w-0 gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Receipt /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{order.order_id}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">{orderKindLabel(order.order_kind, order.renewal_of_id)}</span></div><h2 className="mt-1 truncate text-lg font-black text-slate-900">{order.subject}</h2><p className="mt-1 text-sm text-slate-500">{order.tutor_name} · {order.type}</p></div></div>
                   <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end"><div><p className="text-left text-xl font-black text-slate-900 md:text-right">{rupiah(order.amount)}</p><p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400 md:justify-end"><CalendarDays size={12} />{new Date(order.created_at).toLocaleDateString("id-ID")}</p></div><span className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${status.className}`}><Icon size={14} />{status.label}</span></div>
                 </div>
-                {Boolean((order.wallet_reserved_amount || 0) + (order.wallet_applied_amount || 0)) && <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs"><div><p className="font-bold text-indigo-500">Saldo BimbelKu</p><p className="mt-1 font-black text-indigo-800">{rupiah((order.wallet_reserved_amount || 0) + (order.wallet_applied_amount || 0))}</p></div><div><p className="font-bold text-slate-500">Transfer eksternal</p><p className="mt-1 font-black text-slate-800">{rupiah(order.external_payment_amount ?? Math.max(0, order.amount - ((order.wallet_reserved_amount || 0) + (order.wallet_applied_amount || 0))) )}</p></div></div>}
+                {Boolean(walletAmountFor(order)) && (
+                  <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs">
+                    <div>
+                      <p className="font-bold text-indigo-500">Saldo BimbelKu</p>
+                      <p className="mt-1 font-black text-indigo-800">{rupiah(walletAmountFor(order))}</p>
+                    </div>
+                    <div>
+                      <p className="font-bold text-slate-500">{isReceiptEligible(order) ? "Xendit / Eksternal" : "Transfer eksternal"}</p>
+                      <p className="mt-1 font-black text-slate-800">{rupiah(externalAmountFor(order))}</p>
+                    </div>
+                  </div>
+                )}
                 {order.payment_rejection_reason && <div className="mt-4 rounded-xl border border-rose-100 bg-rose-50 p-3 text-xs leading-5 text-rose-700">Alasan admin: {order.payment_rejection_reason}</div>}
                 {showRefund && order.refund && (
                   <div className="mt-4 rounded-2xl border border-violet-100 bg-violet-50 p-4 text-sm text-violet-950">
@@ -514,6 +636,28 @@ export default function TransactionHistory() {
                       <CreditCard size={15} className="mr-2" />{order.status === "rejected" ? "Unggah ulang bukti" : "Bayar sekarang"}
                     </Button>
                   )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl"
+                    onClick={() => setSelectedOrder(order)}
+                  >
+                    <FileText size={15} className="mr-2" />Detail transaksi
+                  </Button>
+                  {isReceiptEligible(order) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-xl border-indigo-200 text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800"
+                      disabled={downloadingReceiptId !== null}
+                      onClick={() => void downloadReceipt(order)}
+                    >
+                      {downloadingReceiptId === order.id ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Download size={15} className="mr-2" />}
+                      Unduh Kuitansi (PDF)
+                    </Button>
+                  )}
                   {order.payment_proof_url && (
                     <Button
                       variant="outline"
@@ -540,6 +684,120 @@ export default function TransactionHistory() {
           </div>
         )}
       </div>
+      {selectedOrder && (
+        <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setSelectedOrder(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="order-detail-title" className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-[1.5rem] bg-white p-5 shadow-2xl sm:rounded-[2rem] sm:p-6" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{selectedOrder.order_id}</p>
+                <h2 id="order-detail-title" className="mt-1 text-xl font-black text-slate-950">Detail transaksi</h2>
+              </div>
+              <button type="button" aria-label="Tutup" onClick={() => setSelectedOrder(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${(statusInfo[selectedOrder.status] || statusInfo.pending).className}`}>
+                {(statusInfo[selectedOrder.status] || statusInfo.pending).label}
+              </span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
+                {orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}
+              </span>
+            </div>
+
+            <dl className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
+              <div>
+                <dt className="font-bold text-slate-400">Paket / Program</dt>
+                <dd className="mt-1 font-black text-slate-900">{selectedOrder.package_name || orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-400">Mata pelajaran</dt>
+                <dd className="mt-1 font-black text-slate-900">{selectedOrder.subject}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-400">Mode belajar</dt>
+                <dd className="mt-1 font-black text-slate-900">{selectedOrder.learning_mode || selectedOrder.type.split(" · ")[0] || "Online"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-400">Tutor</dt>
+                <dd className="mt-1 font-black text-slate-900">{selectedOrder.tutor_name || "-"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-400">Kanal pembayaran</dt>
+                <dd className="mt-1 font-black text-slate-900">{selectedOrder.payment_channel_label || "Pembayaran BimbelKu"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-400">Waktu pembayaran</dt>
+                <dd className="mt-1 font-black text-slate-900">{dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}</dd>
+              </div>
+            </dl>
+
+            <div className="mt-4 rounded-2xl border border-slate-200 p-4 text-xs">
+              <p className="font-black uppercase tracking-wider text-slate-400">Rincian pembayaran</p>
+              <div className="mt-3 space-y-2">
+                {Number(selectedOrder.discount_amount || 0) > 0 && (
+                  <>
+                    <div className="flex justify-between gap-4 text-slate-600">
+                      <span>Subtotal</span>
+                      <span className="font-bold text-slate-900">{rupiah(Number(selectedOrder.subtotal_amount || selectedOrder.amount))}</span>
+                    </div>
+                    <div className="flex justify-between gap-4 text-emerald-700">
+                      <span>Diskon promo</span>
+                      <span className="font-bold">- {rupiah(Number(selectedOrder.discount_amount || 0))}</span>
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-between gap-4 text-slate-600">
+                  <span>Saldo BimbelKu</span>
+                  <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
+                </div>
+                <div className="flex justify-between gap-4 text-slate-600">
+                  <span>{isReceiptEligible(selectedOrder) ? "Pembayaran Xendit / Eksternal" : "Sisa tagihan eksternal"}</span>
+                  <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
+                </div>
+                <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">
+                  <span>Total transaksi</span>
+                  <span>{rupiah(selectedOrder.amount)}</span>
+                </div>
+              </div>
+            </div>
+
+            {selectedOrder.payment_reference && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-400">Referensi pembayaran / Xendit</p>
+                  <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.payment_reference}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 rounded-xl"
+                  onClick={() => void copyReference(selectedOrder.payment_reference!)}
+                >
+                  <Copy size={14} className="mr-1.5" />Salin
+                </Button>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              {isReceiptEligible(selectedOrder) && (
+                <Button
+                  type="button"
+                  className="min-h-11 flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-700"
+                  disabled={downloadingReceiptId !== null}
+                  onClick={() => void downloadReceipt(selectedOrder)}
+                >
+                  {downloadingReceiptId === selectedOrder.id ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Download size={16} className="mr-2" />}
+                  Unduh Kuitansi (PDF)
+                </Button>
+              )}
+              <Button type="button" variant="outline" className="min-h-11 flex-1 rounded-xl" onClick={() => setSelectedOrder(null)}>
+                Tutup
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       {refundChoice && <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setRefundChoice(null)}><div role="dialog" aria-modal="true" aria-labelledby="refund-choice-title" className="w-full max-w-md rounded-[1.5rem] bg-white p-5 shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()}><h2 id="refund-choice-title" className="text-xl font-black text-slate-950">Konfirmasi tujuan refund</h2><p className="mt-3 text-sm leading-6 text-slate-600">{refundChoice.method === "bimbelku_balance" ? `Refund ${rupiah(refundChoice.refund.amount)} akan masuk ke Saldo BimbelKu dan dapat langsung dipakai untuk paket les berikutnya. Saldo tidak dapat ditarik kembali (non-cashable) ke rekening bank/e-wallet.` : `Bagian pembayaran eksternal akan dikembalikan ke metode pembayaran asal. Bagian yang dibayar dari Saldo BimbelKu tetap kembali ke saldo.`}</p><p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">Pastikan pilihanmu benar. Setelah pengembalian mulai diproses, tujuan tidak dapat diubah.</p><div className="mt-5 flex flex-col gap-2 sm:flex-row"><Button type="button" variant="outline" className="min-h-12 flex-1 rounded-xl" onClick={() => setRefundChoice(null)} disabled={refundSubmitting !== null}>Kembali</Button><Button type="button" className="min-h-12 flex-1 rounded-xl bg-indigo-600" onClick={() => void confirmRefundChoice()} disabled={refundSubmitting !== null}>{refundSubmitting !== null && <Loader2 size={16} className="mr-2 animate-spin" />}Konfirmasi tujuan</Button></div></div></div>}
       {refundBank && (
         <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setRefundBank(null)}>
