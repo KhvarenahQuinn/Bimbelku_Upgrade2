@@ -42,6 +42,8 @@ test("finance report path is distinct from payouts and admin profile is not dash
 
   assert.equal(permissions.permissionForAdminPath("/admin/finance/report"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
   assert.equal(permissions.permissionForAdminPath("/admin/finance/report.pdf"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
+  assert.equal(permissions.permissionForAdminPath("/admin/finance/report.xlsx"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
+  assert.equal(permissions.permissionForAdminPath("/admin/finance/report/excel"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
   assert.equal(permissions.canAdmin(payoutAdmin, permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS), false);
   assert.equal(permissions.canAdmin(reportAdmin, permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS), true);
   assert.equal(permissions.canAdmin(profileAdmin, "admin.profile"), true);

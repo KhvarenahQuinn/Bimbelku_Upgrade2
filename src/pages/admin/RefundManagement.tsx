@@ -92,6 +92,18 @@ const dateTime = (value?: string | null) => value
   ? new Date(value).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
   : "-";
 
+const GATEWAY_STATUS_LABELS: Record<string, string> = {
+  PENDING: "Menunggu Xendit",
+  SUBMITTING: "Sedang dikirim ke Xendit",
+  SUCCEEDED: "Berhasil",
+  FAILED: "Gagal diproses",
+  REJECTED: "Ditolak Xendit",
+  CANCELLED: "Dibatalkan",
+};
+
+const formatGatewayStatus = (status?: string | null) =>
+  status ? GATEWAY_STATUS_LABELS[status.toUpperCase()] || "Dalam proses" : null;
+
 export default function RefundManagement({ embedded = false }: { embedded?: boolean }) {
   const confirm = useConfirmDialog();
   const [data, setData] = useState<RefundResponse | null>(null);
@@ -243,14 +255,14 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
   };
 
   return (
-    <FinanceSectionFrame embedded={embedded} title="Refund & Saldo BimbelKu" subtitle="Refund otomatis dipantau sistem; admin menangani kegagalan dan refund manual">
+    <FinanceSectionFrame embedded={embedded} title="Refund" subtitle="Refund otomatis dipantau sistem. Admin menangani refund yang gagal atau diproses manual.">
       <div className="space-y-6 pb-16">
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
           <Metric icon={Clock3} label="Menunggu" value={String(data?.summary.pending_count || 0)} detail={rupiah(data?.summary.pending_amount || 0)} tone="amber" />
           <Metric icon={XCircle} label="Gagal" value={String(data?.summary.failed_count || 0)} detail="Perlu coba ulang atau pemeriksaan" tone="rose" />
           <Metric icon={Landmark} label="Transfer 30 hari" value={rupiah(data?.summary.bank_paid_30_days || 0)} detail="Hanya bagian yang semula dibayar lewat transfer" tone="emerald" />
-          <Metric icon={WalletCards} label="Kredit saldo 30 hari" value={rupiah(data?.summary.wallet_credited_30_days || 0)} detail="Termasuk pengembalian bagian saldo dari refund campuran" tone="indigo" />
-          <Metric icon={CreditCard} label="Total kewajiban saldo" value={rupiah(data?.summary.wallet_liability || 0)} detail="Saldo tersedia + saldo tertahan" tone="slate" />
+          <Metric icon={WalletCards} label="Masuk saldo 30 hari" value={rupiah(data?.summary.wallet_credited_30_days || 0)} detail="Termasuk pengembalian bagian saldo dari refund campuran" tone="indigo" />
+          <Metric icon={CreditCard} label="Total Saldo BimbelKu murid" value={rupiah(data?.summary.wallet_liability || 0)} detail="Saldo tersedia + saldo tertahan" tone="slate" />
           <Metric icon={CheckCircle2} label="Aturan nominal" value="Refund penuh" detail="Admin tidak dapat mengganti nominal atau tujuan" tone="rose" />
         </section>
 
@@ -261,7 +273,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
               <button type="button" onClick={() => setTab("history")} className={`min-h-10 rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Riwayat</button>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <label className="relative sm:w-72"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari invoice atau murid" className="h-11 rounded-xl pl-9" /></label>
+              <label className="relative sm:w-72"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari Invoice atau nama murid" className="h-11 rounded-xl pl-9" /></label>
               <Button variant="outline" onClick={() => void load()} disabled={loading} className="h-11 rounded-xl"><RefreshCw size={16} className={loading ? "mr-2 animate-spin" : "mr-2"} />Muat ulang</Button>
             </div>
           </div>
@@ -269,7 +281,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
           {loading ? (
             <div className="grid min-h-72 place-items-center"><Loader2 className="animate-spin text-indigo-600" /></div>
           ) : rows.length === 0 ? (
-            <div className="grid min-h-72 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto text-emerald-500" size={40} /><p className="mt-3 font-black text-slate-800">Tidak ada refund pada tampilan ini.</p></div></div>
+            <div className="grid min-h-72 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto text-emerald-500" size={40} /><p className="mt-3 font-black text-slate-800">Belum ada data refund.</p></div></div>
           ) : (
             <div className="divide-y divide-slate-100">
               {rows.map((item) => (
@@ -299,7 +311,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                     ) : item.destination_method === "bimbelku_balance" ? (
                       <><p className="mt-1 text-sm font-black text-indigo-700">Saldo BimbelKu</p><p className="mt-1 text-xs text-slate-500">Tidak dapat ditarik tunai.</p></>
                     ) : item.destination_method === "xendit_original" ? (
-                      <><p className="mt-1 text-sm font-black text-sky-700">Metode pembayaran asal</p><p className="mt-1 text-xs text-slate-500">Diproses otomatis oleh sistem{item.gateway_status ? ` · ${item.gateway_status}` : ""}.</p><p className="mt-1 break-all text-[11px] text-slate-400">Ref: {item.gateway_refund_id || "belum diterima"}</p><p className="mt-1 text-[11px] text-slate-400">Dikirim {dateTime(item.gateway_submitted_at)} · diperiksa {dateTime(item.last_reconciled_at)}</p>{item.status_message && <p className={`mt-1 text-xs leading-5 ${["failed", "needs_review"].includes(item.stage || "") ? "font-bold text-rose-700" : "text-slate-500"}`}>{item.status_message}</p>}</>
+                      <><p className="mt-1 text-sm font-black text-sky-700">Metode pembayaran asal</p><p className="mt-1 text-xs text-slate-500">Diproses otomatis oleh sistem{item.gateway_status ? ` · ${formatGatewayStatus(item.gateway_status)}` : ""}.{item.gateway_status && <span className="ml-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">{item.gateway_status}</span>}</p><p className="mt-1 break-all text-[11px] text-slate-400">ID Refund Xendit: {item.gateway_refund_id || "Belum tersedia"}</p><p className="mt-1 text-[11px] text-slate-400">Dikirim {dateTime(item.gateway_submitted_at)} · diperiksa {dateTime(item.last_reconciled_at)}</p>{item.status_message && <p className={`mt-1 text-xs leading-5 ${["failed", "needs_review"].includes(item.stage || "") ? "font-bold text-rose-700" : "text-slate-500"}`}>{item.status_message}</p>}</>
                     ) : (
                       <><p className="mt-1 text-sm font-bold text-slate-700">{item.bank_destination.bank_name || "Rekening/e-wallet"}</p><p className="mt-1 break-all text-xs text-slate-500">{item.bank_destination.account_name || "-"} · {item.bank_destination.account_number || "-"}</p>{item.wallet_funded_amount > 0 && <p className="mt-1 text-xs font-bold leading-5 text-indigo-600">Admin transfer {rupiah(item.external_funded_amount)} · {rupiah(item.wallet_funded_amount)} otomatis kembali ke saldo.</p>}</>
                     )}
@@ -338,13 +350,13 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
               <div className={`mt-5 rounded-2xl border p-4 ${selected.destination_method === "bimbelku_balance" ? "border-indigo-200 bg-indigo-50" : "border-emerald-200 bg-emerald-50"}`}>
                 <div className="flex gap-3">
                   {selected.destination_method === "bimbelku_balance" ? <WalletCards className="shrink-0 text-indigo-700" /> : <Landmark className="shrink-0 text-emerald-700" />}
-                  <div><p className="font-black text-slate-950">Tujuan refund: {selected.destination_method === "bimbelku_balance" ? "Saldo BimbelKu" : selected.destination_method === "xendit_original" ? "Metode pembayaran asal" : "Rekening/e-wallet"}</p><p className="mt-1 text-xs leading-5 text-slate-600">Admin tidak dapat mengganti sumber tujuan refund. Bagian yang semula dibayar dari Saldo BimbelKu selalu kembali ke saldo.</p></div>
+                  <div><p className="font-black text-slate-950">Tujuan refund: {selected.destination_method === "bimbelku_balance" ? "Saldo BimbelKu" : selected.destination_method === "xendit_original" ? "Metode pembayaran asal" : "Rekening/e-wallet"}</p><p className="mt-1 text-xs leading-5 text-slate-600">Tujuan refund mengikuti pilihan murid. Bagian yang dibayar dari Saldo BimbelKu otomatis kembali ke saldo.</p></div>
                 </div>
               </div>
 
               {selected.destination_method === "bank_transfer" && (
                 <div className="mt-5 rounded-2xl bg-slate-50 p-4">
-                  <p className="text-xs font-black uppercase tracking-wide text-slate-400">Tujuan transfer eksternal</p>
+                  <p className="text-xs font-black uppercase tracking-wide text-slate-400">Tujuan transfer refund</p>
                   <p className="mt-2 text-lg font-black text-emerald-700">{rupiah(selected.external_funded_amount)}</p>
                   {selected.wallet_funded_amount > 0 && <p className="mt-1 text-xs leading-5 text-indigo-700">{rupiah(selected.wallet_funded_amount)} otomatis kembali ke Saldo BimbelKu. Jangan ikut ditransfer ke rekening.</p>}
                   <p className="mt-3 font-black text-slate-900">{selected.bank_destination.bank_name || "Belum lengkap"}</p>

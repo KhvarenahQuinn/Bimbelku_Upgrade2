@@ -99,12 +99,16 @@ const needsPriorityReview = (value?: string | null) => {
 };
 
 const statusMap: Record<string, { label: string; className: string }> = {
+  pending: { label: "Menunggu pembayaran", className: "bg-slate-100 text-slate-600" },
+  waiting_verification: { label: "Menunggu pemeriksaan", className: "bg-amber-50 text-amber-700" },
   paid: { label: "Diterima", className: "bg-emerald-50 text-emerald-700" },
   partially_paid: { label: "Kurang bayar", className: "bg-amber-50 text-amber-700" },
   rejected: { label: "Ditolak", className: "bg-rose-50 text-rose-700" },
   refund_pending: { label: "Menunggu refund", className: "bg-amber-50 text-amber-700" },
-  refunded: { label: "Sudah direfund", className: "bg-indigo-50 text-indigo-700" },
+  refunded: { label: "Refund selesai", className: "bg-indigo-50 text-indigo-700" },
   cancelled: { label: "Dibatalkan", className: "bg-slate-100 text-slate-600" },
+  expired: { label: "Kedaluwarsa", className: "bg-slate-100 text-slate-600" },
+  failed: { label: "Gagal", className: "bg-rose-50 text-rose-700" },
 };
 
 export default function PaymentVerification({ embedded = false }: { embedded?: boolean }) {
@@ -201,7 +205,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
     if (!reconciling) return;
     const amount = Number(actualReceived.replace(/[^0-9]/g, ""));
     if (!Number.isFinite(amount) || amount <= 0) {
-      notify.error("Masukkan nominal dana yang benar-benar terlihat di mutasi rekening.");
+      notify.error("Masukkan nominal dana yang masuk di mutasi rekening.");
       return;
     }
     const required = reconciling.payment_outstanding_amount && reconciling.payment_outstanding_amount > 0
@@ -209,9 +213,9 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
       : (reconciling.external_payment_amount ?? reconciling.amount);
     const difference = amount - required;
     const approved = await confirm({
-      title: difference < 0 ? "Catat pembayaran kurang?" : difference > 0 ? "Catat kelebihan pembayaran?" : "Konfirmasi pembayaran tepat?",
+      title: difference < 0 ? "Catat kurang bayar?" : difference > 0 ? "Catat kelebihan bayar?" : "Konfirmasi pembayaran?",
       description: difference < 0
-        ? `Dana masuk ${rupiah(amount)}. Masih kurang ${rupiah(Math.abs(difference))}; pesanan belum aktif dan murid akan diminta top-up.`
+        ? `Dana masuk ${rupiah(amount)}. Masih kurang ${rupiah(Math.abs(difference))}; pesanan belum aktif dan murid akan diminta melunasi kekurangannya.`
         : difference > 0
           ? `Dana masuk ${rupiah(amount)}. Kelebihan ${rupiah(difference)} akan masuk ke Saldo BimbelKu dan pesanan diproses.`
           : `Dana masuk tepat ${rupiah(amount)}. Pesanan akan diproses setelah konfirmasi.`,
@@ -230,10 +234,10 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
       title: "Tolak bukti pembayaran?",
       description: rejecting.will_refund_if_accepted
         ? rejecting.refund_reason_if_accepted === "capacity_full"
-          ? "Kapasitas peserta terverifikasi sudah penuh. Jika bukti ditolak, kursi anomali akan diakhiri tanpa refund karena transfer dianggap tidak valid."
+          ? "Peringatan: kuota peserta terverifikasi sudah penuh. Periksa ulang bukti sebelum menolak. Jika ditolak, pendaftaran melebihi kuota ini dibatalkan tanpa refund karena bukti transfer dianggap tidak valid."
           : "Kelas Bersama sudah dibatalkan. Jika bukti ditolak, pembatalan selesai tanpa refund dan murid tidak dapat mengunggah ulang bukti untuk kelas ini."
         : rejecting.is_cheap_class && !rejecting.can_resubmit_if_rejected
-          ? "Jika bukti ditolak, kursi akan berakhir karena masa pembayaran, pendaftaran, atau kapasitas tidak lagi memungkinkan unggah ulang."
+          ? "Jika bukti ditolak, kursi dibatalkan karena batas waktu pembayaran, pendaftaran, atau kuota kelas sudah ditutup."
           : "Murid akan menerima alasan ini dan dapat mengunggah ulang bukti sebelum tenggat.",
       confirmText: "Tolak bukti",
       tone: "danger",
@@ -248,7 +252,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
           <SummaryCard icon={Clock3} label="Menunggu pemeriksaan" value={String(data?.summary.pending_count || 0)} detail={rupiah(data?.summary.pending_amount || 0)} tone="amber" />
           <SummaryCard icon={CheckCircle2} label="Diterima 30 hari" value={rupiah(data?.summary.accepted_30_days || 0)} detail="Transfer eksternal yang sudah diverifikasi" tone="emerald" />
           <SummaryCard icon={XCircle} label="Ditolak 30 hari" value={String(data?.summary.rejected_30_days || 0)} detail="Bukti perlu diperbaiki murid" tone="rose" />
-          <SummaryCard icon={FileWarning} label="Masuk antrean refund" value={String(data?.summary.refund_pending_count || 0)} detail="Diproses pada menu Refund & saldo" tone="indigo" />
+          <SummaryCard icon={FileWarning} label="Masuk antrean refund" value={String(data?.summary.refund_pending_count || 0)} detail="Diproses pada tab Refund" tone="indigo" />
         </section>
 
         <section className="overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
@@ -260,7 +264,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
             <div className="flex flex-col gap-2 sm:flex-row">
               <label className="relative min-w-0 sm:w-72">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari invoice atau murid" className="h-11 rounded-xl pl-9" />
+                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari Invoice atau nama murid" className="h-11 rounded-xl pl-9" />
               </label>
               {tab === "history" && (
                 <ResponsiveSelect
@@ -273,7 +277,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                     { value: "partially_paid", label: "Kurang bayar" },
                     { value: "rejected", label: "Ditolak" },
                     { value: "refund_pending", label: "Menunggu refund" },
-                    { value: "refunded", label: "Sudah direfund" },
+                    { value: "refunded", label: "Refund selesai" },
                     { value: "cancelled", label: "Dibatalkan" },
                   ]}
                   onValueChange={setStatus}
@@ -287,7 +291,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
           {loading ? (
             <div className="grid min-h-72 place-items-center"><Loader2 className="animate-spin text-indigo-600" /></div>
           ) : rows.length === 0 ? (
-            <div className="grid min-h-72 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto text-emerald-500" size={40} /><p className="mt-3 font-black text-slate-800">Tidak ada data pada tampilan ini.</p><p className="mt-1 text-sm text-slate-500">Ubah filter atau muat ulang halaman.</p></div></div>
+            <div className="grid min-h-72 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto text-emerald-500" size={40} /><p className="mt-3 font-black text-slate-800">Belum ada data pembayaran.</p><p className="mt-1 text-sm text-slate-500">Ubah kata kunci pencarian, filter status, atau muat ulang.</p></div></div>
           ) : (
             <div className="divide-y divide-slate-100">
               {rows.map((payment) => (
@@ -296,10 +300,10 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                     <div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{payment.student?.name || "Murid"}</p><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">{payment.order_id}</span></div>
                     <p className="mt-1 truncate text-sm font-semibold text-slate-600">{payment.title}</p>
                     <p className="mt-1 text-xs text-slate-400">Dikirim {dateTime(payment.payment_submitted_at || payment.updated_at)}</p>
-                    {tab === "pending" && <><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-black text-amber-700">{waitingDuration(payment.payment_submitted_at || payment.updated_at)}</span>{payment.is_cheap_class && needsPriorityReview(payment.class_start_at) && <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-black text-rose-700">Prioritas · kelas segera dimulai</span>}{payment.will_refund_if_accepted && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-black text-violet-700">{payment.refund_reason_if_accepted === "capacity_full" ? "Kuota penuh · valid = refund penuh" : "Kelas batal · valid = refund penuh"}</span>}</div>{payment.will_refund_if_accepted && <p className="mt-2 max-w-xl text-xs font-bold leading-5 text-violet-700">Bukti tetap harus diperiksa. Terima hanya jika transfer benar-benar masuk; hasilnya otomatis diarahkan ke refund, bukan {payment.refund_reason_if_accepted === "capacity_full" ? "menambah peserta melebihi kuota" : "mengaktifkan kelas"}.</p>}</>}
+                    {tab === "pending" && <><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-black text-amber-700">{waitingDuration(payment.payment_submitted_at || payment.updated_at)}</span>{payment.is_cheap_class && needsPriorityReview(payment.class_start_at) && <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-black text-rose-700">Prioritas · kelas segera dimulai</span>}{payment.will_refund_if_accepted && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-black text-violet-700">{payment.refund_reason_if_accepted === "capacity_full" ? "Kuota penuh · diarahkan ke refund" : "Kelas batal · diarahkan ke refund"}</span>}</div>{payment.will_refund_if_accepted && <p className="mt-2 max-w-xl text-xs font-bold leading-5 text-violet-700">Tetap periksa bukti transfer. Terima hanya jika dana benar-benar masuk; dana otomatis diarahkan ke antrean refund.</p>}</>}
                   </div>
                   <div><p className="text-xs font-black uppercase tracking-wide text-slate-400">Pengirim</p><p className="mt-1 text-sm font-bold text-slate-700">{payment.sender_name || "Belum tercatat"}</p><p className="mt-1 text-xs text-slate-500">{payment.bank_name || "-"} · {payment.sender_account_number || "-"}</p></div>
-                  <div><p className="text-xs font-black uppercase tracking-wide text-slate-400">{(payment.wallet_reserved_amount || payment.wallet_applied_amount) ? "Transfer eksternal" : "Nominal"}</p><p className="mt-1 text-lg font-black text-emerald-700">{rupiah(payment.external_payment_amount ?? payment.amount)}</p>{Boolean((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0)) && <p className="mt-1 text-[11px] font-bold text-indigo-600">Saldo BimbelKu: {rupiah((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0))} · total {rupiah(payment.amount)}</p>}{Boolean(payment.discount_amount) && <div className="mt-2 rounded-xl border border-orange-100 bg-orange-50 p-2.5 text-[11px] font-bold leading-5 text-orange-800"><p>Harga normal: {rupiah(payment.subtotal_amount ?? payment.amount)}</p><p>Voucher {payment.promotion?.code || payment.promotion?.title || "promo"}: -{rupiah(payment.discount_amount || 0)}</p><p className="font-black text-slate-800">Total tagihan: {rupiah(payment.amount)}</p></div>}{tab === "history" && <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black ${statusMap[payment.status]?.className || "bg-slate-100 text-slate-600"}`}>{statusMap[payment.status]?.label || payment.status}</span>}</div>
+                  <div><p className="text-xs font-black uppercase tracking-wide text-slate-400">{(payment.wallet_reserved_amount || payment.wallet_applied_amount) ? "Transfer eksternal" : "Nominal"}</p><p className="mt-1 text-lg font-black text-emerald-700">{rupiah(payment.external_payment_amount ?? payment.amount)}</p>{Boolean((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0)) && <p className="mt-1 text-[11px] font-bold text-indigo-600">Saldo BimbelKu: {rupiah((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0))} · total {rupiah(payment.amount)}</p>}{Boolean(payment.discount_amount) && <div className="mt-2 rounded-xl border border-orange-100 bg-orange-50 p-2.5 text-[11px] font-bold leading-5 text-orange-800"><p>Harga normal: {rupiah(payment.subtotal_amount ?? payment.amount)}</p><p>Voucher {payment.promotion?.code || payment.promotion?.title || "promo"}: -{rupiah(payment.discount_amount || 0)}</p><p className="font-black text-slate-800">Total tagihan: {rupiah(payment.amount)}</p></div>}{tab === "history" && <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black ${statusMap[payment.status]?.className || "bg-slate-100 text-slate-600"}`}>{statusMap[payment.status]?.label || "Status lainnya"}</span>}</div>
                   <div className="min-w-0">
                     {payment.payment_proof ? <Button type="button" variant="outline" onClick={() => setProof(payment)} className="h-10 w-full shrink-0 whitespace-nowrap rounded-xl"><Eye size={15} className="mr-2" />Bukti</Button> : <span className="block h-10" aria-hidden="true" />}
                   </div>
@@ -323,7 +327,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                 <button type="button" aria-label="Kembali ke daftar pembayaran" onClick={() => setRejecting(null)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><ArrowLeft size={18} /></button>
                 <div className="min-w-0 text-center">
                   <DialogTitle asChild><p className="px-0 text-lg font-black text-slate-950">Tolak bukti pembayaran</p></DialogTitle>
-                  <DialogDescription asChild><p className="mt-1 break-words text-sm text-slate-500">{rejecting.will_refund_if_accepted ? (rejecting.refund_reason_if_accepted === "capacity_full" ? "Kapasitas peserta terverifikasi sudah penuh. Penolakan akan mengakhiri kursi anomali tanpa refund." : "Kelas sudah dibatalkan. Penolakan akan menyelesaikan pembatalan tanpa refund.") : rejecting.is_cheap_class && !rejecting.can_resubmit_if_rejected ? "Masa unggah ulang tidak tersedia; penolakan akan mengakhiri kursi." : "Tuliskan alasan yang dapat dipahami murid."}</p></DialogDescription>
+                  <DialogDescription asChild><p className="mt-1 break-words text-sm text-slate-500">{rejecting.will_refund_if_accepted ? (rejecting.refund_reason_if_accepted === "capacity_full" ? "Peringatan: kuota peserta sudah penuh. Periksa ulang bukti transfer; menolak bukti akan membatalkan pendaftaran melebihi kuota tanpa refund." : "Kelas sudah dibatalkan. Penolakan akan menyelesaikan pembatalan tanpa refund.") : rejecting.is_cheap_class && !rejecting.can_resubmit_if_rejected ? "Batas unggah ulang sudah habis. Menolak bukti akan membatalkan kursi." : "Tuliskan alasan yang dapat dipahami murid."}</p></DialogDescription>
                 </div>
                 <button type="button" aria-label="Tutup" onClick={() => setRejecting(null)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
               </div>
@@ -347,7 +351,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
               </div>
               <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-4 text-sm">
                 <div><p className="text-xs font-bold text-slate-400">Total tagihan</p><p className="mt-1 font-black">{rupiah(reconciling.amount)}</p></div>
-                <div><p className="text-xs font-bold text-slate-400">Transfer yang diperlukan</p><p className="mt-1 font-black">{rupiah(reconciling.payment_outstanding_amount && reconciling.payment_outstanding_amount > 0 ? reconciling.payment_outstanding_amount : (reconciling.external_payment_amount ?? reconciling.amount))}</p></div>
+                <div><p className="text-xs font-bold text-slate-400">Nominal yang harus dibayar</p><p className="mt-1 font-black">{rupiah(reconciling.payment_outstanding_amount && reconciling.payment_outstanding_amount > 0 ? reconciling.payment_outstanding_amount : (reconciling.external_payment_amount ?? reconciling.amount))}</p></div>
                 {Boolean(reconciling.external_received_amount) && <div className="col-span-2"><p className="text-xs font-bold text-slate-400">Sudah diterima sebelumnya</p><p className="mt-1 font-black text-indigo-700">{rupiah(reconciling.external_received_amount || 0)}</p></div>}
               </div>
               <label className="mt-5 block"><span className="text-sm font-black text-slate-800">Nominal dana yang masuk</span><div className="mt-2 flex h-12 items-center rounded-xl border border-slate-200 px-4 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100"><span className="mr-2 text-sm font-bold text-slate-500">Rp</span><input ref={reconcileInputRef} inputMode="numeric" value={actualReceived} onChange={(event) => setActualReceived(event.target.value.replace(/[^0-9]/g, ""))} className="min-w-0 flex-1 bg-transparent text-lg font-black outline-none" placeholder="0" /></div></label>
