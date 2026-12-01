@@ -7,7 +7,10 @@
     "license": "MIT",
     "require": {
         "php": "^8.3",
+        "ext-dom": "*",
         "ext-gd": "*",
+        "ext-mbstring": "*",
+        "ext-zip": "*",
         "dompdf/dompdf": "3.1.6",
         "laravel/framework": "^13.0",
         "laravel/sanctum": "^4.5",
