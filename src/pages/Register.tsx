@@ -112,6 +112,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const submittingRef = useRef(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [summaryError, setSummaryError] = useState("");
+  const [duplicateEmail, setDuplicateEmail] = useState(false);
   const [subjects, setSubjects] = useState<SubjectOption[]>(fallbackSubjects);
   const [step, setStep] = useState(1);
   const isMinorStudent = role === "student" && isUnderEighteen(form.date_of_birth);
@@ -362,8 +363,13 @@ export default function Register({ role = "student" }: { role?: Role }) {
       navigate(loginHref, { replace: true });
     } catch (error) {
       const message = getApiError(error, "Pendaftaran gagal. Periksa kembali data Anda.");
-      setErrors(getApiValidationErrors(error));
+      const validation = getApiValidationErrors(error);
+      setErrors(validation);
       setSummaryError(message);
+      // Email yang sudah terpakai tidak pernah diungkap server lewat endpoint
+      // pencarian; tawaran lamaran ulang hanya muncul dari jawaban validasi
+      // atas email yang baru saja diketik pengguna sendiri.
+      setDuplicateEmail(role === "teacher" && Boolean(validation.email));
       notify.error(message);
     } finally {
       submittingRef.current = false;
@@ -390,6 +396,15 @@ export default function Register({ role = "student" }: { role?: Role }) {
         {role === "student" && step === 1 && <div className="mt-6 rounded-2xl border border-orange-100 bg-orange-50/50 p-4"><GoogleAuthButton redirect={safeRedirect} /><p className="mt-3 text-center text-xs leading-5 text-slate-500">Google memverifikasi email. Data lain dapat dilengkapi setelah masuk melalui Profil.</p></div>}
         {role === "student" && step === 1 && <div className="my-5 flex items-center gap-3 text-xs font-bold uppercase tracking-wider text-slate-400"><span className="h-px flex-1 bg-slate-200" /><span>atau daftar dengan email</span><span className="h-px flex-1 bg-slate-200" /></div>}
         {summaryError && <p role="alert" aria-live="assertive" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{summaryError}</p>}
+        {duplicateEmail && (
+          <div className="mt-4 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-950">
+            <p className="font-black">Sudah pernah mendaftar sebagai tutor?</p>
+            <p className="mt-1">Bila akun tutor Anda ditolak, perbaiki dokumen melalui halaman lamaran ulang menggunakan kata sandi akun tersebut.</p>
+            <Link to={`/guru/ajukan-ulang?email=${encodeURIComponent(form.email.trim())}`} className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-extrabold text-white hover:bg-teal-800">
+              Buka lamaran ulang <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+        )}
 
         <form onSubmit={step === totalSteps ? submit : (event) => { event.preventDefault(); goToNextStep(); }} noValidate className="auth-register-form mt-6 w-full min-w-0 space-y-6">
           {step === 1 && <div className="space-y-5">

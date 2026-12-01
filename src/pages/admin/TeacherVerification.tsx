@@ -37,11 +37,27 @@ interface Teacher {
   phone?: string;
   verification_notes?: string;
   verification_stage?: "submitted" | "documents_checked" | "whatsapp_scheduled" | "whatsapp_passed" | "approved" | "rejected";
+  rejection_reason?: string | null;
+  rejection_count?: number;
+  submission_count?: number;
+  max_submissions?: number;
+  can_reapply?: boolean;
+  reapply_available_at?: string | null;
+  rejected_at?: string | null;
+  reapplication_history?: ReapplicationHistoryEntry[];
   photo_url?: string;
   identity_document_url?: string;
   live_selfie_url?: string;
   qualification_document_url?: string;
   certification_document_url?: string;
+}
+
+interface ReapplicationHistoryEntry {
+  id: number;
+  action: string;
+  summary: string;
+  created_at: string | null;
+  notes?: string | null;
 }
 
 export default function TeacherVerification() {
@@ -194,6 +210,32 @@ export default function TeacherVerification() {
               {selected.about && <div className="rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">{selected.about}</div>}
               <div className="grid gap-3 sm:grid-cols-2"><Document icon={IdCard} label="Kartu identitas" url={selected.identity_document_url} onOpen={openDocument} /><Document icon={UserRoundCheck} label="Foto wajah langsung" url={selected.live_selfie_url} onOpen={openDocument} /><Document icon={FileCheck2} label="Ijazah / kualifikasi" url={selected.qualification_document_url} onOpen={openDocument} /><Document icon={FileBadge} label="Sertifikat pendukung" url={selected.certification_document_url} optional onOpen={openDocument} /></div>
               {selected.verification_notes && <div className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-600">Catatan keputusan: {selected.verification_notes}</div>}
+              {(selected.submission_count ?? 1) > 1 && (
+                <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-950">
+                  <p className="font-black">Tutor mengirim lamaran ulang</p>
+                  <p className="mt-1">Pengiriman ke-{selected.submission_count} dari maksimal {selected.max_submissions ?? 3}. Penolakan sebelumnya: {selected.rejection_count ?? 0} kali.</p>
+                  {selected.rejection_reason && <p className="mt-1"><span className="font-bold">Alasan penolakan sebelumnya:</span> {selected.rejection_reason}</p>}
+                  <p className="mt-1 text-xs text-teal-800">Tahap verifikasi dimulai ulang dari pemeriksaan dokumen. Berkas lama tetap tersimpan di riwayat audit.</p>
+                </div>
+              )}
+              {selected.status === "rejected" && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+                  {selected.can_reapply
+                    ? <p>Tutor dapat mengajukan ulang sendiri melalui halaman lamaran ulang setelah masa tunggu berakhir.</p>
+                    : <p>{selected.reapply_available_at ? `Lamaran ulang dibuka ${formatTimestamp(selected.reapply_available_at)} WIB.` : "Batas lamaran ulang sudah tercapai. Tutor diarahkan menghubungi admin melalui WhatsApp."}</p>}
+                  {(selected.reapplication_history?.length ?? 0) > 0 && (
+                    <ol className="mt-3 space-y-2 text-xs">
+                      {(selected.reapplication_history || []).map((entry) => (
+                        <li key={entry.id} className="rounded-xl bg-white/70 px-3 py-2">
+                          <span className="font-black uppercase tracking-wide text-amber-900">{entry.action === "tutor.rejected" ? "Penolakan" : entry.action === "tutor.approved" ? "Persetujuan" : "Lamaran ulang"}</span>
+                          <span className="ml-2 text-amber-800">{formatTimestamp(entry.created_at)}</span>
+                          {entry.notes && <p className="mt-1 text-amber-900">{entry.notes}</p>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              )}
               {selected.status === "pending" && <div className="space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4"><VerificationSteps stage={selected.verification_stage} /><Textarea className="min-h-24 rounded-xl bg-white" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Ringkasan hasil seleksi dan tes WhatsApp (wajib untuk persetujuan)" /><label className="flex cursor-pointer items-start gap-3 text-sm leading-6 text-indigo-950"><Checkbox checked={screeningPassed} disabled={selected.verification_stage !== "whatsapp_passed"} onCheckedChange={(value) => setScreeningPassed(Boolean(value))} className="mt-1" /><span>Saya memastikan kandidat telah mengikuti seleksi dan tes melalui WhatsApp serta dinyatakan lulus.</span></label>{selected.verification_stage !== "whatsapp_passed" && <Button type="button" variant="outline" className="w-full rounded-xl border-indigo-200 bg-white text-indigo-800" onClick={() => void advanceStage()} disabled={processing}>{selected.verification_stage === "documents_checked" ? "Catat jadwal tes WhatsApp" : selected.verification_stage === "whatsapp_scheduled" ? "Nyatakan tes WhatsApp lulus" : "Tandai dokumen sudah diperiksa"}</Button>}<div className="grid grid-cols-2 gap-2"><Button variant="outline" className="rounded-xl border-rose-200 text-rose-700" onClick={() => setRejecting(true)}><XCircle size={16} className="mr-2" />Tolak</Button><Button className="rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => decide("active")} disabled={processing || selected.verification_stage !== "whatsapp_passed" || !screeningPassed || notes.trim().length < 10}><CheckCircle2 size={16} className="mr-2" />Setujui</Button></div></div>}
             </>}
           </>}
@@ -213,6 +255,13 @@ function Metric({ label, value }: { label: string; value: string }) {
 
 function Document({ icon: Icon, label, url, optional, onOpen }: { icon: typeof IdCard; label: string; url?: string; optional?: boolean; onOpen: (url: string, label: string) => void }) {
   return <div className={`rounded-2xl border p-4 ${url ? "border-emerald-100 bg-emerald-50/50" : optional ? "border-slate-100 bg-slate-50" : "border-rose-100 bg-rose-50"}`}><div className="flex items-center gap-3"><Icon className={url ? "text-emerald-600" : "text-slate-400"} /><div><p className="text-sm font-black text-slate-800">{label}</p><p className="text-xs text-slate-400">{url ? "Berkas tersedia" : optional ? "Tidak dilampirkan" : "Berkas wajib tidak ada"}</p></div></div>{url && <Button type="button" variant="outline" size="sm" className="mt-3 w-full rounded-xl" onClick={() => onOpen(url, label)}><ShieldCheck size={14} className="mr-2" />Buka dokumen</Button>}</div>;
+}
+
+function formatTimestamp(value: string | null | undefined) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return date.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
 }
 
 function stageLabel(stage?: Teacher["verification_stage"]) {

@@ -82,6 +82,9 @@ const TermsConditions = routeLazy(exactPath("/terms"), () => import("./pages/rul
 // 3. Halaman Autentikasi
 const Register = routeLazy(exactPath("/register"), () => import("./pages/Register"));
 const JadiTutor = routeLazy(exactPath("/jadi-tutor"), () => import("./pages/JadiTutor"));
+// Halaman publik: akun tutor berstatus rejected tidak punya sesi, jadi rute ini
+// tidak boleh berada di dalam RouteGuard peran tutor.
+const TeacherReapplication = routeLazy(exactPath("/guru/ajukan-ulang"), () => import("./pages/teacher/TeacherReapplication"));
 const Login = routeLazy(exactPath("/login"), () => import("./pages/Login"));
 const AdminLogin = routeLazy(exactPath("/admin/login"), () => import("./pages/AdminLogin"));
 const ForgotPassword = routeLazy(exactPath("/forgot-password"), () => import("./pages/ForgotPassword"));
@@ -288,6 +291,7 @@ export const AppContent = () => (
             <Route path="/pesanan/:code" element={<WebsiteContentProvider><GuestOrderStatus /></WebsiteContentProvider>} />
             <Route path="/register" element={<WebsiteContentProvider><Register /></WebsiteContentProvider>} />
             <Route path="/jadi-tutor" element={<WebsiteContentProvider><JadiTutor /></WebsiteContentProvider>} />
+            <Route path="/guru/ajukan-ulang" element={<WebsiteContentProvider><TeacherReapplication /></WebsiteContentProvider>} />
             <Route path="/login" element={<GuestOnlyRoute><WebsiteContentProvider><Login /></WebsiteContentProvider></GuestOnlyRoute>} />
             <Route path="/admin/login" element={<GuestOnlyRoute><AdminLogin /></GuestOnlyRoute>} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
