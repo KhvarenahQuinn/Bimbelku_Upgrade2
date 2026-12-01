@@ -173,6 +173,46 @@ class AppServiceProvider extends ServiceProvider
         });
         $registerIsolatedLimiter('auth-forgot-password', 5, 'Permintaan reset kata sandi terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('auth-reset-password', 5, 'Reset kata sandi dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');
+        // Lamaran ulang tutor: kepemilikan akun dibuktikan dengan kata sandi,
+        // jadi endpoint ini juga butuh dua bucket seperti login publik.
+        RateLimiter::for('teacher-reapplication-start', function (Request $request) {
+            $email = mb_strtolower(trim((string) $request->input('email')));
+            $message = 'Percobaan lamaran ulang terlalu sering. Tunggu :seconds detik lalu coba lagi.';
+            $response = function (Request $request, array $headers) use ($message) {
+                $retryAfter = max(1, (int) ($headers['Retry-After'] ?? 60));
+
+                return response()->json([
+                    'message' => str_replace(':seconds', (string) $retryAfter, $message),
+                    'error_code' => 'teacher_reapplication_rate_limited',
+                    'retry_after_seconds' => $retryAfter,
+                ], 429, $headers);
+            };
+
+            return [
+                Limit::perMinute(5)->by('teacher-reapplication-start:ip:'.(string) $request->ip())->response($response),
+                ...($email !== ''
+                    ? [Limit::perMinutes(10, 3)->by('teacher-reapplication-start:cred:'.(string) $request->ip().':'.$email)->response($response)]
+                    : []),
+            ];
+        });
+        $registerIsolatedLimiter('teacher-reapplication-read', 30, 'Pemeriksaan lamaran ulang terlalu sering. Tunggu :seconds detik lalu coba lagi.');
+        // Pengiriman dibatasi per akun per jam supaya antrean verifikasi tidak
+        // dibanjiri walau batas 3 pengiriman total belum tercapai.
+        RateLimiter::for('teacher-reapplication-submit', function (Request $request) {
+            $message = 'Pengiriman lamaran ulang terlalu sering. Tunggu :seconds detik lalu coba lagi.';
+
+            return Limit::perHour(3)
+                ->by('teacher-reapplication-submit:'.($request->user()?->id ?? (string) $request->ip()))
+                ->response(function (Request $request, array $headers) use ($message) {
+                    $retryAfter = max(1, (int) ($headers['Retry-After'] ?? 60));
+
+                    return response()->json([
+                        'message' => str_replace(':seconds', (string) $retryAfter, $message),
+                        'error_code' => 'teacher_reapplication_submit_rate_limited',
+                        'retry_after_seconds' => $retryAfter,
+                    ], 429, $headers);
+                });
+        });
         $registerIsolatedLimiter('auth-email-verification-resend', 5, 'Permintaan kode verifikasi terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('auth-email-verification-verify', 10, 'Percobaan kode verifikasi terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('guest-package-quote', 20, 'Harga paket terlalu sering dihitung. Tunggu :seconds detik lalu coba lagi.');

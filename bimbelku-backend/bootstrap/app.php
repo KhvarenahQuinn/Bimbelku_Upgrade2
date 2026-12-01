@@ -8,6 +8,7 @@ use App\Http\Middleware\EnforceIdempotency;
 use App\Http\Middleware\EnsureActiveAccount;
 use App\Http\Middleware\EnsureAdminPermission;
 use App\Http\Middleware\EnsureFeatureEnabled;
+use App\Http\Middleware\EnsureTeacherReapplicationSession;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\RefreshPersistentSession;
 use App\Http\Middleware\VerifyTurnstile;
@@ -63,6 +64,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'feature' => EnsureFeatureEnabled::class,
             'persistent.session' => RefreshPersistentSession::class,
             'turnstile' => VerifyTurnstile::class,
+            'teacher.reapplication' => EnsureTeacherReapplicationSession::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

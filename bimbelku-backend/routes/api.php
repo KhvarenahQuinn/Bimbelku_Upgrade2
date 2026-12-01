@@ -54,6 +54,7 @@ use App\Http\Controllers\Api\TeacherCheapClassController;
 use App\Http\Controllers\Api\TeacherController;
 use App\Http\Controllers\Api\TeacherDocumentController;
 use App\Http\Controllers\Api\TeacherOfferController;
+use App\Http\Controllers\Api\TeacherReapplicationController;
 use App\Http\Controllers\Api\TeacherOperationsController;
 use App\Http\Controllers\Api\TeacherReplacementController;
 use App\Http\Controllers\Api\TeacherScheduleController;
@@ -77,6 +78,18 @@ Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middl
 Route::post('/payment-pin/reset-with-token', [PaymentPinController::class, 'resetWithEmailToken'])->middleware('throttle:payment-pin-reset-token');
 Route::post('/email/verification/resend', [EmailVerificationController::class, 'resend'])->middleware('throttle:auth-email-verification-resend');
 Route::post('/email/verification/verify', [EmailVerificationController::class, 'verify'])->middleware('throttle:auth-email-verification-verify');
+
+// Lamaran ulang tutor yang ditolak. Sengaja di luar grup auth:sanctum: akun
+// berstatus rejected tidak lolos `active.account`, dan jalur ini memakai token
+// bearer berumur pendek yang hanya boleh dipakai untuk tiga route di bawah.
+Route::post('/teacher/reapplication/start', [TeacherReapplicationController::class, 'start'])
+    ->middleware(['throttle:teacher-reapplication-start']);
+Route::middleware(['auth:sanctum', 'teacher.reapplication'])->group(function () {
+    Route::get('/teacher/reapplication', [TeacherReapplicationController::class, 'show'])
+        ->middleware('throttle:teacher-reapplication-read');
+    Route::post('/teacher/reapplication', [TeacherReapplicationController::class, 'store'])
+        ->middleware('throttle:teacher-reapplication-submit');
+});
 
 Route::get('/learning-catalog', [LearningCatalogController::class, 'index'])->middleware('throttle:public-read');
 Route::get('/program-groups', [ProgramController::class, 'index'])->middleware('throttle:public-read');

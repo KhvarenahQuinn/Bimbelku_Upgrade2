@@ -61,6 +61,8 @@ class User extends Authenticatable
         'consent_user_agent',
         'teacher_rejection_streak',
         'last_teacher_rejection_at',
+        'teacher_submission_count',
+        'teacher_resubmitted_at',
         'search_cooldown_until',
     ];
 
@@ -107,8 +109,10 @@ class User extends Authenticatable
         'guardian_consent_at' => 'datetime',
         'location_consent_at' => 'datetime',
         'last_teacher_rejection_at' => 'datetime',
+        'teacher_resubmitted_at' => 'datetime',
         'search_cooldown_until' => 'datetime',
         'teacher_rejection_streak' => 'integer',
+        'teacher_submission_count' => 'integer',
         'admin_permissions' => 'array',
         'admin_permissions_updated_at' => 'datetime',
         'payment_pin_failed_attempts' => 'integer',

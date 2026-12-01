@@ -368,7 +368,12 @@ class AuthController extends Controller
             ], 403);
         }
 
-        if ($user->role === 'teacher' && ! $user->teacherProfile?->verified_at) {
+        // Akun tutor yang sudah `active` tetapi profilnya belum bertanda
+        // `verified_at` diturunkan kembali ke `pending`. Status `rejected` dan
+        // `banned` dikecualikan: sebelumnya cabang ini juga menimpa akun yang
+        // ditolak menjadi `pending`, sehingga tutor yang ditolak bisa masuk
+        // kembali ke antrean verifikasi hanya dengan mencoba login.
+        if ($user->role === 'teacher' && $user->status === 'active' && ! $user->teacherProfile?->verified_at) {
             $user->update(['status' => 'pending']);
             $user->tokens()->delete();
 
@@ -378,6 +383,25 @@ class AuthController extends Controller
         }
 
         if ($user->status === 'rejected') {
+            // Kredensial sudah benar di titik ini, jadi membocorkan status
+            // ditolak tidak memberi informasi baru kepada penebak.
+            if ($user->role === 'teacher') {
+                $submissions = max(1, (int) ($user->teacher_submission_count ?? 1));
+                $maxSubmissions = (int) config('bimbelku.teacher_max_submissions', 3);
+                $cooldownUntil = $user->last_teacher_rejection_at?->copy()
+                    ->addHours((int) config('bimbelku.teacher_reapplication_cooldown_hours', 24));
+
+                return response()->json([
+                    'message' => $submissions < $maxSubmissions
+                        ? 'Akun tutor Anda ditolak. Anda dapat mengajukan lamaran ulang dengan kata sandi akun ini.'
+                        : 'Akun tutor Anda ditolak dan batas lamaran ulang sudah tercapai. Hubungi admin melalui WhatsApp.',
+                    'error_code' => 'teacher_rejected',
+                    'can_reapply' => $submissions < $maxSubmissions,
+                    'submissions_remaining' => max(0, $maxSubmissions - $submissions),
+                    'reapply_at' => $cooldownUntil?->isFuture() ? $cooldownUntil->toIso8601String() : null,
+                ], 403);
+            }
+
             return response()->json(['message' => 'Maaf, akun Anda ditolak atau dinonaktifkan.'], 403);
         }
         if ($user->status !== 'active') {

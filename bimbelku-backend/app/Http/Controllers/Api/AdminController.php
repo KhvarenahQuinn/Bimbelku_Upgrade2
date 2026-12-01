@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminActivityLog;
 use App\Models\Booking;
 use App\Models\BookingDispute;
 use App\Models\BookingRequest;
@@ -55,7 +56,7 @@ class AdminController extends Controller
             ->limit(300)
             ->get();
 
-        return response()->json($teachers->map(fn (User $teacher) => $this->formatTeacherVerification($teacher)));
+        return response()->json($this->formatTeacherVerifications($teachers));
     }
 
     public function getHistoryTeachers()
@@ -67,7 +68,55 @@ class AdminController extends Controller
             ->limit(500)
             ->get();
 
-        return response()->json($teachers->map(fn (User $teacher) => $this->formatTeacherVerification($teacher)));
+        return response()->json($this->formatTeacherVerifications($teachers));
+    }
+
+    /**
+     * Riwayat penolakan dan lamaran ulang diambil sekali untuk seluruh daftar
+     * agar halaman admin tidak menghasilkan satu query per tutor.
+     *
+     * @param  \Illuminate\Support\Collection<int,User>  $teachers
+     * @return array<int,array>
+     */
+    private function formatTeacherVerifications($teachers): array
+    {
+        $history = $this->teacherAuditHistory($teachers->pluck('id')->all());
+
+        return $teachers
+            ->map(fn (User $teacher) => $this->formatTeacherVerification($teacher, $history[$teacher->id] ?? []))
+            ->all();
+    }
+
+    /** @param array<int,int|string> $userIds */
+    private function teacherAuditHistory(array $userIds): array
+    {
+        if ($userIds === []) {
+            return [];
+        }
+
+        return AdminActivityLog::query()
+            ->where('module', 'tutors')
+            ->where('target_type', 'User')
+            ->whereIn('target_id', $userIds)
+            ->whereIn('action', [
+                'tutor.rejected',
+                'tutor.approved',
+                'tutor.reapplication_submitted',
+            ])
+            ->orderByDesc('id')
+            ->limit(5000)
+            ->get(['id', 'action', 'summary', 'target_id', 'metadata', 'created_at'])
+            ->groupBy('target_id')
+            ->map(fn ($rows) => $rows->take(10)->map(fn (AdminActivityLog $log) => [
+                'id' => $log->id,
+                'action' => $log->action,
+                'summary' => $log->summary,
+                'created_at' => optional($log->created_at)->toIso8601String(),
+                'notes' => data_get($log->metadata, 'after.notes'),
+                'before' => $log->metadata['before'] ?? null,
+                'after' => $log->metadata['after'] ?? null,
+            ])->values()->all())
+            ->all();
     }
 
     public function updateTeacherVerificationStage(Request $request, User $teacher, AdminActivityLogService $activity)
@@ -223,6 +272,13 @@ class AdminController extends Controller
             ])->save();
 
             if ($validated['status'] === 'rejected') {
+                // Anchor untuk cooldown lamaran ulang dan penghitung penolakan
+                // seumur akun. Kolom ini sudah ada sejak lama tetapi belum
+                // pernah ditulis sebelum alur lamaran ulang ada.
+                $user->forceFill([
+                    'teacher_rejection_streak' => (int) $user->teacher_rejection_streak + 1,
+                    'last_teacher_rejection_at' => now(),
+                ])->save();
                 $user->tokens()->delete();
             }
 
@@ -243,7 +299,7 @@ class AdminController extends Controller
 
         $activity->record($request, $request->user(), 'tutors', $validated['status'] === 'active' ? 'tutor.approved' : 'tutor.rejected', ($validated['status'] === 'active' ? 'Menyetujui' : 'Menolak').' verifikasi tutor '.$targetName.'.', 'User', $validated['user_id'], [
             'before' => ['status' => $beforeStatus],
-            'after' => ['status' => $validated['status']],
+            'after' => ['status' => $validated['status'], 'notes' => trim((string) ($validated['notes'] ?? '')) ?: null],
         ]);
 
         if ($validated['status'] === 'rejected') {
@@ -258,12 +314,28 @@ class AdminController extends Controller
         return response()->json(['message' => 'Status tutor berhasil diperbarui.']);
     }
 
-    private function formatTeacherVerification(User $teacher): array
+    private function formatTeacherVerification(User $teacher, array $history = []): array
     {
         $profile = $teacher->teacherProfile;
         $documentUrl = static fn (?string $path, string $field) => $path
             ? "/teachers/{$teacher->id}/documents/{$field}"
             : null;
+
+        $submissionCount = max(1, (int) ($teacher->teacher_submission_count ?? 1));
+        $maxSubmissions = (int) config('bimbelku.teacher_max_submissions', 3);
+        $cooldownUntil = $teacher->last_teacher_rejection_at?->copy()
+            ->addHours((int) config('bimbelku.teacher_reapplication_cooldown_hours', 24));
+        $reapplyAvailableAt = $cooldownUntil?->isFuture() ? $cooldownUntil : null;
+
+        // verification_notes dibersihkan saat tutor mengirim lamaran ulang. Alasan
+        // terakhir tetap ditampilkan dari log audit agar admin tidak kehilangan
+        // konteks penolakan sebelumnya.
+        $latestRejectionNote = collect($history)
+            ->firstWhere('action', 'tutor.rejected');
+        $rejectionReason = $profile?->verification_notes
+            ?: ($teacher->status === 'pending' && $submissionCount > 1
+                ? data_get($latestRejectionNote, 'notes')
+                : null);
 
         return [
             'id' => $teacher->id,
@@ -279,6 +351,16 @@ class AdminController extends Controller
             'phone' => $profile?->phone ?? $profile?->whatsapp_number,
             'verification_notes' => $profile?->verification_notes,
             'verification_stage' => $profile?->verification_stage ?? 'submitted',
+            'rejection_reason' => $rejectionReason,
+            'rejection_count' => (int) ($teacher->teacher_rejection_streak ?? 0),
+            'submission_count' => $submissionCount,
+            'max_submissions' => $maxSubmissions,
+            'can_reapply' => $teacher->status === 'rejected'
+                && $submissionCount < $maxSubmissions
+                && $reapplyAvailableAt === null,
+            'reapply_available_at' => $reapplyAvailableAt?->toIso8601String(),
+            'rejected_at' => $teacher->last_teacher_rejection_at?->toIso8601String(),
+            'reapplication_history' => $history,
             'photo_url' => PublicMedia::url($profile?->photo),
             'identity_document_url' => $documentUrl($profile?->identity_document, 'identity_document'),
             'live_selfie_url' => $documentUrl($profile?->live_selfie, 'live_selfie'),
