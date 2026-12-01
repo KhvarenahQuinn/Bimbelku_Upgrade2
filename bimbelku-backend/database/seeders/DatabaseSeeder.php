@@ -20,7 +20,7 @@ class DatabaseSeeder extends Seeder
         $this->call(StageFiveExperienceSeeder::class);
         $this->call(AdminSeeder::class);
 
-        if (! filter_var(env('SEED_DEMO_USERS', false), FILTER_VALIDATE_BOOLEAN)) {
+        if (app()->environment('production') || ! config('bimbelku.seed_demo_users', false)) {
             return;
         }
 

@@ -13,6 +13,7 @@ use App\Services\PartialPackageRefundService;
 use App\Services\RefundSettlementService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -541,5 +542,26 @@ class AdminFinanceReportControllerTest extends TestCase
         $this->assertStringNotContainsString('append-only', $html);
         $this->assertStringNotContainsString('Pendapatan admin', $html);
         $this->assertStringNotContainsString('<script type="text/php">', $html);
+    }
+
+    public function test_finance_report_export_rejects_concurrent_exports_for_same_admin(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        Sanctum::actingAs($admin);
+
+        $lock = Cache::lock("finance-export:admin:{$admin->id}", 60);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->getJson('/api/admin/finance/report.pdf')
+                ->assertStatus(429)
+                ->assertJsonPath('error_code', 'admin_finance_export_in_progress');
+
+            $this->getJson('/api/admin/finance/report.xlsx')
+                ->assertStatus(429)
+                ->assertJsonPath('error_code', 'admin_finance_export_in_progress');
+        } finally {
+            $lock->release();
+        }
     }
 }

@@ -17,10 +17,13 @@ use Dompdf\Options;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class AdminFinanceReportController extends Controller
 {
+    private const MAX_EXPORT_ROWS = 2000;
+
     private const EVENT_TYPE_LABELS = [
         'wallet_credited' => 'Saldo BimbelKu masuk',
         'wallet_debited' => 'Pemakaian Saldo BimbelKu',
@@ -133,11 +136,16 @@ class AdminFinanceReportController extends Controller
 
     public function pdf(Request $request)
     {
+        return $this->withExportLock($request, fn () => $this->renderPdf($request));
+    }
+
+    private function renderPdf(Request $request)
+    {
         $filters = $this->filters($request);
         $rows = $this->query($filters)
             ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
             ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
-            ->limit(2000)
+            ->limit(self::MAX_EXPORT_ROWS)
             ->get();
         $this->decorateRows($rows);
 
@@ -172,11 +180,16 @@ class AdminFinanceReportController extends Controller
 
     public function excel(Request $request)
     {
+        return $this->withExportLock($request, fn () => $this->renderExcel($request));
+    }
+
+    private function renderExcel(Request $request)
+    {
         $filters = $this->filters($request);
         $rows = $this->query($filters)
             ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
             ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
-            ->limit(2000)
+            ->limit(self::MAX_EXPORT_ROWS)
             ->get();
         $this->decorateRows($rows);
 
@@ -335,6 +348,25 @@ class AdminFinanceReportController extends Controller
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    private function withExportLock(Request $request, callable $callback)
+    {
+        $userId = $request->user()?->getAuthIdentifier() ?? $request->ip();
+        $lock = Cache::lock("finance-export:admin:{$userId}", 60);
+
+        if (! $lock->get()) {
+            return response()->json([
+                'message' => 'Ekspor laporan keuangan masih diproses. Tunggu beberapa detik lalu coba lagi.',
+                'error_code' => 'admin_finance_export_in_progress',
+            ], 429);
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

@@ -23,6 +23,11 @@ class CheckpointFourQualityAuditTest extends TestCase
             ->assertHeader('X-Permitted-Cross-Domain-Policies', 'none')
             ->assertHeader('X-DNS-Prefetch-Control', 'off')
             ->assertHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+
+        foreach (['/api/login', '/api/login/admin', '/api/register', '/api/forgot-password', '/api/reset-password', '/api/email/verification/verify'] as $authEndpoint) {
+            $this->postJson($authEndpoint, [])
+                ->assertHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+        }
     }
 
     public function test_bearer_authenticated_responses_are_not_cacheable(): void

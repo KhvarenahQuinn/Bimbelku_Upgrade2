@@ -134,6 +134,52 @@ class StageSixCFinalRegressionTest extends TestCase
         $this->assertStringNotContainsString('$legacyAdmin->tokens()->delete()', $seeder);
     }
 
+    public function test_admin_seeder_creates_primary_admin_without_overwriting_existing_password(): void
+    {
+        config()->set('bimbelku.primary_admin_email', 'seeded-primary@example.com');
+
+        $previousServer = $_SERVER['SEED_ADMIN_PASSWORD'] ?? null;
+        $previousEnv = $_ENV['SEED_ADMIN_PASSWORD'] ?? null;
+        $previousGetenv = getenv('SEED_ADMIN_PASSWORD');
+
+        $_SERVER['SEED_ADMIN_PASSWORD'] = 'initial-super-secret-123';
+        $_ENV['SEED_ADMIN_PASSWORD'] = 'initial-super-secret-123';
+        putenv('SEED_ADMIN_PASSWORD=initial-super-secret-123');
+
+        try {
+            $this->seed(\Database\Seeders\AdminSeeder::class);
+
+            $admin = User::query()->where('email', 'seeded-primary@example.com')->firstOrFail();
+            $this->assertSame('super_admin', $admin->admin_type);
+            $this->assertTrue(\Illuminate\Support\Facades\Hash::check('initial-super-secret-123', $admin->password));
+
+            // Simulate a rotated production password before re-running the seeder.
+            $admin->forceFill(['password' => \Illuminate\Support\Facades\Hash::make('rotated-prod-secret-456')])->save();
+
+            $_SERVER['SEED_ADMIN_PASSWORD'] = 'another-seed-secret-789';
+            $_ENV['SEED_ADMIN_PASSWORD'] = 'another-seed-secret-789';
+            putenv('SEED_ADMIN_PASSWORD=another-seed-secret-789');
+
+            $this->seed(\Database\Seeders\AdminSeeder::class);
+
+            $reseeded = User::query()->where('email', 'seeded-primary@example.com')->firstOrFail();
+            $this->assertTrue(\Illuminate\Support\Facades\Hash::check('rotated-prod-secret-456', $reseeded->password));
+            $this->assertFalse(\Illuminate\Support\Facades\Hash::check('another-seed-secret-789', $reseeded->password));
+        } finally {
+            if ($previousServer === null) {
+                unset($_SERVER['SEED_ADMIN_PASSWORD']);
+            } else {
+                $_SERVER['SEED_ADMIN_PASSWORD'] = $previousServer;
+            }
+            if ($previousEnv === null) {
+                unset($_ENV['SEED_ADMIN_PASSWORD']);
+            } else {
+                $_ENV['SEED_ADMIN_PASSWORD'] = $previousEnv;
+            }
+            putenv($previousGetenv === false ? 'SEED_ADMIN_PASSWORD' : "SEED_ADMIN_PASSWORD={$previousGetenv}");
+        }
+    }
+
     public function test_student_teacher_and_admin_routes_remain_isolated(): void
     {
         $student = User::factory()->create([

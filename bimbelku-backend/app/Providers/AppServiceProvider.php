@@ -261,6 +261,8 @@ class AppServiceProvider extends ServiceProvider
         $registerIsolatedLimiter('admin-payout-force-fail', 5, 'Penandaan gagal pencairan dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['payout']);
         $registerIsolatedLimiter('admin-tutor-exit', 5, 'Refund keluar tutor dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['learningPackage']);
         $registerIsolatedLimiter('admin-session-decision', 20, 'Keputusan sesi dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');
+        $registerIsolatedLimiter('admin-finance-report', 30, 'Laporan keuangan dimuat terlalu sering. Tunggu :seconds detik lalu coba lagi.');
+        $registerIsolatedLimiter('admin-finance-export', 5, 'Ekspor laporan keuangan dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('student-session-appeal', 5, 'Banding sesi dibuat terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['booking']);
         $registerIsolatedLimiter('teacher-payout-otp', 5, 'Permintaan kode verifikasi rekening terlalu sering. Tunggu :seconds detik lalu coba lagi.');
 
