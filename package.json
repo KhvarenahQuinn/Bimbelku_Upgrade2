@@ -98,7 +98,8 @@
     "preview:frontend": "vite preview",
     "check:testing-matrix": "node scripts/check-testing-matrix.mjs",
     "check:testing-stage1": "node scripts/check-testing-stage1.mjs",
-    "audit:testing-readiness": "php scripts/audit-testing-readiness.php"
+    "audit:testing-readiness": "php scripts/audit-testing-readiness.php",
+    "test:e2e:reapply": "playwright test e2e/teacher-reapplication.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",

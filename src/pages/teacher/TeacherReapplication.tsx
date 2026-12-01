@@ -268,7 +268,7 @@ export default function TeacherReapplication() {
     if (Object.keys(next).length) {
       setErrors(next);
       setSummaryError("Lengkapi isian yang ditandai sebelum melanjutkan.");
-      document.getElementById(`reapply-${Object.keys(next)[0]?.replaceAll("_", "-")}`)?.focus();
+      document.getElementById(`reapply-row-${Object.keys(next)[0]?.replaceAll("_", "-")}`)?.focus();
       return;
     }
     setErrors({});
@@ -477,7 +477,7 @@ export default function TeacherReapplication() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div id="reapply-expertise">
+              <div id="reapply-row-expertise">
                 <Label htmlFor="reapply-expertise" className="font-bold text-slate-700">Satu mata pelajaran</Label>
                 <Suspense fallback={<div className="mt-2 h-12 rounded-xl bg-slate-100" aria-hidden="true" />}>
                   <SubjectCombobox
@@ -498,7 +498,7 @@ export default function TeacherReapplication() {
                 </Suspense>
                 {fieldError(errors, "expertise") && <p className="mt-1 text-xs font-semibold text-red-700">{errors.expertise}</p>}
               </div>
-              <div id="reapply-teaching-method">
+              <div id="reapply-row-teaching-method">
                 <Label htmlFor="reapply-teaching-method" className="font-bold text-slate-700">Metode mengajar</Label>
                 <Select value={form.teaching_method} onValueChange={(value) => setForm((current) => ({ ...current, teaching_method: value }))}>
                   <SelectTrigger id="reapply-teaching-method" className="mt-2 h-12 rounded-xl bg-white"><SelectValue /></SelectTrigger>
@@ -511,7 +511,7 @@ export default function TeacherReapplication() {
               </div>
             </div>
 
-            <div id="reapply-public-degree">
+            <div id="reapply-row-public-degree">
               <Label htmlFor="reapply-public-degree" className="font-bold text-slate-700">Gelar atau pendidikan terakhir</Label>
               <Input
                 id="reapply-public-degree"
@@ -524,7 +524,7 @@ export default function TeacherReapplication() {
               {fieldError(errors, "public_degree") && <p className="mt-1 text-xs font-semibold text-red-700">{errors.public_degree}</p>}
             </div>
 
-            <fieldset id="reapply-levels">
+            <fieldset id="reapply-row-levels">
               <legend className="text-sm font-bold text-slate-700">Jenjang yang dapat diajar</legend>
               <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {availableLevels.map((level) => (
@@ -543,7 +543,7 @@ export default function TeacherReapplication() {
             </fieldset>
 
             <div className="grid gap-4">
-              <div id="reapply-linkedin">
+              <div id="reapply-row-linkedin">
                 <Label htmlFor="reapply-linkedin" className="font-bold text-slate-700">LinkedIn atau portofolio</Label>
                 <Input
                   id="reapply-linkedin"
@@ -555,7 +555,7 @@ export default function TeacherReapplication() {
                 />
                 {fieldError(errors, "linkedin") && <p className="mt-1 text-xs font-semibold text-red-700">{errors.linkedin}</p>}
               </div>
-              <div id="reapply-address">
+              <div id="reapply-row-address">
                 <Label htmlFor="reapply-address" className="font-bold text-slate-700">Alamat domisili</Label>
                 <Textarea
                   id="reapply-address"
@@ -565,7 +565,7 @@ export default function TeacherReapplication() {
                   placeholder="Opsional, membantu penugasan kelas tatap muka"
                 />
               </div>
-              <div id="reapply-bio">
+              <div id="reapply-row-bio">
                 <Label htmlFor="reapply-bio" className="font-bold text-slate-700">Ringkasan pengalaman mengajar</Label>
                 <Textarea
                   id="reapply-bio"
@@ -590,7 +590,7 @@ export default function TeacherReapplication() {
 
             <div className="grid gap-3">
               {(Object.keys(DOCUMENT_RULES) as FileKey[]).map((key) => (
-                <div key={key} id={`reapply-${key.replaceAll("_", "-")}`}>
+                <div key={key} id={`reapply-row-${key.replaceAll("_", "-")}`}>
                   <FileField
                     label={DOCUMENT_RULES[key].label}
                     required={DOCUMENT_RULES[key].required}
@@ -630,7 +630,7 @@ export default function TeacherReapplication() {
               </dl>
             </div>
 
-            <div id="reapply-submit-password">
+            <div id="reapply-row-submit-password">
               <Label htmlFor="reapply-submit-password" className="font-bold text-slate-700">Kata sandi akun (konfirmasi)</Label>
               <Input
                 id="reapply-submit-password"
