@@ -1,9 +1,10 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
 import axios from "axios";
 import { Link } from "react-router-dom";
 
 import AdminLayout from "@/components/AdminLayout";
+import { ADMIN_PERMISSIONS, canAdmin, readStoredAdmin } from "@/lib/adminPermissions";
 import http, { clearApiCache, getCached } from "@/lib/http";
 import { notify } from "@/lib/notify";
 import { sanitizePhoneInput } from "@/lib/validation";
@@ -175,6 +176,8 @@ const emptyTestimonial = (sortOrder: number): AdminTestimonial => ({
 });
 
 export default function PublicWebsiteSettings() {
+  const admin = useMemo(readStoredAdmin, []);
+  const canManageContent = canAdmin(admin, ADMIN_PERMISSIONS.CONTENT_MANAGE);
   const [settings, setSettings] = useState<WebsiteSettings>(defaultSettings);
   const [sections, setSections] = useState<WebsiteSection[]>([]);
   const [trustItems, setTrustItems] = useState<TrustItem[]>([]);
@@ -431,6 +434,17 @@ export default function PublicWebsiteSettings() {
           </div>
         </header>
 
+        {canManageContent && (
+          <div className="flex flex-col gap-3 rounded-3xl border border-indigo-200 bg-indigo-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm leading-6 text-indigo-950">
+              <strong>Mengelola banner promo &amp; tutorial dashboard?</strong> Banner promo dan tutorial onboarding di dalam dashboard Murid dan Tutor dikelola terpisah di halaman Paket, Promo &amp; Konten.
+            </p>
+            <Link to="/admin/stage-five" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-indigo-800 px-4 text-sm font-bold text-white transition hover:bg-indigo-900">
+              Buka Paket, Promo &amp; Konten
+            </Link>
+          </div>
+        )}
+
         <Panel title="Identitas dan kontak" description="Dipakai bersama oleh header, footer, metadata, dan tombol konsultasi.">
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Nama brand"><input value={settings.brand_name} onChange={(event) => updateSetting("brand_name", event.target.value)} maxLength={80} required className="form-field" /></Field>
@@ -441,11 +455,10 @@ export default function PublicWebsiteSettings() {
           </div>
         </Panel>
 
-        <Panel title="Bar informasi dan CTA" description="Bar dapat disembunyikan. Tujuan menu dan CTA dibatasi ke path internal agar navigasi aman.">
+        <Panel title="Animasi dan CTA utama" description="Atur animasi halaman publik serta teks dan tujuan CTA utama. Tujuan CTA dibatasi ke path internal agar navigasi aman.">
           <div className="grid gap-4 md:grid-cols-2">
-            <Toggle label="Tampilkan bar informasi" checked={settings.information_bar_enabled} onChange={(checked) => updateSetting("information_bar_enabled", checked)} />
             <Toggle label="Aktifkan animasi terarah" checked={settings.animations_enabled} onChange={(checked) => updateSetting("animations_enabled", checked)} />
-            <Field label="Isi bar informasi" wide><input value={nullable(settings.information_bar_text)} onChange={(event) => updateSetting("information_bar_text", event.target.value)} maxLength={180} className="form-field" /></Field>
+            <div className="hidden md:block" />
             <Field label="Teks CTA utama"><input value={settings.primary_cta_label} onChange={(event) => updateSetting("primary_cta_label", event.target.value)} className="form-field" /></Field>
             <Field label="Tujuan CTA"><input value={settings.primary_cta_url} onChange={(event) => updateSetting("primary_cta_url", event.target.value)} pattern="/.*" className="form-field" /></Field>
           </div>
@@ -462,7 +475,7 @@ export default function PublicWebsiteSettings() {
           </div>
         </Panel>
 
-        <Panel title="Navigasi" description="Menu dapat disembunyikan tanpa menghapus konfigurasi dan hanya diarahkan ke halaman internal.">
+        <Panel title="Tautan Footer (Jelajahi)" description="Menampilkan maksimal 5 tautan aktif pertama pada kolom Jelajahi di footer website. Menu dapat disembunyikan tanpa menghapus konfigurasi dan hanya diarahkan ke halaman internal.">
           <div className="space-y-3">
             {settings.navigation_items.map((item, index) => (
               <div key={item.key} className="grid gap-3 rounded-2xl border border-stone-200 p-4 sm:grid-cols-[1fr_1.4fr_auto] sm:items-end">

@@ -573,9 +573,11 @@ class WebsiteContentController extends Controller
             'source_key', 'source_note', 'is_visible', 'sort_order',
         ]);
         $payload['source_updated_at'] = $item->source_updated_at?->toJSON();
-        $payload['resolved_value'] = $item->source_type === 'system'
-            ? $this->systemValue($item->source_key)
-            : $item->display_value;
+        $payload['resolved_value'] = match ($item->source_type) {
+            'system' => $this->systemValue($item->source_key),
+            'manual' => $item->display_value,
+            default => null,
+        };
 
         if (! $admin) {
             unset($payload['source_note']);

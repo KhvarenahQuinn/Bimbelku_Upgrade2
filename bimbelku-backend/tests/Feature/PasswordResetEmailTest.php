@@ -129,7 +129,8 @@ class PasswordResetEmailTest extends TestCase
             'token' => $token,
             'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
-        ])->assertOk();
+        ])->assertOk()
+            ->assertJsonPath('redirect_to', '/login');
 
         $fresh = $user->fresh();
         $this->assertTrue(Hash::check('new-password-123', $fresh->password));
@@ -137,6 +138,90 @@ class PasswordResetEmailTest extends TestCase
         $this->assertNotNull($fresh->password_updated_at);
         $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
         $this->assertDatabaseCount('personal_access_tokens', 0);
+    }
+
+    public function test_active_admin_reset_returns_admin_login_redirect_and_revokes_sessions(): void
+    {
+        $admin = User::factory()->create([
+            'email' => 'admin-reset@example.com',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => Hash::make('old-password'),
+            'has_password' => true,
+        ]);
+        $admin->createToken('device');
+        $token = 'valid-admin-reset-token';
+        DB::table('password_reset_tokens')->insert([
+            'email' => $admin->email,
+            'token' => Hash::make($token),
+            'created_at' => now(),
+        ]);
+
+        $this->postJson('/api/reset-password', [
+            'email' => $admin->email,
+            'token' => $token,
+            'password' => 'new-admin-password-123',
+            'password_confirmation' => 'new-admin-password-123',
+        ])->assertOk()
+            ->assertJsonPath('redirect_to', '/admin/login');
+
+        $fresh = $admin->fresh();
+        $this->assertTrue(Hash::check('new-admin-password-123', $fresh->password));
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $admin->email]);
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+    }
+
+    public function test_inactive_admin_reset_does_not_leak_admin_login_redirect(): void
+    {
+        $admin = User::factory()->create([
+            'email' => 'blocked-admin@example.com',
+            'role' => 'admin',
+            'status' => 'blocked',
+            'password' => Hash::make('old-password'),
+            'has_password' => true,
+        ]);
+        $token = 'blocked-admin-reset-token';
+        DB::table('password_reset_tokens')->insert([
+            'email' => $admin->email,
+            'token' => Hash::make($token),
+            'created_at' => now(),
+        ]);
+
+        $this->postJson('/api/reset-password', [
+            'email' => $admin->email,
+            'token' => $token,
+            'password' => 'new-admin-password-123',
+            'password_confirmation' => 'new-admin-password-123',
+        ])->assertOk()
+            ->assertJsonPath('redirect_to', '/login');
+    }
+
+    public function test_soft_deleted_user_token_is_rejected_without_redirect_to_and_cleaned_up(): void
+    {
+        $admin = User::factory()->create([
+            'email' => 'deleted-admin@example.com',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => Hash::make('old-password'),
+        ]);
+        $token = 'deleted-admin-reset-token';
+        DB::table('password_reset_tokens')->insert([
+            'email' => $admin->email,
+            'token' => Hash::make($token),
+            'created_at' => now(),
+        ]);
+        $admin->delete();
+
+        $this->postJson('/api/reset-password', [
+            'email' => $admin->email,
+            'token' => $token,
+            'password' => 'new-admin-password-123',
+            'password_confirmation' => 'new-admin-password-123',
+        ])->assertStatus(400)
+            ->assertJsonPath('message', 'Token tidak valid atau email salah.')
+            ->assertJsonMissingPath('redirect_to');
+
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $admin->email]);
     }
 
     public function test_reset_password_rejects_wrong_or_expired_tokens(): void
@@ -156,7 +241,8 @@ class PasswordResetEmailTest extends TestCase
             'token' => 'wrong-token',
             'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
-        ])->assertStatus(400);
+        ])->assertStatus(400)
+            ->assertJsonMissingPath('redirect_to');
 
         $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
 
@@ -165,7 +251,8 @@ class PasswordResetEmailTest extends TestCase
             'token' => 'valid-token',
             'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
-        ])->assertStatus(400);
+        ])->assertStatus(400)
+            ->assertJsonMissingPath('redirect_to');
 
         $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
         $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);

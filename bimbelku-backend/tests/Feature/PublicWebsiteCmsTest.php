@@ -126,6 +126,23 @@ class PublicWebsiteCmsTest extends TestCase
             ->assertJsonPath('message', 'Catatan sumber dan tanggal pembaruan wajib diisi untuk data manual ke-1.');
     }
 
+    public function test_commitment_trust_item_never_exposes_stale_display_value_as_resolved_value(): void
+    {
+        $item = WebsiteTrustItem::query()->firstOrFail();
+        $item->update([
+            'source_type' => 'commitment',
+            'source_key' => null,
+            'display_value' => '999+',
+            'is_visible' => true,
+        ]);
+
+        $response = $this->getJson('/api/website-content')->assertOk();
+        $resolved = collect($response->json('trust_items'))->firstWhere('id', $item->id);
+
+        $this->assertNotNull($resolved);
+        $this->assertNull($resolved['resolved_value']);
+    }
+
     public function test_admin_can_publish_verified_testimonial_with_private_proof(): void
     {
         Storage::fake('public');

@@ -1,5 +1,6 @@
 import { notify } from "@/lib/notify";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   BookOpenCheck,
   Clock3,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import AdminLayout from "@/components/AdminLayout";
+import { ADMIN_PERMISSIONS, canAdmin, readStoredAdmin } from "@/lib/adminPermissions";
 import { ResponsiveMultiSelect, ResponsiveSelect } from "@/components/ResponsiveSelect";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -61,6 +63,8 @@ const emptyBanner: Omit<Banner, "id"> = { title: "", description: "", button_tex
 const emptyTutorial: Omit<Tutorial, "id"> = { role: "student", context: "dashboard", title: "", description: "", sort_order: 0, is_active: true, steps: [{ title: "Langkah 1", body: "", image_path: "", sort_order: 0 }] };
 
 export default function StageFiveManagement() {
+  const admin = useMemo(readStoredAdmin, []);
+  const canManageWebsite = canAdmin(admin, ADMIN_PERMISSIONS.SETTINGS_MANAGE);
   const confirm = useConfirmDialog();
   const [tab, setTab] = useState<Tab>("plans");
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -127,6 +131,17 @@ export default function StageFiveManagement() {
           <h1 className="mt-3 text-3xl font-black">Pusat pengalaman BimbelKu</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-violet-100/70">Paket, diskon, banner dashboard, dan tutorial dikelola tanpa mengubah kode.</p>
         </section>
+
+        {canManageWebsite && (
+          <div className="flex flex-col gap-3 rounded-3xl border border-orange-200 bg-orange-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm leading-6 text-orange-950">
+              <strong>Mengelola teks landing page, kontak, atau testimoni publik?</strong> Konten halaman publik dikelola terpisah di Pengaturan Website Publik.
+            </p>
+            <Link to="/admin/website" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-[#C2410C] px-4 text-sm font-bold text-white transition hover:bg-[#9A3412]">
+              Buka Website Publik
+            </Link>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-2 md:grid-cols-4">
           <TabButton icon={BookOpenCheck} active={tab === "plans"} onClick={() => setTab("plans")}>Paket</TabButton>

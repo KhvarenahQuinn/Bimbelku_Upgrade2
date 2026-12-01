@@ -104,17 +104,28 @@ class PasswordResetController extends Controller
 
         // Update Password User
         $user = User::where('email', $email)->first();
-        if ($user) {
-            $user->password = Hash::make($request->password);
-            $user->has_password = true;
-            $user->password_updated_at = now();
-            $user->save();
-            $user->tokens()->delete();
+        if (! $user) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+            return response()->json(['message' => 'Token tidak valid atau email salah.'], 400);
         }
+
+        $user->password = Hash::make($request->password);
+        $user->has_password = true;
+        $user->password_updated_at = now();
+        $user->save();
+        $user->tokens()->delete();
 
         // Hapus Token setelah dipakai
         DB::table('password_reset_tokens')->where('email', $email)->delete();
 
-        return response()->json(['message' => 'Password berhasil diubah. Silakan login.']);
+        $redirectTo = ($user->role === 'admin' && $user->status === 'active')
+            ? '/admin/login'
+            : '/login';
+
+        return response()->json([
+            'message' => 'Password berhasil diubah. Silakan login.',
+            'redirect_to' => $redirectTo,
+        ]);
     }
 }

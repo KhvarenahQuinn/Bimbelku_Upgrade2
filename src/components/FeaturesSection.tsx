@@ -13,12 +13,15 @@ const comparisons = [
   ["Tutor", "Matching setelah pembayaran terverifikasi", "Biasanya ditentukan penyelenggara"],
 ];
 
+const LEGACY_PROOF_DESCRIPTION =
+  "Lihat contoh bagaimana verifikasi, matching, jadwal, dan laporan bekerja di sistem BimbelKu.";
+
 export default function FeaturesSection() {
   const { section } = useWebsiteContent();
   const cms = section("proof");
   const eyebrow = !cms?.eyebrow || cms.eyebrow === "Bukti di dalam produk" ? "Bandingkan cara belajarnya" : cms.eyebrow;
   const title = !cms?.title || cms.title === "Yang dijanjikan di depan, terlihat lagi di dashboard." ? "Pilih pola belajar yang cocok—lihat bedanya secara cepat." : cms.title;
-  const description = !cms?.description || cms.description.includes("verifikasi, matching, jadwal") ? "Bukan untuk menyatakan satu metode selalu lebih baik. Bagian ini membantu orang tua melihat kapan privat lebih relevan dan kapan kelas besar sudah cukup." : cms.description;
+  const description = !cms?.description || cms.description === LEGACY_PROOF_DESCRIPTION ? "Bukan untuk menyatakan satu metode selalu lebih baik. Bagian ini membantu orang tua melihat kapan privat lebih relevan dan kapan kelas besar sudah cukup." : cms.description;
 
   return <section className="relative overflow-hidden py-20 text-white sm:py-24" style={{ backgroundColor: "#071A2D" }}>
     <LandingAmbientOrbit variant="spark" color="#F6B94A" style={{ width: 250, height: 250, top: 10, right: 16, opacity: 0.72 }} />
