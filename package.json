@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:unit": "node --test src/lib/*.test.mjs",
+    "test:e2e:finance": "playwright test e2e/admin-finance-center.spec.ts",
     "check:contracts": "node scripts/check-api-contract.mjs",
     "check:file-preview": "node scripts/check-file-preview.mjs",
     "check:security-static": "node scripts/check-security-baseline.mjs && node scripts/check-xendit-payment.mjs && npm run check:seo",
@@ -122,6 +123,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@playwright/test": "1.64.1",
     "@types/node": "^22.16.5",
     "@types/react": "^18.3.23",
     "@types/react-dom": "^18.3.7",

@@ -51,5 +51,9 @@ graphify-out/
 
 mytemuan.md
 
+# Playwright artifacts
+test-results/
+playwright-report/
+
 
 
