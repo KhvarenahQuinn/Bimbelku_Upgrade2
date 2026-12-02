@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StudentOrderReceiptTest extends TestCase
@@ -421,6 +422,10 @@ class StudentOrderReceiptTest extends TestCase
             // CARDS
             'CARDS' => 'Xendit (Kartu Kredit/Debit)',
             'CREDIT_CARD' => 'Xendit (Kartu Kredit/Debit)',
+            'VISA' => 'Xendit (Kartu Kredit/Debit)',
+            'MASTERCARD' => 'Xendit (Kartu Kredit/Debit)',
+            'JCB' => 'Xendit (Kartu Kredit/Debit)',
+            'AMEX' => 'Xendit (Kartu Kredit/Debit)',
             // ONLINE BANKING / DIRECT DEBIT
             'DC_MANDIRI' => 'Xendit (Direct Debit Mandiri)',
             'MANDIRI_DIRECT_DEBIT' => 'Xendit (Direct Debit Mandiri)',
@@ -667,6 +672,90 @@ class StudentOrderReceiptTest extends TestCase
         }
 
         $this->get("/api/student/orders/{$order->id}/receipt")->assertOk();
+    }
+
+    /**
+     * A brand-new Payment Session checkout: the row is still `pending` and has
+     * no `py-...`, no `pr-...` and no channel. The session GET is the first place
+     * Xendit exposes those ids, so this is the exact live path that used to
+     * settle into a paid order with a blank channel and need a manual backfill.
+     */
+    public static function liveCheckoutChannels(): array
+    {
+        return [
+            'virtual account' => ['CIMB', 'Xendit (Virtual Account CIMB Niaga)'],
+            'qris' => ['QRIS', 'Xendit (QRIS)'],
+        ];
+    }
+
+    #[DataProvider('liveCheckoutChannels')]
+    public function test_live_checkout_sync_resolves_and_stores_the_channel_without_backfill(string $channelCode, string $expectedLabel): void
+    {
+        config([
+            'xendit.enabled' => true,
+            'xendit.secret_key' => 'xnd_development_test',
+            'xendit.webhook_token' => 'test-webhook-token',
+            'xendit.base_url' => 'https://api.xendit.co',
+        ]);
+
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'PKG-20261202105331-12-71',
+            'amount' => 90000,
+            'status' => 'pending',
+            'payment_provider' => 'xendit',
+            'external_received_amount' => 0,
+            'wallet_reserved_amount' => 0,
+            'gateway_session_id' => 'ps-live-checkout',
+            'gateway_reference_id' => 'PKG-20261202105331-12-71',
+            'gateway_status' => 'ACTIVE',
+            'gateway_expected_amount' => 90000,
+            'gateway_paid_at' => null,
+            'gateway_payment_id' => null,
+            'gateway_payment_request_id' => null,
+            'xendit_payment_request_id' => null,
+            'gateway_channel_code' => null,
+        ]);
+
+        $this->assertNull($order->gateway_payment_id);
+        $this->assertNull($order->gateway_channel_code);
+
+        Http::fake([
+            'api.xendit.co/sessions/ps-live-checkout' => Http::response([
+                'payment_session_id' => 'ps-live-checkout',
+                'reference_id' => 'PKG-20261202105331-12-71',
+                'status' => 'COMPLETED',
+                'amount' => 90000,
+                'payment_id' => 'py-live-checkout',
+                'payment_request_id' => 'pr-live-checkout',
+                'latest_payment_request_id' => 'pr-live-checkout',
+            ], 200),
+            'api.xendit.co/v3/payment_requests/*' => Http::response(['error_code' => 'NOT_FOUND'], 404),
+            'api.xendit.co/v3/payments/py-live-checkout' => Http::response([
+                'payment_id' => 'py-live-checkout',
+                'payment_request_id' => 'pr-live-checkout',
+                'channel_code' => $channelCode,
+                'status' => 'SUCCEEDED',
+            ], 200),
+        ]);
+
+        Sanctum::actingAs($student);
+        $this->postJson("/api/orders/{$order->id}/payment-status-sync")
+            ->assertOk()
+            ->assertJsonPath('status', 'paid');
+
+        $order->refresh();
+        $this->assertSame('paid', $order->status);
+        $this->assertSame($channelCode, $order->gateway_channel_code);
+        $this->assertSame('py-live-checkout', $order->gateway_payment_id);
+        $this->assertSame($expectedLabel, XenditPaymentChannel::label($order->gateway_channel_code));
+
+        // The channel the resolver read came from the payment id the session
+        // GET had just revealed, not from anything already stored on the row.
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/v3/payments/py-live-checkout'));
+
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $order->id);
+        $this->assertSame($expectedLabel, $row['payment_channel_label']);
     }
 
     private function createPackageOrder(User $student, array $overrides = []): Order

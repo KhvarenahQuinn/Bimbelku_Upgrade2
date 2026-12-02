@@ -296,16 +296,26 @@ class XenditPaymentService
      * Reads are best effort. A receipt must never fail because Xendit is slow,
      * and the caller stores the answer on the order once.
      *
+     * $paymentId/$paymentRequestId exist because a fresh Payment Session order
+     * has neither id on the row yet: GET /sessions/{ps-...} is the first place
+     * both appear, and it is read before the paid transition is persisted. Pass
+     * them so the very first settlement can label itself instead of waiting for
+     * a manual backfill.
+     *
      * @return array{channel_code:?string, payment_request_id:?string}
      */
-    public function resolveChannelMetadata(Order $order): array
+    public function resolveChannelMetadata(Order $order, ?string $paymentId = null, ?string $paymentRequestId = null): array
     {
         $result = ['channel_code' => null, 'payment_request_id' => null];
         if (! $this->configured()) {
             return $result;
         }
 
-        $requestId = $order->xendit_payment_request_id ?: $order->gateway_payment_request_id;
+        $requestId = collect([
+            $paymentRequestId,
+            $order->xendit_payment_request_id,
+            $order->gateway_payment_request_id,
+        ])->first(fn ($value) => is_string($value) && trim($value) !== '');
         if (filled($requestId)) {
             $data = $this->getJson('/v3/payment_requests/'.rawurlencode((string) $requestId));
             if (is_array($data)) {
@@ -321,10 +331,11 @@ class XenditPaymentService
         // Session checkout. This response also carries the payment request id
         // that the session flow never persisted.
         $paymentId = collect([
+            $paymentId,
             $order->gateway_payment_id,
             $order->getAttribute('gateway_reference'),
             $order->provider_reference,
-        ])->first(fn ($value) => is_string($value) && str_starts_with($value, 'py-'));
+        ])->first(fn ($value) => is_string($value) && trim($value) !== '' && str_starts_with(trim($value), 'py-'));
         if (blank($paymentId)) {
             return $result;
         }

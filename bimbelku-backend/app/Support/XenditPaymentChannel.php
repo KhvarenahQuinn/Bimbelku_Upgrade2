@@ -80,8 +80,12 @@ final class XenditPaymentChannel
     /** QR CODE. */
     private const QRIS = ['QRIS'];
 
-    /** CARDS. */
-    private const CARDS = ['CARDS', 'CARD', 'CREDIT_CARD', 'DEBIT_CARD', 'CARDS_CREDIT'];
+    /** CARDS. Card brands are listed because a v3 payment can report the
+     * brand as `channel_code` instead of the generic `CARDS` family. */
+    private const CARDS = [
+        'CARDS', 'CARD', 'CREDIT_CARD', 'DEBIT_CARD', 'CARDS_CREDIT',
+        'VISA', 'MASTERCARD', 'JCB', 'AMEX',
+    ];
 
     /**
      * Category words that carry no specific channel. They must never be turned

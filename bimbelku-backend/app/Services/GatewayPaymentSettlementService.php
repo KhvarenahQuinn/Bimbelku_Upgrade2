@@ -71,7 +71,11 @@ class GatewayPaymentSettlementService
                 }
 
                 // Resolved before the transaction so a slow Xendit read never
-                // holds a row lock on a payment that already moved money.
+                // holds a row lock on a payment that already moved money. The
+                // session GET is the first place a brand-new Payment Session
+                // order exposes `py-...`/`pr-...`, so those candidates are
+                // handed to the resolver directly instead of relying on a
+                // later backfill.
                 $meta = $this->channelMetadata($current, $data);
 
                 DB::transaction(function () use ($current, $data, $paidAmount, $meta) {
@@ -216,14 +220,6 @@ class GatewayPaymentSettlementService
     }
 
     /**
-     * Channel that actually paid this order.
-     *
-     * A webhook payload answers immediately. A return-page or polling sync only
-     * has a Session GET, which never carries the channel, so the v3 payment
-     * request is asked once. Both paths are non-fatal: a missing label must not
-     * abort a settlement that already moved money.
-     */
-    /**
      * Channel metadata that actually paid this order.
      *
      * A webhook payload answers immediately. A return-page or polling sync only
@@ -233,7 +229,7 @@ class GatewayPaymentSettlementService
      *
      * @return array{channel_code:?string, payment_request_id:?string}
      */
-    private function channelMetadata(Order $order, array $data = []): array
+    private function channelMetadata(Order $order, array $data = [], ?string $paymentId = null, ?string $paymentRequestId = null): array
     {
         $fromPayload = XenditPaymentChannel::codeFromPayload($data);
         if ($fromPayload !== null) {
@@ -241,12 +237,40 @@ class GatewayPaymentSettlementService
         }
 
         try {
-            return $this->xendit->resolveChannelMetadata($order);
+            $identifiers = $this->sessionIdentifiers($data);
+
+            return $this->xendit->resolveChannelMetadata(
+                $order,
+                $paymentId ?? $identifiers['payment_id'],
+                $paymentRequestId ?? $identifiers['payment_request_id'],
+            );
         } catch (\Throwable $exception) {
             report($exception);
 
             return ['channel_code' => null, 'payment_request_id' => null];
         }
+    }
+
+    /**
+     * Payment ids a Session GET or a webhook payload already carries. A fresh
+     * Payment Session order has neither of them on the row yet, so these are
+     * the only candidates available before the paid transition is persisted.
+     *
+     * @return array{payment_id:?string, payment_request_id:?string}
+     */
+    private function sessionIdentifiers(array $data): array
+    {
+        $first = fn (array $paths) => collect($paths)
+            ->map(fn (string $path) => Arr::get($data, $path))
+            ->first(fn ($value) => is_string($value) && trim($value) !== '');
+
+        $paymentId = $first(['payment_id', 'payment.id']);
+        $requestId = $first(['payment_request_id', 'latest_payment_request_id', 'payment_request.id', 'payment.payment_request_id']);
+
+        return [
+            'payment_id' => is_string($paymentId) ? trim($paymentId) : null,
+            'payment_request_id' => is_string($requestId) ? trim($requestId) : null,
+        ];
     }
 
     /**

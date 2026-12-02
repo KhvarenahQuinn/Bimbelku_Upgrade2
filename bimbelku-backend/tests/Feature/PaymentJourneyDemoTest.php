@@ -78,7 +78,12 @@ class PaymentJourneyDemoTest extends TestCase
             $this->postJson("/api/orders/{$order->id}/xendit-session", [], [
                 'Idempotency-Key' => "demo-private-{$participants}-retry",
             ])->assertOk()->assertJsonPath('data.checkout_url', $first->json('data.checkout_url'));
-            Http::assertSentCount($participants);
+            // Only session creation is counted: the settlement path also reads
+            // the channel from Xendit, and that must not be mistaken for a
+            // duplicate checkout.
+            $sessionCreates = Http::recorded(fn ($request) => $request->method() === 'POST'
+                && str_ends_with($request->url(), '/sessions'));
+            $this->assertCount($participants, $sessionCreates);
 
             $this->completeGatewayPayment($order, $sessionId, "private-{$participants}");
             $this->assertSame('paid', $order->fresh()->status);

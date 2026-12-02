@@ -149,10 +149,10 @@ class XenditPaymentController extends Controller
     ) {
         abort_unless((int) $order->user_id === (int) $request->user()->id, 403);
 
-        if (blank($order->gateway_session_id) || $order->status === 'paid') {
-            // An order paid before the channel was stored heals here: the sync
+        if (blank($order->gateway_session_id) || in_array($order->status, ['paid', 'refund_pending', 'refunded'], true)) {
+            // An order settled before the channel was stored heals here: the sync
             // endpoint is the one place the student already opens on return.
-            if ($order->status === 'paid' && blank($order->gateway_channel_code)) {
+            if (in_array($order->status, ['paid', 'refund_pending', 'refunded'], true) && blank($order->gateway_channel_code)) {
                 app(GatewayPaymentSettlementService::class)->backfillChannelCode($order);
                 $order = $order->fresh();
             }
