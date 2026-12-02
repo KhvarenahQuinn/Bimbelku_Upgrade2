@@ -15,4 +15,6 @@ return [
     'payout_api_version' => env('XENDIT_PAYOUT_API_VERSION', '2025-09-01'),
     // Payments API v3 refunds only accept this single api-version value.
     'refund_api_version' => env('XENDIT_REFUND_API_VERSION', '2024-11-11'),
+    // Payment Request v3 requires the same dated api-version header.
+    'api_version' => env('XENDIT_API_VERSION', '2024-11-11'),
 ];
