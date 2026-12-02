@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Order;
 use App\Models\User;
 use App\Support\PaymentWindow;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Carbon;
@@ -281,6 +282,40 @@ class XenditPaymentService
         }
 
         return $data;
+    }
+
+    /**
+     * The Session API never returns the channel that was used, so the v3 payment
+     * request is the only authoritative source for a return/polling-settled
+     * order. Reads are best effort: a receipt must never fail because Xendit is
+     * slow, and the caller stores the answer on the order once.
+     */
+    public function fetchPaymentRequestChannelCode(Order $order): ?string
+    {
+        $requestId = $order->xendit_payment_request_id ?: $order->gateway_payment_request_id;
+        if (! $this->configured() || blank($requestId)) {
+            return null;
+        }
+
+        try {
+            $response = $this->client()
+                ->withHeader('api-version', (string) config('xendit.api_version', '2024-11-11'))
+                ->get(config('xendit.base_url').'/v3/payment_requests/'.rawurlencode((string) $requestId));
+        } catch (ConnectionException $exception) {
+            report($exception);
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            report(new RuntimeException('Xendit get payment request failed: '.$response->status()));
+
+            return null;
+        }
+
+        $data = $response->json();
+
+        return is_array($data) ? XenditPaymentChannel::codeFromPayload($data) : null;
     }
 
     /** Update lifecycle only for the current session, never downgrade a receipt. */

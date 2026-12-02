@@ -529,6 +529,19 @@ class OrderController extends Controller
                 }
             });
 
+        // Orders settled by the return page or by polling have no webhook row:
+        // the settlement service stores the channel on the order instead.
+        $orders->each(function (Order $order) use (&$codes) {
+            $orderId = (int) $order->id;
+            if (isset($codes[$orderId])) {
+                return;
+            }
+            $stored = $order->gateway_channel_code;
+            if (is_string($stored) && trim($stored) !== '') {
+                $codes[$orderId] = trim($stored);
+            }
+        });
+
         return $codes;
     }
 

@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\PackagePlan;
 use App\Models\PaymentGatewayEvent;
 use App\Models\User;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -230,6 +231,138 @@ class StudentOrderReceiptTest extends TestCase
         $this->assertStringNotContainsString('Pembayaran via Xendit', $html);
         $this->assertStringContainsString('Total tagihan', $html);
         $this->assertStringNotContainsString('Total yang harus dibayar', $html);
+    }
+
+    public function test_return_settled_order_resolves_channel_without_a_webhook_row(): void
+    {
+        // Regression: PKG-20261201165310-6-96 was paid with GoPay but its receipt
+        // read "Xendit (Pembayaran Otomatis)". The order had been settled by the
+        // return page, so payment_gateway_events stayed empty and the channel was
+        // never written anywhere. The Session GET does not carry a channel either
+        // (only allowed_payment_channels), so the settlement must persist it.
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'PKG-20261201165310-6-96',
+            'amount' => 80000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'gateway_payment_id' => 'py-ec5001c9-40f1-4fab-bce2-a25a6bd82097',
+            'gateway_payment_request_id' => 'pr-5c12d666-4230-4501-a571-acd34b6ded43',
+            'xendit_payment_request_id' => 'pr-5c12d666-4230-4501-a571-acd34b6ded43',
+            'gateway_session_id' => 'ps-6b0e990a8269bb07ae506628',
+            'gateway_reference_id' => 'PKG-20261201165310-6-96',
+            'gateway_status' => 'COMPLETED',
+            'gateway_channel_code' => 'GOPAY',
+            'gateway_paid_at' => '2026-12-01 09:53:52',
+            'external_received_amount' => 80000,
+        ]);
+
+        // The live symptom only reproduces with no stored gateway event at all.
+        $this->assertSame(0, PaymentGatewayEvent::query()->where('order_id', $order->id)->count());
+
+        Sanctum::actingAs($student);
+
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))
+            ->firstWhere('id', $order->id);
+        $this->assertNotNull($row);
+        $this->assertSame('Xendit (GoPay)', $row['payment_channel_label']);
+        $this->assertSame('py-ec5001c9-40f1-4fab-bce2-a25a6bd82097', $row['payment_reference']);
+
+        $pdf = $this->get("/api/student/orders/{$order->id}/receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+
+        // The same presentation feeds the PDF template.
+        $html = view('reports.payment-receipt', [
+            'order' => $order,
+            'student' => $student,
+            'receipt' => [
+                'order_code' => 'PKG-20261201165310-6-96',
+                'subject' => 'Matematika',
+                'tutor_name' => 'Tutor Budi',
+                'package_name' => 'Paket Reguler',
+                'learning_mode' => 'Online',
+                'order_kind' => 'package',
+                'amount' => 80000,
+                'subtotal_amount' => 80000,
+                'discount_amount' => 0,
+                'wallet_applied_amount' => 0,
+                'settled_external_amount' => 80000,
+                'payment_provider' => 'xendit',
+                'payment_channel_label' => 'Xendit (GoPay)',
+                'payment_reference' => 'py-ec5001c9-40f1-4fab-bce2-a25a6bd82097',
+                'paid_at_wib_label' => '1 Des 2026, 16:53 WIB',
+                'receipt_status_label' => 'LUNAS',
+                'receipt_status_tone' => 'paid',
+            ],
+            'generatedAt' => now(),
+        ])->render();
+        $this->assertStringContainsString('Xendit (GoPay)', $html);
+    }
+
+    public function test_persisted_channel_column_labels_qris_va_and_ewallet(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $cases = [
+            'ORD-COL-QRIS' => ['QRIS', 'Xendit (QRIS)'],
+            'ORD-COL-BCA' => ['BCA', 'Xendit (Virtual Account BCA)'],
+            'ORD-COL-DANA' => ['ID_DANA', 'Xendit (DANA)'],
+            'ORD-COL-SHOPEE' => ['SHOPEEPAY', 'Xendit (ShopeePay)'],
+            // An unknown provider code must degrade to the neutral label.
+            'ORD-COL-UNKNOWN' => ['TELKOMSEL_CASH_V9', 'Xendit (Pembayaran Otomatis)'],
+        ];
+
+        $orders = [];
+        foreach ($cases as $code => [$stored, $expected]) {
+            $orders[$code] = $this->createPackageOrder($student, [
+                'order_id' => $code,
+                'amount' => 80000,
+                'status' => 'paid',
+                'payment_provider' => 'xendit',
+                'gateway_status' => 'COMPLETED',
+                'gateway_channel_code' => $stored,
+                'gateway_paid_at' => '2026-12-01 09:53:52',
+                'external_received_amount' => 80000,
+            ]);
+        }
+
+        Sanctum::actingAs($student);
+
+        $items = collect($this->getJson('/api/orders')->assertOk()->json('data'))->keyBy('id');
+        foreach ($cases as $code => [$stored, $expected]) {
+            $this->assertSame($expected, $items[$orders[$code]->id]['payment_channel_label'], $code);
+        }
+    }
+
+    public function test_v3_payment_request_and_capture_payloads_yield_the_channel(): void
+    {
+        // GET /v3/payment_requests/{id} puts channel_code at the top level.
+        $this->assertSame('GOPAY', XenditPaymentChannel::codeFromPayload([
+            'id' => 'pr-5c12d666-4230-4501-a571-acd34b6ded43',
+            'reference_id' => 'PKG-20261201165310-6-96',
+            'status' => 'SUCCEEDED',
+            'channel_code' => 'GOPAY',
+            'request_amount' => 80000,
+        ]));
+
+        // A v3 payment.capture webhook nests it under data.
+        $this->assertSame('QRIS', XenditPaymentChannel::codeFromPayload([
+            'event' => 'payment.capture',
+            'data' => [
+                'payment_id' => 'py-ec5001c9-40f1-4fab-bce2-a25a6bd82097',
+                'payment_request_id' => 'pr-5c12d666-4230-4501-a571-acd34b6ded43',
+                'channel_code' => 'QRIS',
+            ],
+        ]));
+
+        // A payment session GET only lists what was offered; it must not be
+        // mistaken for the channel that was actually used.
+        $this->assertNull(XenditPaymentChannel::codeFromPayload([
+            'payment_session_id' => 'ps-6b0e990a8269bb07ae506628',
+            'status' => 'COMPLETED',
+            'allowed_payment_channels' => ['OVO', 'DANA'],
+        ]));
     }
 
     public function test_wallet_only_zero_discount_and_legacy_paid_fallback_settlement_math(): void

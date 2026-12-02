@@ -7,6 +7,7 @@ use App\Models\Notification;
 use App\Models\Order;
 use App\Models\PackageRenewal;
 use App\Models\Refund;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,10 @@ class GatewayPaymentSettlementService
                 throw new RuntimeException('Identitas pembayaran tidak cocok dengan checkout tagihan.');
             }
             if (in_array($current->status, ['paid', 'refund_pending', 'refunded'], true)) {
+                // A duplicate webhook or a later return-page sync is the only
+                // chance to label an order that was settled before the channel
+                // column existed. Resolve once, then it is cached on the row.
+                $this->backfillChannelCode($current, $data);
                 if ($current->status === 'refund_pending' && $current->payment_reconciliation_status === 'late_payment_refund') {
                     $current->forceFill([
                         'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? $current->gateway_payment_id,
@@ -86,6 +91,7 @@ class GatewayPaymentSettlementService
                         'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id'),
                         'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id'),
                         'gateway_status' => 'COMPLETED',
+                        'gateway_channel_code' => $this->channelCode($locked, $data),
                         'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $locked->gateway_session_id,
                         'gateway_creation_uncertain' => false,
                         'gateway_paid_at' => now(),
@@ -151,6 +157,7 @@ class GatewayPaymentSettlementService
             'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $order->gateway_payment_request_id,
             'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $order->xendit_payment_request_id,
             'gateway_status' => 'COMPLETED',
+            'gateway_channel_code' => $this->channelCode($order, $data),
             'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $order->gateway_session_id,
             'gateway_creation_uncertain' => false,
             'gateway_expected_amount' => $amount,
@@ -201,5 +208,50 @@ class GatewayPaymentSettlementService
     private function paidAmount(array $data): float
     {
         return (float) (Arr::get($data, 'amount') ?? Arr::get($data, 'payment_details.amount') ?? Arr::get($data, 'payment.amount') ?? 0);
+    }
+
+    /**
+     * Channel that actually paid this order.
+     *
+     * A webhook payload answers immediately. A return-page or polling sync only
+     * has a Session GET, which never carries the channel, so the v3 payment
+     * request is asked once. Both paths are non-fatal: a missing label must not
+     * abort a settlement that already moved money.
+     */
+    private function channelCode(Order $order, array $data): ?string
+    {
+        $fromPayload = XenditPaymentChannel::codeFromPayload($data);
+        if ($fromPayload !== null) {
+            return $fromPayload;
+        }
+
+        try {
+            return $this->xendit->fetchPaymentRequestChannelCode($order);
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
+    }
+
+    /**
+     * Label an order that was settled before its channel was known. Called by
+     * the return-page sync for orders that are already paid, so an old receipt
+     * heals on the next visit instead of staying generic forever.
+     */
+    public function backfillChannelCode(Order $order, array $data = []): bool
+    {
+        if (filled($order->gateway_channel_code)) {
+            return false;
+        }
+
+        $code = $this->channelCode($order, $data);
+        if ($code === null) {
+            return false;
+        }
+
+        $order->forceFill(['gateway_channel_code' => $code])->save();
+
+        return true;
     }
 }

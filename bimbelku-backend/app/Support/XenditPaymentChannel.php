@@ -52,6 +52,8 @@ final class XenditPaymentChannel
         'payment_method.virtual_account.channel_code',
         'payment_method.card.channel_code',
         'payment_method.qr_code.channel_code',
+        // Payments API v3 moved the channel to the top level of a payment
+        // request and of a `payment.capture` webhook.
         'channel_code',
         'payment_channel',
         'payment_channel_code',
@@ -59,8 +61,21 @@ final class XenditPaymentChannel
         'payment_method.type',
     ];
 
-    /** A stored webhook keeps the event at the root or under `data`. */
-    private const PAYLOAD_PREFIXES = ['', 'data.', 'payment_session.', 'data.payment_session.'];
+    /**
+     * A stored webhook keeps the event at the root or under `data`. A Session
+     * GET never carries the channel, so the v3 payment request object is also
+     * unwrapped here: `payment_request.channel_code`, `payment.channel_code`.
+     */
+    private const PAYLOAD_PREFIXES = [
+        '',
+        'data.',
+        'payment_session.',
+        'data.payment_session.',
+        'payment_request.',
+        'data.payment_request.',
+        'payment.',
+        'data.payment.',
+    ];
 
     public static function label(?string $raw): string
     {
@@ -129,7 +144,11 @@ final class XenditPaymentChannel
         return $value === '' ? null : $value;
     }
 
-    /** Bounded deep scan for a channel key the preferred paths did not cover. */
+    /**
+     * Bounded deep scan for a channel key the preferred paths did not cover.
+     * `payment_method` is skipped by the caller's allow-list, so a nested
+     * virtual-account object is still found here under a shorter depth.
+     */
     private static function firstChannelKey(array $payload, int $depth = 0): ?string
     {
         if ($depth > 4) {
