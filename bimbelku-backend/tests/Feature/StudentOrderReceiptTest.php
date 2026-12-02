@@ -7,10 +7,12 @@ use App\Models\Order;
 use App\Models\PackagePlan;
 use App\Models\PaymentGatewayEvent;
 use App\Models\User;
+use App\Services\GatewayPaymentSettlementService;
 use App\Support\XenditPaymentChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -363,6 +365,201 @@ class StudentOrderReceiptTest extends TestCase
             'status' => 'COMPLETED',
             'allowed_payment_channels' => ['OVO', 'DANA'],
         ]));
+    }
+
+    /**
+     * Every Indonesia channel from
+     * https://docs.xendit.co/docs/available-payment-methods (30 IDR entries),
+     * plus the bare v3 forms Xendit returns in a payment object.
+     */
+    public function test_indonesia_channel_catalog_covers_every_official_family(): void
+    {
+        $fallback = XenditPaymentChannel::FALLBACK;
+        $cases = [
+            // BANK TRANSFER / Virtual Accounts
+            'BCA_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BCA)',
+            'BCA' => 'Xendit (Virtual Account BCA)',
+            'VA_BCA' => 'Xendit (Virtual Account BCA)',
+            'BNI_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BNI)',
+            'BRI_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BRI)',
+            'MANDIRI_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Mandiri)',
+            'PERMATA_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Permata)',
+            'CIMB_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account CIMB Niaga)',
+            'BSI_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BSI)',
+            'BSI' => 'Xendit (Virtual Account BSI)',
+            'BJB_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BJB)',
+            'BNC_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account BNC)',
+            'BNC' => 'Xendit (Virtual Account BNC)',
+            'INA_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Bank Ina)',
+            'INA' => 'Xendit (Virtual Account Bank Ina)',
+            'BSS_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Sahabat Sampoerna)',
+            'BSS' => 'Xendit (Virtual Account Sahabat Sampoerna)',
+            'SAHABAT_SAMPOERNA' => 'Xendit (Virtual Account Sahabat Sampoerna)',
+            'MUAMALAT_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Muamalat)',
+            'HANA_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Hana)',
+            'DANAMON_VIRTUAL_ACCOUNT' => 'Xendit (Virtual Account Danamon)',
+            // EWALLET
+            'GOPAY' => 'Xendit (GoPay)',
+            'GOPAY_RECURRING' => 'Xendit (GoPay)',
+            'DANA' => 'Xendit (DANA)',
+            'ID_DANA' => 'Xendit (DANA)',
+            'OVO' => 'Xendit (OVO)',
+            'SHOPEEPAY' => 'Xendit (ShopeePay)',
+            'LINKAJA' => 'Xendit (LinkAja)',
+            'ASTRAPAY' => 'Xendit (AstraPay)',
+            'JENIUSPAY' => 'Xendit (Jenius Pay)',
+            // QR CODE
+            'QRIS' => 'Xendit (QRIS)',
+            // OVER THE COUNTER
+            'ALFAMART' => 'Xendit (Alfamart)',
+            'INDOMARET' => 'Xendit (Indomaret)',
+            // PAYLATER
+            'AKULAKU' => 'Xendit (Akulaku)',
+            'KREDIVO' => 'Xendit (Kredivo)',
+            'ATOME' => 'Xendit (Atome)',
+            'INDODANA' => 'Xendit (Indodana)',
+            // CARDS
+            'CARDS' => 'Xendit (Kartu Kredit/Debit)',
+            'CREDIT_CARD' => 'Xendit (Kartu Kredit/Debit)',
+            // ONLINE BANKING / DIRECT DEBIT
+            'DC_MANDIRI' => 'Xendit (Direct Debit Mandiri)',
+            'MANDIRI_DIRECT_DEBIT' => 'Xendit (Direct Debit Mandiri)',
+            'BRI_DIRECT_DEBIT' => 'Xendit (Direct Debit BRI)',
+            'BCA_ONEKLIK' => 'Xendit (BCA OneKlik)',
+            // Category-only tokens must never become a label of their own.
+            'EWALLET' => $fallback,
+            'VIRTUAL_ACCOUNT' => $fallback,
+            'BANK_TRANSFER' => $fallback,
+            'OVER_THE_COUNTER' => $fallback,
+            'ONLINE_BANKING' => $fallback,
+            'DIRECT_DEBIT' => $fallback,
+            'QR_CODE' => $fallback,
+            'PAYMENT_REQUEST' => $fallback,
+            'PAY' => $fallback,
+            'TELKOMSEL_CASH_V9' => $fallback,
+            '' => $fallback,
+            null => $fallback,
+        ];
+
+        foreach ($cases as $raw => $expected) {
+            $this->assertSame($expected, XenditPaymentChannel::label($raw === '' ? '' : ($raw === null ? null : (string) $raw)), 'channel '.var_export($raw, true));
+        }
+    }
+
+    public function test_payment_session_order_without_request_id_uses_v3_payment_lookup(): void
+    {
+        config([
+            'xendit.enabled' => true,
+            'xendit.secret_key' => 'xnd_development_test',
+            'xendit.webhook_token' => 'test-webhook-token',
+            'xendit.base_url' => 'https://api.xendit.co',
+        ]);
+
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'PKG-20261202093415-9-92',
+            'amount' => 80000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'gateway_payment_id' => 'py-00e2ab60-f795-8190-a222-314136b3339a',
+            'gateway_session_id' => 'ps-6b0f83ace0483c93dafbd2f7',
+            'gateway_status' => 'COMPLETED',
+            'gateway_paid_at' => '2026-12-02 02:34:15',
+        ]);
+        // A Payment Session checkout settles without ever storing pr-...
+        $this->assertNull($order->xendit_payment_request_id);
+
+        Http::fake([
+            'api.xendit.co/v3/payments/*' => Http::response([
+                'payment_id' => 'py-00e2ab60-f795-8190-a222-314136b3339a',
+                'payment_request_id' => 'pr-e50439cf-c160-81e9-b382-5a80fdba4295',
+                'channel_code' => 'BNC_VIRTUAL_ACCOUNT',
+                'status' => 'SUCCEEDED',
+            ], 200),
+        ]);
+
+        $changed = app(GatewayPaymentSettlementService::class)->backfillChannelCode($order);
+        $order->refresh();
+
+        $this->assertTrue($changed);
+        $this->assertSame('BNC_VIRTUAL_ACCOUNT', $order->gateway_channel_code);
+        // The payment object recovers the request id the session flow never stored.
+        $this->assertSame('pr-e50439cf-c160-81e9-b382-5a80fdba4295', $order->xendit_payment_request_id);
+        $this->assertSame('Xendit (Virtual Account BNC)', XenditPaymentChannel::label($order->gateway_channel_code));
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/v3/payments/py-00e2ab60')
+            && $request->hasHeader('api-version', '2024-11-11'));
+
+        Sanctum::actingAs($student);
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $order->id);
+        $this->assertSame('Xendit (Virtual Account BNC)', $row['payment_channel_label']);
+    }
+
+    public function test_payment_request_lookup_wins_and_skips_the_payment_call(): void
+    {
+        config([
+            'xendit.enabled' => true,
+            'xendit.secret_key' => 'xnd_development_test',
+            'xendit.webhook_token' => 'test-webhook-token',
+            'xendit.base_url' => 'https://api.xendit.co',
+        ]);
+
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'PKG-20261202094023-11-42',
+            'amount' => 80000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'gateway_payment_id' => 'py-a47e9f98-cd7f-45d9-adec-28d8e043ed1d',
+            'xendit_payment_request_id' => 'pr-105fc3c2-f495-4d6b-a776-5c1fad1a627c',
+            'gateway_status' => 'COMPLETED',
+        ]);
+
+        Http::fake([
+            'api.xendit.co/v3/payment_requests/*' => Http::response([
+                'id' => 'pr-105fc3c2-f495-4d6b-a776-5c1fad1a627c',
+                'channel_code' => 'ALFAMART',
+                'status' => 'SUCCEEDED',
+            ], 200),
+            'api.xendit.co/v3/payments/*' => Http::response([], 500),
+        ]);
+
+        $this->assertTrue(app(GatewayPaymentSettlementService::class)->backfillChannelCode($order));
+        $order->refresh();
+
+        $this->assertSame('ALFAMART', $order->gateway_channel_code);
+        $this->assertSame('Xendit (Alfamart)', XenditPaymentChannel::label($order->gateway_channel_code));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/v3/payment_requests/pr-'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/v3/payments/'));
+    }
+
+    public function test_gateway_hiccup_never_blocks_labelling(): void
+    {
+        config([
+            'xendit.enabled' => true,
+            'xendit.secret_key' => 'xnd_development_test',
+            'xendit.webhook_token' => 'test-webhook-token',
+            'xendit.base_url' => 'https://api.xendit.co',
+        ]);
+
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'PKG-GATEWAY-DOWN',
+            'amount' => 80000,
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'gateway_payment_id' => 'py-gateway-down-0001',
+            'gateway_status' => 'COMPLETED',
+        ]);
+
+        Http::fake(['*' => Http::response(['error_code' => 'SERVER_ERROR'], 500)]);
+
+        $changed = app(GatewayPaymentSettlementService::class)->backfillChannelCode($order);
+        $order->refresh();
+
+        $this->assertFalse($changed);
+        $this->assertNull($order->gateway_channel_code);
+        $this->assertSame(XenditPaymentChannel::FALLBACK, XenditPaymentChannel::label($order->gateway_channel_code));
     }
 
     public function test_wallet_only_zero_discount_and_legacy_paid_fallback_settlement_math(): void

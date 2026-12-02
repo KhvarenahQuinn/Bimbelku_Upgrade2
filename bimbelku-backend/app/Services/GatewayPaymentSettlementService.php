@@ -70,7 +70,11 @@ class GatewayPaymentSettlementService
                     throw new RuntimeException('Nominal pembayaran tidak sama dengan tagihan.');
                 }
 
-                DB::transaction(function () use ($current, $data, $paidAmount) {
+                // Resolved before the transaction so a slow Xendit read never
+                // holds a row lock on a payment that already moved money.
+                $meta = $this->channelMetadata($current, $data);
+
+                DB::transaction(function () use ($current, $data, $paidAmount, $meta) {
                     $locked = Order::query()->lockForUpdate()->findOrFail($current->id);
                     if (in_array($locked->status, ['paid', 'refund_pending', 'refunded'], true)) {
                         return;
@@ -80,7 +84,7 @@ class GatewayPaymentSettlementService
                     }
 
                     if ($this->mustRefund($locked)) {
-                        $this->recordLateReceipt($locked, $data, $paidAmount);
+                        $this->recordLateReceipt($locked, $data, $paidAmount, $meta);
 
                         return;
                     }
@@ -88,10 +92,10 @@ class GatewayPaymentSettlementService
                     $locked->forceFill([
                         'payment_provider' => 'xendit',
                         'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id'),
-                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id'),
-                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id'),
+                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'],
+                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'],
                         'gateway_status' => 'COMPLETED',
-                        'gateway_channel_code' => $this->channelCode($locked, $data),
+                        'gateway_channel_code' => $meta['channel_code'],
                         'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $locked->gateway_session_id,
                         'gateway_creation_uncertain' => false,
                         'gateway_paid_at' => now(),
@@ -147,17 +151,18 @@ class GatewayPaymentSettlementService
                 || $order->cheapClassEnrollment->cheapClass?->status === 'cancelled');
     }
 
-    private function recordLateReceipt(Order $order, array $data, float $amount): void
+    private function recordLateReceipt(Order $order, array $data, float $amount, ?array $meta = null): void
     {
+        $meta ??= $this->channelMetadata($order, $data);
         // A released wallet reservation is NOT part of the external refund.
         $this->wallets->releaseReserved($order, null, 'late_gateway_payment');
         $order->refresh()->forceFill([
             'payment_provider' => 'xendit',
             'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? $order->gateway_payment_id,
-            'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $order->gateway_payment_request_id,
-            'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $order->xendit_payment_request_id,
+            'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->gateway_payment_request_id,
+            'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->xendit_payment_request_id,
             'gateway_status' => 'COMPLETED',
-            'gateway_channel_code' => $this->channelCode($order, $data),
+            'gateway_channel_code' => $meta['channel_code'] ?? $order->gateway_channel_code,
             'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $order->gateway_session_id,
             'gateway_creation_uncertain' => false,
             'gateway_expected_amount' => $amount,
@@ -218,39 +223,62 @@ class GatewayPaymentSettlementService
      * request is asked once. Both paths are non-fatal: a missing label must not
      * abort a settlement that already moved money.
      */
-    private function channelCode(Order $order, array $data): ?string
+    /**
+     * Channel metadata that actually paid this order.
+     *
+     * A webhook payload answers immediately. A return-page or polling sync only
+     * has a Session GET, which never carries the channel, so the v3 payment
+     * request and then the v3 payment object are asked once. Every path is
+     * non-fatal: a missing label must not abort a settlement that moved money.
+     *
+     * @return array{channel_code:?string, payment_request_id:?string}
+     */
+    private function channelMetadata(Order $order, array $data = []): array
     {
         $fromPayload = XenditPaymentChannel::codeFromPayload($data);
         if ($fromPayload !== null) {
-            return $fromPayload;
+            return ['channel_code' => $fromPayload, 'payment_request_id' => null];
         }
 
         try {
-            return $this->xendit->fetchPaymentRequestChannelCode($order);
+            return $this->xendit->resolveChannelMetadata($order);
         } catch (\Throwable $exception) {
             report($exception);
 
-            return null;
+            return ['channel_code' => null, 'payment_request_id' => null];
         }
     }
 
     /**
-     * Label an order that was settled before its channel was known. Called by
-     * the return-page sync for orders that are already paid, so an old receipt
-     * heals on the next visit instead of staying generic forever.
+     * Label an order that was settled before its channel was known. Called by the
+     * return-page sync for orders that are already paid, so an old receipt heals
+     * on the next visit instead of staying generic forever.
      */
     public function backfillChannelCode(Order $order, array $data = []): bool
     {
-        if (filled($order->gateway_channel_code)) {
+        if (filled($order->gateway_channel_code) && filled($order->xendit_payment_request_id)) {
             return false;
         }
 
-        $code = $this->channelCode($order, $data);
-        if ($code === null) {
+        $meta = $this->channelMetadata($order, $data);
+        $updates = [];
+        if (filled($order->gateway_channel_code) === false && $meta['channel_code'] !== null) {
+            $updates['gateway_channel_code'] = $meta['channel_code'];
+        }
+        // A Payment Session checkout can settle without storing the payment
+        // request id; the payment object returns it, so keep it once known.
+        if (blank($order->xendit_payment_request_id) && filled($meta['payment_request_id'])) {
+            $updates['xendit_payment_request_id'] = $meta['payment_request_id'];
+            if (blank($order->gateway_payment_request_id)) {
+                $updates['gateway_payment_request_id'] = $meta['payment_request_id'];
+            }
+        }
+
+        if ($updates === []) {
             return false;
         }
 
-        $order->forceFill(['gateway_channel_code' => $code])->save();
+        $order->forceFill($updates)->save();
 
         return true;
     }

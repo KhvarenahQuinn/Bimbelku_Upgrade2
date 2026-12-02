@@ -5,41 +5,108 @@ namespace App\Support;
 use Illuminate\Support\Arr;
 
 /**
- * Turns the raw channel Xendit recorded on a gateway event payload into a label
- * a student can read on the receipt ("Xendit (Virtual Account BCA)").
+ * Turns a raw Xendit channel code into the label a student reads on a receipt
+ * ("Xendit (Virtual Account BNC)").
+ *
+ * The Indonesia catalog follows the official channel list at
+ * https://docs.xendit.co/docs/available-payment-methods (30 IDR channels,
+ * cross-checked against the per-method pages for display names and types).
+ * Xendit accepts both the v3 bare code (`BNC`, `INA`, `DC_MANDIRI`) and the
+ * longer legacy form (`BNC_VIRTUAL_ACCOUNT`), so every bank is keyed by the
+ * short name after `_VIRTUAL_ACCOUNT` is stripped by normalize().
  */
 final class XenditPaymentChannel
 {
     public const FALLBACK = 'Xendit (Pembayaran Otomatis)';
 
-    /** Bank codes Xendit exposes as virtual accounts. */
+    /**
+     * BANK TRANSFER / Virtual Accounts. Value is the part after
+     * "Virtual Account " in the label.
+     */
     private const BANKS = [
         'BCA' => 'BCA',
-        'MANDIRI' => 'Mandiri',
         'BNI' => 'BNI',
         'BRI' => 'BRI',
+        'MANDIRI' => 'Mandiri',
         'PERMATA' => 'Permata',
         'CIMB' => 'CIMB Niaga',
         'BSI' => 'BSI',
         'BJB' => 'BJB',
-        'DANAMON' => 'Danamon',
+        'BNC' => 'BNC',
+        'INA' => 'Bank Ina',
+        'BSS' => 'Sahabat Sampoerna',
         'SAHABAT_SAMPOERNA' => 'Sahabat Sampoerna',
+        'MUAMALAT' => 'Muamalat',
+        'HANA' => 'Hana',
+        'DANAMON' => 'Danamon',
     ];
 
+    /** EWALLET. */
     private const EWALLETS = [
+        'GOPAY' => 'GoPay',
+        'GOPAY_RECURRING' => 'GoPay',
         'DANA' => 'DANA',
         'OVO' => 'OVO',
         'SHOPEEPAY' => 'ShopeePay',
         'SHOPEE_PAY' => 'ShopeePay',
         'LINKAJA' => 'LinkAja',
-        'GOPAY' => 'GoPay',
         'ASTRAPAY' => 'AstraPay',
         'JENIUSPAY' => 'Jenius Pay',
+        'JENIUS_PAY' => 'Jenius Pay',
     ];
 
-    private const QRIS = ['QRIS', 'QR_CODE', 'QRCODE'];
+    /** OVER THE COUNTER / retail outlets. */
+    private const RETAIL = [
+        'ALFAMART' => 'Alfamart',
+        'INDOMARET' => 'Indomaret',
+    ];
 
-    private const CARDS = ['CREDIT_CARD', 'CARD', 'CARDS', 'DEBIT_CARD'];
+    /** PAYLATER. */
+    private const PAYLATER = [
+        'AKULAKU' => 'Akulaku',
+        'KREDIVO' => 'Kredivo',
+        'ATOME' => 'Atome',
+        'INDODANA' => 'Indodana',
+    ];
+
+    /** ONLINE BANKING / direct debit. */
+    private const DIRECT_DEBIT = [
+        'BRI_DIRECT_DEBIT' => 'Direct Debit BRI',
+        'DC_MANDIRI' => 'Direct Debit Mandiri',
+        'MANDIRI_DIRECT_DEBIT' => 'Direct Debit Mandiri',
+        'BCA_ONEKLIK' => 'BCA OneKlik',
+    ];
+
+    /** QR CODE. */
+    private const QRIS = ['QRIS'];
+
+    /** CARDS. */
+    private const CARDS = ['CARDS', 'CARD', 'CREDIT_CARD', 'DEBIT_CARD', 'CARDS_CREDIT'];
+
+    /**
+     * Category words that carry no specific channel. They must never be turned
+     * into a label of their own: "Xendit (EWALLET)" would be a regression.
+     */
+    private const GENERIC = [
+        'EWALLET',
+        'E_WALLET',
+        'VIRTUAL_ACCOUNT',
+        'BANK_TRANSFER',
+        'BANK',
+        'OVER_THE_COUNTER',
+        'OTC',
+        'ONLINE_BANKING',
+        'DIRECT_DEBIT',
+        'QR_CODE',
+        'QRCODE',
+        'QR',
+        'PAYMENT_REQUEST',
+        'PAYMENT_METHOD',
+        'PAY',
+        'PAYMENT',
+        'OTHER',
+        'UNKNOWN',
+    ];
 
     /**
      * Payload paths that carry the channel, most specific first. `type` is a
@@ -63,8 +130,8 @@ final class XenditPaymentChannel
 
     /**
      * A stored webhook keeps the event at the root or under `data`. A Session
-     * GET never carries the channel, so the v3 payment request object is also
-     * unwrapped here: `payment_request.channel_code`, `payment.channel_code`.
+     * GET never carries the channel, so the v3 payment request and payment
+     * objects are unwrapped here as well.
      */
     private const PAYLOAD_PREFIXES = [
         '',
@@ -80,7 +147,7 @@ final class XenditPaymentChannel
     public static function label(?string $raw): string
     {
         $channel = self::normalize($raw);
-        if ($channel === null) {
+        if ($channel === null || in_array($channel, self::GENERIC, true)) {
             return self::FALLBACK;
         }
         if (isset(self::BANKS[$channel])) {
@@ -88,6 +155,15 @@ final class XenditPaymentChannel
         }
         if (isset(self::EWALLETS[$channel])) {
             return 'Xendit ('.self::EWALLETS[$channel].')';
+        }
+        if (isset(self::RETAIL[$channel])) {
+            return 'Xendit ('.self::RETAIL[$channel].')';
+        }
+        if (isset(self::PAYLATER[$channel])) {
+            return 'Xendit ('.self::PAYLATER[$channel].')';
+        }
+        if (isset(self::DIRECT_DEBIT[$channel])) {
+            return 'Xendit ('.self::DIRECT_DEBIT[$channel].')';
         }
         if (in_array($channel, self::QRIS, true)) {
             return 'Xendit (QRIS)';
@@ -144,11 +220,7 @@ final class XenditPaymentChannel
         return $value === '' ? null : $value;
     }
 
-    /**
-     * Bounded deep scan for a channel key the preferred paths did not cover.
-     * `payment_method` is skipped by the caller's allow-list, so a nested
-     * virtual-account object is still found here under a shorter depth.
-     */
+    /** Bounded deep scan for a channel key the preferred paths did not cover. */
     private static function firstChannelKey(array $payload, int $depth = 0): ?string
     {
         if ($depth > 4) {

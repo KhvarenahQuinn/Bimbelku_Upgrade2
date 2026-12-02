@@ -285,22 +285,79 @@ class XenditPaymentService
     }
 
     /**
-     * The Session API never returns the channel that was used, so the v3 payment
-     * request is the only authoritative source for a return/polling-settled
-     * order. Reads are best effort: a receipt must never fail because Xendit is
-     * slow, and the caller stores the answer on the order once.
+     * Which channel actually paid this order, plus the payment request id that
+     * a Payment Session checkout may not have stored.
+     *
+     * The Session API never returns the channel, so two v3 objects are the only
+     * authoritative sources: the payment request (`pr-...`) and the payment
+     * itself (`py-...`). A Session-settled order can have a payment id without a
+     * payment request id, which is why the payment lookup is not optional.
+     *
+     * Reads are best effort. A receipt must never fail because Xendit is slow,
+     * and the caller stores the answer on the order once.
+     *
+     * @return array{channel_code:?string, payment_request_id:?string}
+     */
+    public function resolveChannelMetadata(Order $order): array
+    {
+        $result = ['channel_code' => null, 'payment_request_id' => null];
+        if (! $this->configured()) {
+            return $result;
+        }
+
+        $requestId = $order->xendit_payment_request_id ?: $order->gateway_payment_request_id;
+        if (filled($requestId)) {
+            $data = $this->getJson('/v3/payment_requests/'.rawurlencode((string) $requestId));
+            if (is_array($data)) {
+                $result['channel_code'] = XenditPaymentChannel::codeFromPayload($data);
+                $result['payment_request_id'] = (string) $requestId;
+                if ($result['channel_code'] !== null) {
+                    return $result;
+                }
+            }
+        }
+
+        // `gateway_reference`/`gateway_payment_id` hold `py-...` for a Payment
+        // Session checkout. This response also carries the payment request id
+        // that the session flow never persisted.
+        $paymentId = collect([
+            $order->gateway_payment_id,
+            $order->getAttribute('gateway_reference'),
+            $order->provider_reference,
+        ])->first(fn ($value) => is_string($value) && str_starts_with($value, 'py-'));
+        if (blank($paymentId)) {
+            return $result;
+        }
+
+        $data = $this->getJson('/v3/payments/'.rawurlencode((string) $paymentId));
+        if (! is_array($data)) {
+            return $result;
+        }
+
+        $result['channel_code'] = XenditPaymentChannel::codeFromPayload($data);
+        $requestId = $data['payment_request_id'] ?? null;
+        if (is_string($requestId) && str_starts_with($requestId, 'pr-')) {
+            $result['payment_request_id'] = $requestId;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Backwards-compatible single-value view of resolveChannelMetadata().
      */
     public function fetchPaymentRequestChannelCode(Order $order): ?string
     {
-        $requestId = $order->xendit_payment_request_id ?: $order->gateway_payment_request_id;
-        if (! $this->configured() || blank($requestId)) {
-            return null;
-        }
+        return $this->resolveChannelMetadata($order)['channel_code'];
+    }
 
+    /** One v3 GET with the dated api-version header; never throws. */
+    private function getJson(string $path): ?array
+    {
         try {
             $response = $this->client()
                 ->withHeader('api-version', (string) config('xendit.api_version', '2024-11-11'))
-                ->get(config('xendit.base_url').'/v3/payment_requests/'.rawurlencode((string) $requestId));
+                ->get(config('xendit.base_url').$path);
         } catch (ConnectionException $exception) {
             report($exception);
 
@@ -308,14 +365,14 @@ class XenditPaymentService
         }
 
         if (! $response->successful()) {
-            report(new RuntimeException('Xendit get payment request failed: '.$response->status()));
+            report(new RuntimeException('Xendit GET '.$path.' failed: '.$response->status()));
 
             return null;
         }
 
         $data = $response->json();
 
-        return is_array($data) ? XenditPaymentChannel::codeFromPayload($data) : null;
+        return is_array($data) ? $data : null;
     }
 
     /** Update lifecycle only for the current session, never downgrade a receipt. */
