@@ -61,6 +61,7 @@ export default function PinSetupModal({
   const [mode, setMode] = useState<Mode>("overview");
   const [forgotMethod, setForgotMethod] = useState<ForgotMethod | null>(null);
   const [form, setForm] = useState(emptyPinForm);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof typeof emptyPinForm, string>>>({});
   const [saving, setSaving] = useState(false);
   const [requestingReset, setRequestingReset] = useState(false);
   const [sendingEmailLink, setSendingEmailLink] = useState(false);
@@ -74,6 +75,7 @@ export default function PinSetupModal({
 
   const resetForm = () => {
     setForm(resetPinForm());
+    setFieldErrors({});
     setMode("overview");
     setForgotMethod(null);
     setEmailLinkSent(false);
@@ -122,10 +124,27 @@ export default function PinSetupModal({
 
   const update = (key: keyof typeof emptyPinForm, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
+    setFieldErrors((current) => {
+      if (!current[key] && !(key === "pin" && current.pin_confirmation)) return current;
+      const next = { ...current };
+      delete next[key];
+      if (key === "pin") delete next.pin_confirmation;
+      return next;
+    });
   };
 
   const validatePin = () => {
-    if (!/^\d{6}$/.test(form.pin) || form.pin !== form.pin_confirmation) {
+    const nextErrors: Partial<Record<keyof typeof emptyPinForm, string>> = {};
+    if (!/^\d{6}$/.test(form.pin)) {
+      nextErrors.pin = "PIN baru harus terdiri dari 6 angka.";
+    }
+    if (!/^\d{6}$/.test(form.pin_confirmation)) {
+      nextErrors.pin_confirmation = "Masukkan ulang 6 angka PIN baru.";
+    } else if (form.pin !== form.pin_confirmation) {
+      nextErrors.pin_confirmation = "Konfirmasi PIN baru harus sama.";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors((current) => ({ ...current, ...nextErrors }));
       notify.error("PIN baru harus 6 angka dan konfirmasinya harus sama.");
       return false;
     }
@@ -134,11 +153,14 @@ export default function PinSetupModal({
 
   const savePin = async (event: FormEvent) => {
     event.preventDefault();
-    if (!validatePin()) return;
+    setFieldErrors({});
+    const pinValid = validatePin();
     if (status.has_password && !form.current_password) {
+      setFieldErrors((current) => ({ ...current, current_password: "Masukkan kata sandi akun terlebih dahulu." }));
       notify.error("Masukkan kata sandi akun terlebih dahulu.");
       return;
     }
+    if (!pinValid) return;
 
     setSaving(true);
     try {
@@ -198,15 +220,19 @@ export default function PinSetupModal({
 
   const resetPin = async (event: FormEvent) => {
     event.preventDefault();
-    if (!validatePin()) return;
+    setFieldErrors({});
+    const pinValid = validatePin();
     if (forgotMethod === "password" && !form.current_password) {
+      setFieldErrors((current) => ({ ...current, current_password: "Masukkan kata sandi akun terlebih dahulu." }));
       notify.error("Masukkan kata sandi akun terlebih dahulu.");
       return;
     }
     if (forgotMethod === "email" && !/^\d{6}$/.test(form.code)) {
+      setFieldErrors((current) => ({ ...current, code: "Masukkan kode OTP 6 angka dari email." }));
       notify.error("Masukkan kode OTP 6 angka dari email.");
       return;
     }
+    if (!pinValid) return;
 
     setSaving(true);
     try {
@@ -236,12 +262,15 @@ export default function PinSetupModal({
           required
           inputMode="numeric"
           maxLength={6}
-          autoComplete="new-password"
+          autoComplete="off"
           placeholder="6 angka"
+          aria-invalid={Boolean(fieldErrors.pin)}
+          aria-describedby={fieldErrors.pin ? "pin-setup-new-error" : undefined}
           value={form.pin}
           onChange={(event) => update("pin", event.target.value.replace(/\D/g, "").slice(0, 6))}
           className="h-12 rounded-xl tracking-[0.3em]"
         />
+        {fieldErrors.pin && <p id="pin-setup-new-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{fieldErrors.pin}</p>}
       </div>
       <div>
         <Label htmlFor="pin-setup-confirm" className="mb-2 block font-bold text-slate-700">Ulangi PIN pembayaran</Label>
@@ -251,12 +280,15 @@ export default function PinSetupModal({
           required
           inputMode="numeric"
           maxLength={6}
-          autoComplete="new-password"
+          autoComplete="off"
           placeholder="6 angka"
+          aria-invalid={Boolean(fieldErrors.pin_confirmation)}
+          aria-describedby={fieldErrors.pin_confirmation ? "pin-setup-confirm-error" : undefined}
           value={form.pin_confirmation}
           onChange={(event) => update("pin_confirmation", event.target.value.replace(/\D/g, "").slice(0, 6))}
           className="h-12 rounded-xl tracking-[0.3em]"
         />
+        {fieldErrors.pin_confirmation && <p id="pin-setup-confirm-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{fieldErrors.pin_confirmation}</p>}
       </div>
     </>
   );
@@ -264,7 +296,7 @@ export default function PinSetupModal({
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
-      <DialogContent className="max-w-md rounded-3xl border-0 p-7">
+      <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto rounded-3xl border-0 p-5 sm:p-7">
         <DialogHeader>
           <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-indigo-50 text-indigo-600">
             <ShieldCheck size={23} />
@@ -330,15 +362,18 @@ export default function PinSetupModal({
                   required
                   label="kata sandi akun"
                   autoComplete="current-password"
+                  aria-invalid={Boolean(fieldErrors.current_password)}
+                  aria-describedby={fieldErrors.current_password ? "pin-set-password-error" : undefined}
                   value={form.current_password}
                   onChange={(event) => update("current_password", event.target.value)}
                   className="h-12 rounded-xl"
                 />
+                {fieldErrors.current_password && <p id="pin-set-password-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{fieldErrors.current_password}</p>}
               </div>
             )}
             {pinFields}
             <DialogFooter className="gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setMode("overview")} className="h-11 rounded-xl">
+              <Button type="button" variant="outline" onClick={() => { setFieldErrors({}); setMode("overview"); }} className="h-11 rounded-xl">
                 Batal
               </Button>
               <Button disabled={saving} className="h-11 rounded-xl bg-indigo-600 font-bold hover:bg-indigo-700">
@@ -361,10 +396,13 @@ export default function PinSetupModal({
                   maxLength={6}
                   autoComplete="one-time-code"
                   placeholder="6 angka"
+                  aria-invalid={Boolean(fieldErrors.code)}
+                  aria-describedby={fieldErrors.code ? "pin-reset-code-error" : undefined}
                   value={form.code}
                   onChange={(event) => update("code", event.target.value.replace(/\D/g, ""))}
                   className="h-12 rounded-xl tracking-[0.3em]"
                 />
+                {fieldErrors.code && <p id="pin-reset-code-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{fieldErrors.code}</p>}
               </div>
             ) : (
               <div>
@@ -374,10 +412,13 @@ export default function PinSetupModal({
                   required
                   label="kata sandi akun"
                   autoComplete="current-password"
+                  aria-invalid={Boolean(fieldErrors.current_password)}
+                  aria-describedby={fieldErrors.current_password ? "pin-reset-password-error" : undefined}
                   value={form.current_password}
                   onChange={(event) => update("current_password", event.target.value)}
                   className="h-12 rounded-xl"
                 />
+                {fieldErrors.current_password && <p id="pin-reset-password-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{fieldErrors.current_password}</p>}
               </div>
             )}
             {pinFields}
@@ -406,7 +447,7 @@ export default function PinSetupModal({
               </Button>
             </div>
             <DialogFooter className="gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setMode("overview")} className="h-11 rounded-xl">
+              <Button type="button" variant="outline" onClick={() => { setFieldErrors({}); setMode("overview"); }} className="h-11 rounded-xl">
                 Batal
               </Button>
               <Button disabled={saving} className="h-11 rounded-xl bg-indigo-600 font-bold hover:bg-indigo-700">

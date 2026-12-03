@@ -24,7 +24,10 @@ import axios from "axios";
 import StudentLayout from "@/components/StudentLayout";
 import ProtectedImage from "@/components/ProtectedImage";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 
@@ -185,9 +188,8 @@ function RefundTimeline({ steps }: { steps: RefundTimelineStep[] }) {
   );
 }
 
-const dateTime = (value?: string | null) => value
-  ? new Date(value).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
-  : "Belum tersedia";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { dateStyle: "medium", timeStyle: "short", fallback: "Belum tersedia" });
 
 const orderKindLabel = (kind: OrderItem["order_kind"], renewalOfId?: number | null) => kind === "cheap_class"
   ? "Kelas Bersama"
@@ -263,6 +265,11 @@ export default function TransactionHistory() {
   const [refundBankName, setRefundBankName] = useState("");
   const [refundAccountName, setRefundAccountName] = useState("");
   const [refundAccountNumber, setRefundAccountNumber] = useState("");
+  const [refundBankErrors, setRefundBankErrors] = useState<{
+    bank_name?: string;
+    account_name?: string;
+    account_number?: string;
+  }>({});
   const [refundSubmitting, setRefundSubmitting] = useState<number | null>(null);
   const [refundChoice, setRefundChoice] = useState<{ refund: RefundItem; method: "bimbelku_balance" | "xendit_original" } | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
@@ -417,6 +424,7 @@ export default function TransactionHistory() {
       return;
     }
     setRefundBank(refund);
+    setRefundBankErrors({});
     setRefundBankName(refund.destination_bank_name || "");
     setRefundAccountName(refund.destination_account_name || "");
     setRefundAccountNumber(refund.destination_account_number || "");
@@ -424,13 +432,28 @@ export default function TransactionHistory() {
 
   const submitBankRefund = async () => {
     if (!refundBank || refundSubmitting !== null) return;
+    const bankName = refundBankName.trim();
+    const accountName = refundAccountName.trim();
+    const accountNumber = refundAccountNumber.trim();
+    const nextErrors: { bank_name?: string; account_name?: string; account_number?: string } = {};
+    if (!bankName) nextErrors.bank_name = "Masukkan nama bank atau e-wallet tujuan.";
+    if (!accountName) nextErrors.account_name = "Masukkan nama pemilik rekening atau e-wallet.";
+    if (!/^\d{6,20}$/.test(accountNumber)) {
+      nextErrors.account_number = "Nomor rekening / e-wallet harus 6–20 angka.";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setRefundBankErrors(nextErrors);
+      notify.error("Periksa data tujuan refund yang belum lengkap.");
+      return;
+    }
+    setRefundBankErrors({});
     setRefundSubmitting(refundBank.id);
     try {
       const response = await http.post(`/student/refunds/${refundBank.id}/destination`, {
         destination_method: "bank_transfer",
-        bank_name: refundBankName.trim(),
-        account_name: refundAccountName.trim(),
-        account_number: refundAccountNumber.trim(),
+        bank_name: bankName,
+        account_name: accountName,
+        account_number: accountNumber,
       });
       notify.success(response.data?.message || "Tujuan refund berhasil disimpan.");
       setRefundBank(null);
@@ -456,7 +479,7 @@ export default function TransactionHistory() {
       <div className="w-full space-y-6 pb-12">
         <section className="grid gap-4 rounded-[1.75rem] bg-gradient-to-br from-slate-950 to-indigo-950 p-5 text-white sm:rounded-[2rem] sm:p-7 lg:grid-cols-[1fr_20rem] lg:items-end">
           <div><p className="text-xs font-black uppercase tracking-[.2em] text-indigo-200">Keuangan murid</p><h1 className="mt-3 text-2xl font-black sm:text-3xl">Tagihan, transfer, refund, dan saldo</h1><p className="mt-2 text-sm text-indigo-100/70">Semua nominal dan status keputusan admin tercatat di sini.</p><Button onClick={() => void load()} variant="outline" className="mt-5 w-full rounded-xl border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white sm:w-auto"><RefreshCw size={16} className="mr-2" />Muat ulang</Button></div>
-          <div className="rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-sm"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 text-indigo-200"><WalletCards size={20} /></span><div><p className="text-xs font-black uppercase tracking-wide text-indigo-200">Saldo BimbelKu</p><p className="mt-1 text-2xl font-black">{rupiah(wallet.balance)}</p></div></div>{wallet.reserved_balance > 0 && <p className="mt-3 rounded-xl bg-amber-300/10 px-3 py-2 text-xs font-bold text-amber-100">{rupiah(wallet.reserved_balance)} sedang ditahan untuk pembayaran yang diperiksa.</p>}<p className="mt-3 text-xs leading-5 text-indigo-100/70">Store credit dari refund untuk Paket Belajar atau Kelas Bersama. Saldo tidak dapat ditarik tunai dan seluruh mutasinya tercatat otomatis.</p></div>
+          <div className="rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-sm"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 text-indigo-200"><WalletCards size={20} /></span><div><p className="text-xs font-black uppercase tracking-wide text-indigo-200">Saldo BimbelKu</p><p className="mt-1 text-2xl font-black">{rupiah(wallet.balance)}</p></div></div>{wallet.reserved_balance > 0 && <p className="mt-3 rounded-xl bg-amber-300/10 px-3 py-2 text-xs font-bold text-amber-100">{rupiah(wallet.reserved_balance)} sedang ditahan untuk pembayaran yang diperiksa.</p>}<p className="mt-3 text-xs leading-5 text-indigo-100/70">Saldo kredit dari refund untuk Paket Belajar atau Kelas Bersama. Saldo tidak dapat ditarik tunai dan seluruh mutasinya tercatat otomatis.</p></div>
         </section>
         {wallet.transactions.length > 0 && (
           <section className="overflow-hidden rounded-[1.5rem] border border-indigo-100 bg-white">
@@ -469,7 +492,7 @@ export default function TransactionHistory() {
                 <div key={transaction.id} className="flex flex-col justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
                   <div>
                     <p className="text-sm font-black text-slate-800">{transaction.description}</p>
-                    <p className="mt-1 text-xs text-slate-400">{new Date(transaction.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}</p>
+                    <p className="mt-1 text-xs text-slate-400">{formatWibDateTime(transaction.created_at, { dateStyle: "medium", timeStyle: "short" })}</p>
                   </div>
                   <div className="text-left sm:text-right">
                     <p className={`font-black ${transaction.direction === "debit" ? "text-rose-700" : "text-emerald-700"}`}>{transaction.direction === "debit" ? "−" : "+"}{rupiah(transaction.amount)}</p>
@@ -482,7 +505,7 @@ export default function TransactionHistory() {
           </section>
         )}
         <div className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-100 bg-white p-2">
-          {[["all", "Semua"], ["pending", "Belum dibayar"], ["submitted", "Diperiksa"], ["paid", "Diterima"], ["rejected", "Ditolak"], ["refund", "Refund"]].map(([value, label]) => <button key={value} onClick={() => setFilter(value)} className={`whitespace-nowrap rounded-xl px-4 py-2 text-xs font-black ${filter === value ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}>{label}</button>)}
+          {[["all", "Semua"], ["pending", "Belum dibayar"], ["submitted", "Diperiksa"], ["paid", "Diterima"], ["rejected", "Ditolak"], ["refund", "Refund"]].map(([value, label]) => <button type="button" key={value} onClick={() => setFilter(value)} className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-black ${filter === value ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}>{label}</button>)}
         </div>
         {loading ? (
           <div className="grid min-h-64 place-items-center"><Loader2 className="animate-spin text-indigo-600" /></div>
@@ -505,7 +528,7 @@ export default function TransactionHistory() {
               return <article key={order.id} className="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-5">
                 <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
                   <div className="flex min-w-0 gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Receipt /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{order.order_id}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">{orderKindLabel(order.order_kind, order.renewal_of_id)}</span></div><h2 className="mt-1 truncate text-lg font-black text-slate-900">{order.subject}</h2><p className="mt-1 text-sm text-slate-500">{order.tutor_name} · {order.type}</p></div></div>
-                  <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end"><div><p className="text-left text-xl font-black text-slate-900 md:text-right">{rupiah(order.amount)}</p><p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400 md:justify-end"><CalendarDays size={12} />{new Date(order.created_at).toLocaleDateString("id-ID")}</p></div><span className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${status.className}`}><Icon size={14} />{status.label}</span></div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end"><div><p className="text-left text-xl font-black text-slate-900 md:text-right">{rupiah(order.amount)}</p><p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400 md:justify-end"><CalendarDays size={12} />{formatWibDate(order.created_at, { day: "numeric", month: "short", year: "numeric" })}</p></div><span className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${status.className}`}><Icon size={14} />{status.label}</span></div>
                 </div>
                 {Boolean(walletAmountFor(order)) && (
                   <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs">
@@ -731,170 +754,305 @@ export default function TransactionHistory() {
           </div>
         )}
       </div>
-      {selectedOrder && (
-        <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setSelectedOrder(null)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="order-detail-title" className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-[1.5rem] bg-white p-5 shadow-2xl sm:rounded-[2rem] sm:p-6" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{selectedOrder.order_id}</p>
-                <h2 id="order-detail-title" className="mt-1 text-xl font-black text-slate-950">Detail transaksi</h2>
+      <Dialog open={Boolean(selectedOrder)} onOpenChange={(open) => { if (!open && downloadingPdfKey === null) setSelectedOrder(null); }}>
+        <DialogContent
+          hideCloseButton
+          className="max-h-[92dvh] w-full max-w-lg gap-0 overflow-y-auto rounded-[1.5rem] border-0 bg-white p-5 shadow-2xl sm:rounded-[2rem] sm:p-6"
+          onPointerDownOutside={(event) => {
+            if (downloadingPdfKey !== null || (event.detail?.originalEvent?.target as HTMLElement | null)?.closest?.("a[download]")) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (downloadingPdfKey !== null || (event.detail?.originalEvent?.target as HTMLElement | null)?.closest?.("a[download]")) {
+              event.preventDefault();
+            }
+          }}
+          onFocusOutside={(event) => {
+            if (downloadingPdfKey !== null) event.preventDefault();
+          }}
+        >
+          {selectedOrder && (
+            <>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{selectedOrder.order_id}</p>
+                  <DialogTitle asChild>
+                    <h2 className="mt-1 px-0 text-left text-xl font-black text-slate-950">Detail transaksi</h2>
+                  </DialogTitle>
+                  <DialogDescription className="sr-only">Rincian pembayaran, referensi, dan unduhan kuitansi transaksi.</DialogDescription>
+                </div>
+                <button type="button" aria-label="Tutup" onClick={() => setSelectedOrder(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"><X size={18} /></button>
               </div>
-              <button type="button" aria-label="Tutup" onClick={() => setSelectedOrder(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"><X size={18} /></button>
-            </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${(statusInfo[selectedOrder.status] || statusInfo.pending).className}`}>
-                {(statusInfo[selectedOrder.status] || statusInfo.pending).label}
-              </span>
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
-                {orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}
-              </span>
-            </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${(statusInfo[selectedOrder.status] || statusInfo.pending).className}`}>
+                  {(statusInfo[selectedOrder.status] || statusInfo.pending).label}
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
+                  {orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}
+                </span>
+              </div>
 
-            <dl className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
-              <div>
-                <dt className="font-bold text-slate-400">Paket / Program</dt>
-                <dd className="mt-1 font-black text-slate-900">{selectedOrder.package_name || orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}</dd>
-              </div>
-              <div>
-                <dt className="font-bold text-slate-400">Mata pelajaran</dt>
-                <dd className="mt-1 font-black text-slate-900">{selectedOrder.subject}</dd>
-              </div>
-              <div>
-                <dt className="font-bold text-slate-400">Mode belajar</dt>
-                <dd className="mt-1 font-black text-slate-900">{selectedOrder.learning_mode || selectedOrder.type.split(" · ")[0] || "Online"}</dd>
-              </div>
-              <div>
-                <dt className="font-bold text-slate-400">Tutor</dt>
-                <dd className="mt-1 font-black text-slate-900">{selectedOrder.tutor_name || "-"}</dd>
-              </div>
-              <div>
-                <dt className="font-bold text-slate-400">Metode pembayaran</dt>
-                <dd className="mt-1 font-black text-slate-900">{selectedOrder.payment_channel_label || "Pembayaran BimbelKu"}</dd>
-              </div>
-              <div>
-                <dt className="font-bold text-slate-400">Waktu pembayaran</dt>
-                <dd className="mt-1 font-black text-slate-900">{dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}</dd>
-              </div>
-            </dl>
+              <dl className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
+                <div>
+                  <dt className="font-bold text-slate-400">Paket / Program</dt>
+                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.package_name || orderKindLabel(selectedOrder.order_kind, selectedOrder.renewal_of_id)}</dd>
+                </div>
+                <div>
+                  <dt className="font-bold text-slate-400">Mata pelajaran</dt>
+                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.subject}</dd>
+                </div>
+                <div>
+                  <dt className="font-bold text-slate-400">Mode belajar</dt>
+                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.learning_mode || selectedOrder.type.split(" · ")[0] || "Online"}</dd>
+                </div>
+                <div>
+                  <dt className="font-bold text-slate-400">Tutor</dt>
+                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.tutor_name || "-"}</dd>
+                </div>
+                <div>
+                  <dt className="font-bold text-slate-400">Metode pembayaran</dt>
+                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.payment_channel_label || "Pembayaran BimbelKu"}</dd>
+                </div>
+                <div>
+                  <dt className="font-bold text-slate-400">Waktu pembayaran</dt>
+                  <dd className="mt-1 font-black text-slate-900">{dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}</dd>
+                </div>
+              </dl>
 
-            <div className="mt-4 rounded-2xl border border-slate-200 p-4 text-xs">
-              <p className="font-black uppercase tracking-wider text-slate-400">Rincian pembayaran</p>
-              <div className="mt-3 space-y-2">
-                {Number(selectedOrder.discount_amount || 0) > 0 && (
-                  <>
-                    <div className="flex justify-between gap-4 text-slate-600">
-                      <span>Subtotal</span>
-                      <span className="font-bold text-slate-900">{rupiah(Number(selectedOrder.subtotal_amount || selectedOrder.amount))}</span>
-                    </div>
-                    <div className="flex justify-between gap-4 text-emerald-700">
-                      <span>Diskon promo</span>
-                      <span className="font-bold">- {rupiah(Number(selectedOrder.discount_amount || 0))}</span>
-                    </div>
-                  </>
+              <div className="mt-4 rounded-2xl border border-slate-200 p-4 text-xs">
+                <p className="font-black uppercase tracking-wider text-slate-400">Rincian pembayaran</p>
+                <div className="mt-3 space-y-2">
+                  {Number(selectedOrder.discount_amount || 0) > 0 && (
+                    <>
+                      <div className="flex justify-between gap-4 text-slate-600">
+                        <span>Subtotal</span>
+                        <span className="font-bold text-slate-900">{rupiah(Number(selectedOrder.subtotal_amount || selectedOrder.amount))}</span>
+                      </div>
+                      <div className="flex justify-between gap-4 text-emerald-700">
+                        <span>Diskon promo</span>
+                        <span className="font-bold">- {rupiah(Number(selectedOrder.discount_amount || 0))}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex justify-between gap-4 text-slate-600">
+                    <span>Saldo BimbelKu</span>
+                    <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
+                  </div>
+                  <div className="flex justify-between gap-4 text-slate-600">
+                    <span>{isReceiptEligible(selectedOrder) ? (selectedOrder.payment_provider === "xendit" ? "Pembayaran Xendit" : externalAmountFor(selectedOrder) > 0 ? "Transfer / kanal pembayaran" : "Tidak ada") : "Sisa tagihan eksternal"}</span>
+                    <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
+                  </div>
+                  <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">
+                    <span>Total transaksi</span>
+                    <span>{rupiah(selectedOrder.amount)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {selectedOrder.payment_reference && (
+                <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-400">Referensi pembayaran / Xendit</p>
+                    <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.payment_reference}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 rounded-xl"
+                    onClick={() => void copyReference(selectedOrder.payment_reference!)}
+                  >
+                    <Copy size={14} className="mr-1.5" />Salin
+                  </Button>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {isReceiptEligible(selectedOrder) && (
+                  <Button
+                    type="button"
+                    className="min-h-11 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 sm:min-w-[11.5rem] sm:flex-1"
+                    disabled={downloadingPdfKey !== null}
+                    onClick={() => void downloadOrderPdf(selectedOrder, "receipt")}
+                  >
+                    {downloadingPdfKey === `receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
+                    Unduh Kuitansi (PDF)
+                  </Button>
                 )}
-                <div className="flex justify-between gap-4 text-slate-600">
-                  <span>Saldo BimbelKu</span>
-                  <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
-                </div>
-                <div className="flex justify-between gap-4 text-slate-600">
-                  <span>{isReceiptEligible(selectedOrder) ? (selectedOrder.payment_provider === "xendit" ? "Pembayaran Xendit" : "Pembayaran via Xendit") : "Sisa tagihan eksternal"}</span>
-                  <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
-                </div>
-                <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">
-                  <span>Total transaksi</span>
-                  <span>{rupiah(selectedOrder.amount)}</span>
-                </div>
+                {isRefundReceiptEligible(selectedOrder) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 w-full rounded-xl border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100 hover:text-violet-900 sm:min-w-[12.5rem] sm:flex-1"
+                    disabled={downloadingPdfKey !== null}
+                    onClick={() => void downloadOrderPdf(selectedOrder, "refund-receipt")}
+                  >
+                    {downloadingPdfKey === `refund-receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
+                    Unduh Nota Refund (PDF)
+                  </Button>
+                )}
+                <Button type="button" variant="outline" className="min-h-11 w-full rounded-xl sm:min-w-[6rem] sm:flex-1" onClick={() => setSelectedOrder(null)}>
+                  Tutup
+                </Button>
               </div>
-            </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
-            {selectedOrder.payment_reference && (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                <div className="min-w-0">
-                  <p className="font-bold text-slate-400">Referensi pembayaran / Xendit</p>
-                  <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.payment_reference}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0 rounded-xl"
-                  onClick={() => void copyReference(selectedOrder.payment_reference!)}
-                >
-                  <Copy size={14} className="mr-1.5" />Salin
+      <Dialog open={Boolean(refundChoice)} onOpenChange={(open) => { if (!open && refundSubmitting === null) setRefundChoice(null); }}>
+        <DialogContent
+          hideCloseButton
+          className="max-h-[92dvh] w-full max-w-md gap-0 overflow-y-auto rounded-[1.5rem] border-0 bg-white p-5 shadow-2xl sm:p-6"
+          onEscapeKeyDown={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+          onPointerDownOutside={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+        >
+          {refundChoice && (
+            <>
+              <DialogTitle asChild>
+                <h2 className="px-0 text-left text-xl font-black text-slate-950">Konfirmasi tujuan refund</h2>
+              </DialogTitle>
+              <DialogDescription asChild>
+                <p className="mt-3 text-sm leading-6 text-slate-600">
+                  {refundChoice.method === "bimbelku_balance"
+                    ? `Refund ${rupiah(refundChoice.refund.amount)} akan masuk ke Saldo BimbelKu dan dapat langsung dipakai untuk paket les berikutnya. Saldo tidak dapat ditarik kembali (non-cashable) ke rekening bank/e-wallet.`
+                    : `Bagian pembayaran eksternal akan dikembalikan ke metode pembayaran asal. Bagian yang dibayar dari Saldo BimbelKu tetap kembali ke saldo.`}
+                </p>
+              </DialogDescription>
+              <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
+                Pastikan pilihanmu benar. Setelah pengembalian mulai diproses, tujuan tidak dapat diubah.
+              </p>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                <Button type="button" variant="outline" className="min-h-12 flex-1 rounded-xl" onClick={() => setRefundChoice(null)} disabled={refundSubmitting !== null}>
+                  Kembali
+                </Button>
+                <Button type="button" className="min-h-12 flex-1 rounded-xl bg-indigo-600" onClick={() => void confirmRefundChoice()} disabled={refundSubmitting !== null}>
+                  {refundSubmitting !== null && <Loader2 size={16} className="mr-2 animate-spin" />}
+                  Konfirmasi tujuan
                 </Button>
               </div>
-            )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
-            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              {isReceiptEligible(selectedOrder) && (
-                <Button
-                  type="button"
-                  className="min-h-11 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 sm:min-w-[11.5rem] sm:flex-1"
-                  disabled={downloadingPdfKey !== null}
-                  onClick={() => void downloadOrderPdf(selectedOrder, "receipt")}
-                >
-                  {downloadingPdfKey === `receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
-                  Unduh Kuitansi (PDF)
-                </Button>
-              )}
-              {isRefundReceiptEligible(selectedOrder) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11 w-full rounded-xl border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100 hover:text-violet-900 sm:min-w-[12.5rem] sm:flex-1"
-                  disabled={downloadingPdfKey !== null}
-                  onClick={() => void downloadOrderPdf(selectedOrder, "refund-receipt")}
-                >
-                  {downloadingPdfKey === `refund-receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
-                  Unduh Nota Refund (PDF)
-                </Button>
-              )}
-              <Button type="button" variant="outline" className="min-h-11 w-full rounded-xl sm:min-w-[6rem] sm:flex-1" onClick={() => setSelectedOrder(null)}>
-                Tutup
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {refundChoice && <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setRefundChoice(null)}><div role="dialog" aria-modal="true" aria-labelledby="refund-choice-title" className="w-full max-w-md rounded-[1.5rem] bg-white p-5 shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()}><h2 id="refund-choice-title" className="text-xl font-black text-slate-950">Konfirmasi tujuan refund</h2><p className="mt-3 text-sm leading-6 text-slate-600">{refundChoice.method === "bimbelku_balance" ? `Refund ${rupiah(refundChoice.refund.amount)} akan masuk ke Saldo BimbelKu dan dapat langsung dipakai untuk paket les berikutnya. Saldo tidak dapat ditarik kembali (non-cashable) ke rekening bank/e-wallet.` : `Bagian pembayaran eksternal akan dikembalikan ke metode pembayaran asal. Bagian yang dibayar dari Saldo BimbelKu tetap kembali ke saldo.`}</p><p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">Pastikan pilihanmu benar. Setelah pengembalian mulai diproses, tujuan tidak dapat diubah.</p><div className="mt-5 flex flex-col gap-2 sm:flex-row"><Button type="button" variant="outline" className="min-h-12 flex-1 rounded-xl" onClick={() => setRefundChoice(null)} disabled={refundSubmitting !== null}>Kembali</Button><Button type="button" className="min-h-12 flex-1 rounded-xl bg-indigo-600" onClick={() => void confirmRefundChoice()} disabled={refundSubmitting !== null}>{refundSubmitting !== null && <Loader2 size={16} className="mr-2 animate-spin" />}Konfirmasi tujuan</Button></div></div></div>}
-      {refundBank && (
-        <div role="presentation" className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => setRefundBank(null)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="refund-bank-title" className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-[1.5rem] bg-white p-4 shadow-2xl sm:rounded-[2rem] sm:p-6" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p id="refund-bank-title" className="text-lg font-black text-slate-950">Tujuan refund rekening/e-wallet</p>
-                <p className="mt-1 text-xs leading-5 text-slate-500">Pastikan data milik kamu benar. Admin hanya mentransfer bagian pembayaran eksternal; bagian yang berasal dari Saldo BimbelKu otomatis kembali ke saldo.</p>
+      <Dialog open={Boolean(refundBank)} onOpenChange={(open) => { if (!open && refundSubmitting === null) setRefundBank(null); }}>
+        <DialogContent
+          layer="detail"
+          hideCloseButton
+          className="max-h-[92dvh] w-full max-w-lg gap-0 overflow-y-auto rounded-[1.5rem] border-0 bg-white p-4 shadow-2xl sm:rounded-[2rem] sm:p-6"
+          onEscapeKeyDown={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+          onPointerDownOutside={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (refundSubmitting !== null) event.preventDefault(); }}
+        >
+          {refundBank && (
+            <>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <DialogTitle asChild>
+                    <h2 className="px-0 text-left text-lg font-black text-slate-950">Tujuan refund rekening/e-wallet</h2>
+                  </DialogTitle>
+                  <DialogDescription asChild>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      Pastikan data milik kamu benar. Admin hanya mentransfer bagian pembayaran eksternal; bagian yang berasal dari Saldo BimbelKu otomatis kembali ke saldo.
+                    </p>
+                  </DialogDescription>
+                </div>
+                <button type="button" aria-label="Tutup" disabled={refundSubmitting !== null} onClick={() => setRefundBank(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-40"><X size={18} /></button>
               </div>
-              <button type="button" aria-label="Tutup" onClick={() => setRefundBank(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"><X size={18} /></button>
-            </div>
-            {(refundBank.wallet_funded_amount || 0) > 0 && (
-              <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">
-                {rupiah(refundBank.wallet_funded_amount || 0)} kembali otomatis ke Saldo BimbelKu. Admin hanya mentransfer {rupiah(refundBank.external_funded_amount ?? refundBank.amount)} ke rekening/e-wallet ini.
-              </div>
-            )}
-            <div className="mt-5 space-y-4">
-              <label className="block">
-                <span className="text-xs font-black text-slate-700">Bank atau e-wallet</span>
-                <Input value={refundBankName} onChange={(event) => setRefundBankName(event.target.value)} placeholder="Contoh: BCA, BRI, DANA" className="mt-2 h-11 rounded-xl" maxLength={100} />
-              </label>
-              <label className="block">
-                <span className="text-xs font-black text-slate-700">Nama pemilik</span>
-                <Input value={refundAccountName} onChange={(event) => setRefundAccountName(event.target.value)} placeholder="Nama sesuai rekening/e-wallet" className="mt-2 h-11 rounded-xl" maxLength={150} />
-              </label>
-              <label className="block">
-                <span className="text-xs font-black text-slate-700">Nomor rekening / e-wallet</span>
-                <Input inputMode="numeric" value={refundAccountNumber} onChange={(event) => setRefundAccountNumber(event.target.value.replace(/\D/g, ""))} placeholder="Hanya angka" className="mt-2 h-11 rounded-xl" maxLength={20} />
-              </label>
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">Tujuan dapat diubah sebelum refund dikirim ke penyedia pembayaran. Setelah dikirim, tujuan terkunci. Jika pengembalian ke metode asal gagal, kamu tetap dapat memilih Saldo BimbelKu.</div>
-              <Button type="button" className="min-h-12 w-full rounded-xl bg-slate-950" disabled={refundSubmitting === refundBank.id} onClick={() => void submitBankRefund()}>
-                {refundSubmitting === refundBank.id && <Loader2 size={16} className="mr-2 animate-spin" />}Simpan tujuan refund
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {proof && <div role="presentation" className="fixed inset-0 z-[var(--layer-detail)] grid place-items-center bg-slate-950/75 p-3 backdrop-blur-sm sm:p-4" onClick={() => setProof(null)}><div role="dialog" aria-modal="true" aria-label="Detail transaksi" className="max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[2rem] bg-white p-3 shadow-2xl" onClick={(event) => event.stopPropagation()}><ProtectedImage source={proof} alt="Bukti transaksi" className="max-h-[78dvh] w-full rounded-2xl object-contain" /><Button variant="ghost" className="mt-2 w-full rounded-xl" onClick={() => setProof(null)}>Tutup</Button></div></div>}
+              {(refundBank.wallet_funded_amount || 0) > 0 && (
+                <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">
+                  {rupiah(refundBank.wallet_funded_amount || 0)} kembali otomatis ke Saldo BimbelKu. Admin hanya mentransfer {rupiah(refundBank.external_funded_amount ?? refundBank.amount)} ke rekening/e-wallet ini.
+                </div>
+              )}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitBankRefund();
+                }}
+                noValidate
+                className="mt-5 space-y-4"
+              >
+                <div>
+                  <Label htmlFor="refund-bank-name" className="text-xs font-black text-slate-700">Bank atau e-wallet</Label>
+                  <Input
+                    id="refund-bank-name"
+                    required
+                    value={refundBankName}
+                    onChange={(event) => {
+                      setRefundBankName(event.target.value);
+                      if (refundBankErrors.bank_name) setRefundBankErrors((cur) => ({ ...cur, bank_name: undefined }));
+                    }}
+                    placeholder="Contoh: BCA, BRI, DANA"
+                    aria-invalid={Boolean(refundBankErrors.bank_name)}
+                    aria-describedby={refundBankErrors.bank_name ? "refund-bank-name-error" : undefined}
+                    className="mt-2 h-11 rounded-xl"
+                    maxLength={100}
+                  />
+                  {refundBankErrors.bank_name && <p id="refund-bank-name-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{refundBankErrors.bank_name}</p>}
+                </div>
+                <div>
+                  <Label htmlFor="refund-account-name" className="text-xs font-black text-slate-700">Nama pemilik</Label>
+                  <Input
+                    id="refund-account-name"
+                    required
+                    value={refundAccountName}
+                    onChange={(event) => {
+                      setRefundAccountName(event.target.value);
+                      if (refundBankErrors.account_name) setRefundBankErrors((cur) => ({ ...cur, account_name: undefined }));
+                    }}
+                    placeholder="Nama sesuai rekening/e-wallet"
+                    aria-invalid={Boolean(refundBankErrors.account_name)}
+                    aria-describedby={refundBankErrors.account_name ? "refund-account-name-error" : undefined}
+                    className="mt-2 h-11 rounded-xl"
+                    maxLength={150}
+                  />
+                  {refundBankErrors.account_name && <p id="refund-account-name-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{refundBankErrors.account_name}</p>}
+                </div>
+                <div>
+                  <Label htmlFor="refund-account-number" className="text-xs font-black text-slate-700">Nomor rekening / e-wallet</Label>
+                  <Input
+                    id="refund-account-number"
+                    required
+                    inputMode="numeric"
+                    value={refundAccountNumber}
+                    onChange={(event) => {
+                      setRefundAccountNumber(event.target.value.replace(/\D/g, ""));
+                      if (refundBankErrors.account_number) setRefundBankErrors((cur) => ({ ...cur, account_number: undefined }));
+                    }}
+                    placeholder="Hanya angka"
+                    aria-invalid={Boolean(refundBankErrors.account_number)}
+                    aria-describedby={refundBankErrors.account_number ? "refund-account-number-error" : undefined}
+                    className="mt-2 h-11 rounded-xl"
+                    maxLength={20}
+                  />
+                  {refundBankErrors.account_number && <p id="refund-account-number-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">{refundBankErrors.account_number}</p>}
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">Tujuan dapat diubah sebelum refund dikirim ke penyedia pembayaran. Setelah dikirim, tujuan terkunci. Jika pengembalian ke metode asal gagal, kamu tetap dapat memilih Saldo BimbelKu.</div>
+                <Button type="submit" className="min-h-12 w-full rounded-xl bg-slate-950" disabled={refundSubmitting === refundBank.id}>
+                  {refundSubmitting === refundBank.id && <Loader2 size={16} className="mr-2 animate-spin" />}Simpan tujuan refund
+                </Button>
+              </form>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(proof)} onOpenChange={(open) => { if (!open) setProof(null); }}>
+        <DialogContent layer="detail" hideCloseButton aria-label="Bukti transaksi" className="max-h-[calc(100dvh-1.5rem)] w-full max-w-xl gap-0 overflow-y-auto rounded-[2rem] border-0 bg-white p-3 shadow-2xl">
+          <DialogTitle className="sr-only">Bukti transaksi</DialogTitle>
+          <DialogDescription className="sr-only">Pratinjau gambar bukti pembayaran atau pengembalian dana.</DialogDescription>
+          {proof && (
+            <>
+              <ProtectedImage source={proof} alt="Bukti transaksi" className="max-h-[78dvh] w-full rounded-2xl object-contain" />
+              <Button type="button" variant="ghost" className="mt-2 w-full rounded-xl" onClick={() => setProof(null)}>Tutup</Button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </StudentLayout>
   );
 }
