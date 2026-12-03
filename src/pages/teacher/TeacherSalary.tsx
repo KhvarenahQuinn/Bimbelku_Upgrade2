@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Banknote, CheckCircle2, Clock3, Landmark, Loader2, LockKeyhole, RefreshCw, Send, ShieldAlert, WalletCards } from "lucide-react";
 import TeacherLayout from "@/components/TeacherLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { useNavigate } from "react-router-dom";
 
@@ -19,7 +20,7 @@ type SalaryData = {
 
 const MINIMUM = 10_000;
 const rupiah = (value?: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
-const dateTime = (value?: string | null) => value ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "-";
+const dateTime = (value?: string | null) => formatWibDateTime(value, { dateStyle: "medium", timeStyle: "short", fallback: "-" });
 const labels: Record<string, string> = { pending: "Menunggu sistem", processing: "Sedang dikirim", on_hold: "Menunggu pemeriksaan penyedia", completed: "Berhasil", failed: "Gagal", rejected: "Ditolak", reversed: "Dikembalikan", cancelled: "Dibatalkan" };
 
 export default function TeacherSalary() {
@@ -37,7 +38,9 @@ export default function TeacherSalary() {
 
   const heldByBankChange = Boolean(data?.bank.payout_hold_until && new Date(data.bank.payout_hold_until).getTime() > Date.now());
   const numericAmount = useMemo(() => Number(amount.replace(/[^0-9]/g, "")) || 0, [amount]);
-  const invalidAmount = Boolean(data && (numericAmount < MINIMUM || numericAmount > data.balances.available));
+  const belowMinimum = Boolean(data && numericAmount < MINIMUM);
+  const exceedsAvailable = Boolean(data && numericAmount > data.balances.available);
+  const invalidAmount = Boolean(data && (belowMinimum || exceedsAvailable));
   const taxAmount = Math.round(numericAmount * (data?.withholding_tax_percent || 0) / 100);
   const continuePayout = () => {
     if (!data || invalidAmount || !amount) return;
@@ -52,10 +55,22 @@ export default function TeacherSalary() {
       <section className="grid gap-4 lg:grid-cols-[1.15fr_.85fr]">
         <article className="rounded-[1.7rem] border border-slate-100 bg-white p-5 shadow-sm sm:rounded-[2rem] sm:p-6">
           <div className="flex items-start gap-3"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Landmark size={19} /></span><div className="min-w-0 flex-1"><p className="font-black text-slate-900">Tarik saldo</p><p className="mt-1 text-sm text-slate-600">Tentukan nominal dulu. Rekening tujuan diisi atau diperiksa pada langkah berikutnya.</p></div></div>
-          {heldByBankChange && <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs leading-5 text-amber-800">Pencairan ditahan setelah perubahan rekening sampai {dateTime(data.bank.payout_hold_until)} WIB.</div>}
+          {heldByBankChange && <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs leading-5 text-amber-800">Pencairan ditahan setelah perubahan rekening sampai {dateTime(data.bank.payout_hold_until)}.</div>}
           {(data.balances.overpaid || 0) > 0 && <div className="mt-4 rounded-xl border border-rose-100 bg-rose-50 p-3 text-xs leading-5 text-rose-800">Ada kelebihan bayar {rupiah(data.balances.overpaid)} akibat sesi yang dikembalikan setelah pencairan. Saldo tidak dapat ditarik sampai kelebihan ini diselesaikan admin.</div>}
-          <label className="mt-5 block"><span className="text-xs font-black uppercase tracking-wide text-slate-500">Nominal pencairan</span><div className="mt-2 flex h-12 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100"><span className="font-black text-slate-500">Rp</span><input inputMode="numeric" value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^0-9]/g, ""))} className="h-full min-w-0 flex-1 bg-transparent px-2 text-lg font-black outline-none" placeholder="10.000" /><button type="button" onClick={() => setAmount(String(Math.floor(data.balances.available)))} className="rounded-lg bg-white px-3 py-1.5 text-xs font-black text-emerald-700 shadow-sm">Maksimal</button></div></label>
-          <div className="mt-2 flex items-center justify-between text-xs"><span className={invalidAmount && amount ? "text-rose-600" : "text-slate-400"}>Minimum {rupiah(MINIMUM)}</span><span className="font-bold text-slate-500">Tersedia {rupiah(data.balances.available)}</span></div>
+          <div className="mt-5">
+            <label htmlFor="payout-amount" className="block text-xs font-black uppercase tracking-wide text-slate-500">Nominal pencairan</label>
+            <div className="mt-2 flex h-12 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100">
+              <span className="font-black text-slate-500">Rp</span>
+              <input id="payout-amount" inputMode="numeric" aria-invalid={Boolean(amount && invalidAmount)} aria-describedby="payout-amount-feedback" value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^0-9]/g, ""))} className="h-full min-w-0 flex-1 bg-transparent px-2 text-lg font-black outline-none" placeholder="10.000" />
+              <button type="button" onClick={() => setAmount(String(Math.floor(data.balances.available)))} className="rounded-lg bg-white px-3 py-1.5 text-xs font-black text-emerald-700 shadow-sm">Maksimal</button>
+            </div>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+            <span id="payout-amount-feedback" role={amount && invalidAmount ? "alert" : undefined} className={invalidAmount && amount ? "font-semibold text-rose-600" : "text-slate-400"}>
+              {amount && exceedsAvailable ? `Nominal melebihi saldo tersedia (${rupiah(data.balances.available)})` : `Minimum ${rupiah(MINIMUM)}`}
+            </span>
+            <span className="shrink-0 font-bold text-slate-500">Tersedia {rupiah(data.balances.available)}</span>
+          </div>
           {numericAmount > 0 && <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm"><div className="flex justify-between"><span>Pajak ({data.withholding_tax_percent || 0}%)</span><span>-{rupiah(taxAmount)}</span></div><div className="mt-2 flex justify-between font-black"><span>Dikirim ke rekening</span><span>{rupiah(numericAmount - taxAmount)}</span></div></div>}
           <Button onClick={continuePayout} disabled={invalidAmount || !amount} className="mt-5 h-11 w-full rounded-xl bg-emerald-600 hover:bg-emerald-700"><Send className="mr-2" size={16} />{data.bank.is_complete ? "Lanjut ke rekening tujuan" : "Lengkapi rekening saat pencairan"}</Button>
         </article>

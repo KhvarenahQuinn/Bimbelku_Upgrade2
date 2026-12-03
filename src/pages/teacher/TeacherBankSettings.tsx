@@ -8,8 +8,10 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import PasswordInput from "@/components/PasswordInput";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import { isValidAccountNumber, sanitizeDigits } from "@/lib/validation";
 
@@ -187,10 +189,10 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
                </CardHeader>
                <CardContent className="space-y-5 p-4 sm:p-6">
                   <div className="space-y-2">
-                     <label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                     <Label htmlFor="payout-bank-channel" className="text-sm font-bold text-slate-700 flex items-center gap-2">
                         <Building size={16} className="text-slate-400" /> Bank tujuan pencairan
-                     </label>
-                     <select value={payoutChannelCode} onChange={(event) => setPayoutChannelCode(event.target.value)} className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 focus:bg-white">
+                     </Label>
+                     <select id="payout-bank-channel" value={payoutChannelCode} onChange={(event) => setPayoutChannelCode(event.target.value)} className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-200">
                        <option value="">Pilih bank</option>
                        {PAYOUT_CHANNELS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                      </select>
@@ -198,10 +200,11 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
                   </div>
 
                   <div className="space-y-2">
-                     <label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                     <Label htmlFor="payout-account-number" className="text-sm font-bold text-slate-700 flex items-center gap-2">
                         <CreditCard size={16} className="text-slate-400" /> Nomor Rekening
-                     </label>
+                     </Label>
                      <Input 
+                        id="payout-account-number"
                         placeholder="Contoh: 1234567890"
                         inputMode="numeric"
                         minLength={PAYOUT_ACCOUNT_MIN_DIGITS}
@@ -217,21 +220,22 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
                   </div>
 
                   <div className="space-y-2">
-                     <label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                     <Label htmlFor="payout-account-holder" className="text-sm font-bold text-slate-700 flex items-center gap-2">
                         <User size={16} className="text-slate-400" /> Atas Nama (Wajib Sesuai KTP)
-                     </label>
-                     <Input value={legalName} readOnly className="h-12 rounded-xl border-slate-200 bg-slate-100 text-slate-700" />
+                     </Label>
+                     <Input id="payout-account-holder" value={legalName} readOnly className="h-12 rounded-xl border-slate-200 bg-slate-100 text-slate-700" />
                      {accountHolder && accountHolder.toLocaleLowerCase("id-ID") !== legalName.toLocaleLowerCase("id-ID") && <p className="text-xs text-amber-700">Nama pada rekening tersimpan berbeda dari nama akun. Periksa kembali sebelum melanjutkan.</p>}
                      <p className="text-xs leading-5 text-slate-500">Nama ini diambil dari akun tutor. Jika tidak sama dengan KTP atau rekening bank, perbaiki identitas akun terlebih dahulu.</p>
                   </div>
 
                   {verificationMethod === "otp" ? (
                      <div className="space-y-2">
-                        <label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                        <Label htmlFor="payout-otp-code" className="text-sm font-bold text-slate-700 flex items-center gap-2">
                            <Mail size={16} className="text-slate-400" /> Kode verifikasi email
-                        </label>
+                        </Label>
                         <div className="flex gap-2">
                            <Input
+                              id="payout-otp-code"
                               inputMode="numeric"
                               autoComplete="one-time-code"
                               placeholder="6 digit"
@@ -254,10 +258,11 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
                      </div>
                   ) : (
                      <div className="space-y-2">
-                        <label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                        <Label htmlFor="payout-current-password" className="text-sm font-bold text-slate-700 flex items-center gap-2">
                            <KeyRound size={16} className="text-slate-400" /> Kata sandi akun
-                        </label>
+                        </Label>
                         <PasswordInput
+                           id="payout-current-password"
                            label="kata sandi akun tutor"
                            autoComplete="current-password"
                            placeholder="Kata sandi akun tutor"
@@ -271,7 +276,7 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
 
                   {payoutHoldUntil && new Date(payoutHoldUntil) > new Date() && (
                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                        Pencairan berikutnya ditahan sampai {new Date(payoutHoldUntil).toLocaleString("id-ID")} setelah perubahan rekening.
+                        Pencairan berikutnya ditahan sampai {formatWibDateTime(payoutHoldUntil, { dateStyle: "medium", timeStyle: "short" })} setelah perubahan rekening.
                      </div>
                   )}
 

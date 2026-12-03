@@ -19,8 +19,11 @@ import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { openProtectedFile } from "@/components/ProtectedImage";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
+import { formatRefundStatusLabel } from "@/lib/statusLabels";
 import { validateUpload } from "@/lib/validation";
 
 type RefundItem = {
@@ -88,9 +91,7 @@ const rupiah = (value: number) => new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 0,
 }).format(value || 0);
 
-const dateTime = (value?: string | null) => value
-  ? new Date(value).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
-  : "-";
+const dateTime = (value?: string | null) => formatWibDateTime(value, { dateStyle: "medium", timeStyle: "short", fallback: "-" });
 
 const GATEWAY_STATUS_LABELS: Record<string, string> = {
   PENDING: "Menunggu Xendit",
@@ -102,7 +103,7 @@ const GATEWAY_STATUS_LABELS: Record<string, string> = {
 };
 
 const formatGatewayStatus = (status?: string | null) =>
-  status ? GATEWAY_STATUS_LABELS[status.toUpperCase()] || "Dalam proses" : null;
+  status ? GATEWAY_STATUS_LABELS[status.toUpperCase()] || formatRefundStatusLabel(status, "Dalam proses") : null;
 
 export default function RefundManagement({ embedded = false }: { embedded?: boolean }) {
   const confirm = useConfirmDialog();
@@ -361,11 +362,17 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                   {selected.wallet_funded_amount > 0 && <p className="mt-1 text-xs leading-5 text-indigo-700">{rupiah(selected.wallet_funded_amount)} otomatis kembali ke Saldo BimbelKu. Jangan ikut ditransfer ke rekening.</p>}
                   <p className="mt-3 font-black text-slate-900">{selected.bank_destination.bank_name || "Belum lengkap"}</p>
                   <p className="mt-1 break-all text-sm text-slate-600">{selected.bank_destination.account_name || "-"} · {selected.bank_destination.account_number || "-"}</p>
-                  <label className="mt-4 block text-xs font-black text-slate-600">Bukti transfer {rupiah(selected.external_funded_amount)}<input type="file" accept=".jpg,.jpeg,.png,.webp" onChange={chooseProof} className="mt-2 block w-full text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-2 file:text-xs file:font-black file:text-indigo-700" /></label>
+                  <div className="mt-4">
+                    <Label htmlFor="refund-transfer-proof" className="block text-xs font-black text-slate-600">Bukti transfer {rupiah(selected.external_funded_amount)}</Label>
+                    <input id="refund-transfer-proof" type="file" accept=".jpg,.jpeg,.png,.webp" onChange={chooseProof} className="mt-2 block w-full rounded-xl text-sm text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-2 file:text-xs file:font-black file:text-indigo-700" />
+                  </div>
                 </div>
               )}
 
-              <label className="mt-5 block text-xs font-black text-slate-600">Catatan admin<textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} className="mt-2 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100" placeholder="Opsional: nomor referensi transfer atau catatan pemeriksaan" /></label>
+              <div className="mt-5">
+                <Label htmlFor="refund-admin-notes" className="block text-xs font-black text-slate-600">Catatan admin</Label>
+                <textarea id="refund-admin-notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} className="mt-2 min-h-24 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100" placeholder="Opsional: nomor referensi transfer atau catatan pemeriksaan" />
+              </div>
               <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setSelected(null)} className="rounded-xl">Batal</Button><Button onClick={() => void complete()} disabled={processing} className="rounded-xl bg-slate-950">{processing && <Loader2 size={15} className="mr-2 animate-spin" />}{selected.destination_method === "bimbelku_balance" ? "Masukkan ke saldo" : selected.destination_method === "xendit_original" ? "Proses refund" : `Catat transfer ${rupiah(selected.external_funded_amount)}`}</Button></div>
             </>
           )}
