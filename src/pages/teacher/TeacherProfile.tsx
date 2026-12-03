@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { formatWibTime } from "@/lib/date";
 import http, { clearApiCache, getApiError, getCached } from "@/lib/http";
 import { publicMediaUrl } from "@/lib/apiBase";
 import {
@@ -114,6 +115,10 @@ export default function TeacherProfile() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingCover, setSavingCover] = useState(false);
   const [savingSubject, setSavingSubject] = useState(false);
+  const [locationSaveState, setLocationSaveState] = useState<
+    { kind: "saved"; savedAt: string } | { kind: "locked" } | null
+  >(null);
+  const [locationConfirmedAt, setLocationConfirmedAt] = useState<string | null>(null);
   const [subjectOptions, setSubjectOptions] = useState<SubjectOption[]>([]);
   const [fieldErrors, setFieldErrors] = useState<{
     name?: string;
@@ -332,11 +337,71 @@ export default function TeacherProfile() {
         coverPreviewUrlRef.current = null;
       }
       clearApiCache("/teacher/profile");
+      if (profile.latitude && profile.longitude) {
+        const savedAt = new Date().toISOString();
+        setLocationConfirmedAt(savedAt);
+        setLocationSaveState({ kind: "saved", savedAt });
+      }
       await loadProfile();
     } catch (error) {
       notify.error(getApiError(error, "Profil gagal disimpan."));
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleConfirmLocation = async ({ latitude, longitude }: { latitude: number; longitude: number }) => {
+    const nextLat = latitude.toFixed(7);
+    const nextLng = longitude.toFixed(7);
+
+    setProfile((current) => ({
+      ...current,
+      latitude: nextLat,
+      longitude: nextLng,
+    }));
+
+    const maxTravelKm = Number(profile.max_travel_km);
+    const canAutoSave =
+      isValidPersonName(profile.name) &&
+      isValidPhone(profile.whatsapp_number) &&
+      isValidRegionName(profile.location) &&
+      profile.address.trim().length <= 500 &&
+      Number.isFinite(maxTravelKm) &&
+      maxTravelKm >= 1 &&
+      maxTravelKm <= 12;
+
+    if (!canAutoSave) {
+      setLocationSaveState({ kind: "locked" });
+      notify.warning("Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil");
+      return;
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append("name", profile.name);
+      formData.append("title", profile.title);
+      formData.append("location", profile.location);
+      formData.append("address", profile.address);
+      formData.append("experience", profile.experience);
+      formData.append("bio", profile.bio);
+      formData.append("whatsapp_number", profile.whatsapp_number);
+      formData.append("latitude", nextLat);
+      formData.append("longitude", nextLng);
+      formData.append("max_travel_km", profile.max_travel_km);
+      formData.append("is_accepting_requests", profile.is_accepting_requests ? "1" : "0");
+      formData.append("public_profile_enabled", profile.public_profile_enabled ? "1" : "0");
+      formData.append("public_credentials", profile.public_credentials);
+      formData.append("public_degree", profile.public_degree);
+
+      await http.post("/teacher/profile", formData);
+      clearApiCache("/teacher/profile");
+      const savedAt = new Date().toISOString();
+      setLocationConfirmedAt(savedAt);
+      setLocationSaveState({ kind: "saved", savedAt });
+      notify.success("Lokasi berhasil disimpan");
+    } catch (error) {
+      notify.error(getApiError(error, "Lokasi gagal disimpan."));
+      throw error;
     }
   };
 
@@ -532,6 +597,7 @@ export default function TeacherProfile() {
                   longitude={profile.longitude}
                   accent="indigo"
                   testIdPrefix="teacher-map"
+                  confirmedAt={locationConfirmedAt}
                   helperText="Khusus pengguna komputer/laptop: klik peta atau geser pin bila lokasi browser kurang tepat."
                   onChange={({ latitude, longitude }) => {
                     setProfile((current) => ({
@@ -539,7 +605,9 @@ export default function TeacherProfile() {
                       latitude: latitude.toFixed(7),
                       longitude: longitude.toFixed(7),
                     }));
+                    setLocationSaveState(null);
                   }}
+                  onConfirm={handleConfirmLocation}
                   onApplySuggestedAddress={(suggestedAddress) => {
                     setProfile((current) => ({
                       ...current,
@@ -547,6 +615,21 @@ export default function TeacherProfile() {
                     }));
                   }}
                 />
+                {locationSaveState && (
+                  <p
+                    role="status"
+                    data-testid="teacher-location-save-status"
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold leading-5 ${
+                      locationSaveState.kind === "saved"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : "border-amber-200 bg-amber-50 text-amber-900"
+                    }`}
+                  >
+                    {locationSaveState.kind === "saved"
+                      ? `Lokasi tersimpan otomatis · ${formatWibTime(locationSaveState.savedAt)}`
+                      : "Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil"}
+                  </p>
+                )}
               </div>
               <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} aria-invalid={Boolean(fieldErrors.max_travel_km)} onChange={(event) => { setProfile((current) => ({ ...current, max_travel_km: event.target.value })); setFieldErrors((prev) => ({ ...prev, max_travel_km: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.max_travel_km ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} />{fieldErrors.max_travel_km && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.max_travel_km}</p>}</Field>
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4 flex items-center justify-between gap-4"><div><Label htmlFor="teacher-accepting-requests" className="cursor-pointer font-bold text-slate-800">Terima permintaan baru</Label><p className="mt-1 text-xs text-slate-500">Matikan saat sedang tidak tersedia.</p></div><Switch id="teacher-accepting-requests" aria-label="Terima permintaan baru" checked={profile.is_accepting_requests} onCheckedChange={(checked) => setProfile((current) => ({ ...current, is_accepting_requests: checked }))} /></div>

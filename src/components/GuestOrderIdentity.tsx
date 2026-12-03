@@ -1,4 +1,7 @@
+import { useState } from "react";
+import { CheckCircle2 } from "lucide-react";
 import MapLocationPicker from "@/components/MapLocationPicker";
+import { buildGoogleMapsUrl } from "@/lib/osmMap";
 
 export type GuestLocation = {
   address: string;
@@ -35,6 +38,8 @@ export default function GuestOrderIdentity({ name, email, phone, mode, location,
 }
 
 function LocationFields({ location, onLocationChange }: { location: GuestLocation; onLocationChange: (value: GuestLocation) => void }) {
+  const [locationLocked, setLocationLocked] = useState(false);
+
   return <div id="guest-location" className="rounded-[2rem] border border-amber-200 bg-amber-50 p-5 shadow-sm sm:p-7">
       <h3 className="font-black text-amber-950">Lokasi kelas tatap muka</h3>
       <p className="mt-1 text-sm leading-6 text-amber-900">Diisi pada tahap jadwal agar pilihan program tidak tertahan oleh data lokasi.</p>
@@ -46,9 +51,31 @@ function LocationFields({ location, onLocationChange }: { location: GuestLocatio
           accent="amber"
           testIdPrefix="guest-map"
           helperText="Klik langsung pada peta, cari lokasi, atau gunakan lokasi saat ini lalu geser pin hingga tepat di alamat belajar."
-          onChange={({ latitude, longitude, mapsLink }) => onLocationChange({ ...location, latitude, longitude, maps_link: mapsLink })}
+          onChange={({ latitude, longitude, mapsLink }) => {
+            onLocationChange({ ...location, latitude, longitude, maps_link: mapsLink });
+            setLocationLocked(false);
+          }}
+          onConfirm={({ latitude, longitude }) => {
+            onLocationChange({
+              ...location,
+              latitude,
+              longitude,
+              maps_link: buildGoogleMapsUrl(latitude, longitude),
+            });
+            setLocationLocked(true);
+          }}
           onApplySuggestedAddress={(suggestedAddress) => onLocationChange({ ...location, address: suggestedAddress })}
         />
+        {locationLocked && location.latitude !== null && location.longitude !== null && (
+          <p
+            role="status"
+            data-testid="guest-location-confirmed-status"
+            className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
+          >
+            <CheckCircle2 size={15} className="shrink-0 text-emerald-600" aria-hidden="true" />
+            <span>Titik lokasi terkunci untuk pesanan ini</span>
+          </p>
+        )}
       </div>
       <label className="mt-4 flex items-start gap-2 text-xs leading-5 text-slate-700"><input type="checkbox" checked={location.location_consent} onChange={(event) => onLocationChange({ ...location, location_consent: event.target.checked })} className="mt-1" />Saya setuju alamat dan titik lokasi ini disimpan ke profil akun yang terhubung agar tutor dapat dicari setelah pembayaran.</label>
     </div>;

@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import MapLocationPicker from "@/components/MapLocationPicker";
-import { formatDateOnly } from "@/lib/date";
+import { formatDateOnly, formatWibTime } from "@/lib/date";
+import { buildGoogleMapsUrl } from "@/lib/osmMap";
 import http, { getCached } from "@/lib/http";
 import {
   isValidPersonName,
@@ -74,6 +75,10 @@ export default function Profile() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [locationSaveState, setLocationSaveState] = useState<
+    { kind: "saved"; savedAt: string } | { kind: "locked" } | null
+  >(null);
+  const [locationConfirmedAt, setLocationConfirmedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
     name?: string;
@@ -371,6 +376,11 @@ export default function Profile() {
         && Number.isFinite(Number(savedLatitude))
         && Number.isFinite(Number(savedLongitude)),
       );
+      if (savedLatitude.trim() && savedLongitude.trim()) {
+        const savedAt = new Date().toISOString();
+        setLocationConfirmedAt(savedAt);
+        setLocationSaveState({ kind: "saved", savedAt });
+      }
       if (locationSetupRequested && returnTo && locationReady) {
         notify.success("Lokasi tersimpan. Kamu dikembalikan ke pemesanan.");
         navigate(returnTo, { replace: true });
@@ -384,6 +394,84 @@ export default function Profile() {
       notify.error(msg);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleConfirmLocation = async ({ latitude, longitude }: { latitude: number; longitude: number }) => {
+    const nextLat = latitude.toFixed(7);
+    const nextLng = longitude.toFixed(7);
+    const nextMapsLink = buildGoogleMapsUrl(latitude, longitude);
+    const nextConsentAt = user.location_consent_at || new Date().toISOString();
+
+    setUser((current) => ({
+      ...current,
+      latitude: nextLat,
+      longitude: nextLng,
+      maps_link: nextMapsLink,
+      location_consent_at: nextConsentAt,
+    }));
+    setFieldErrors((prev) => ({ ...prev, coordinates: undefined, locationConsent: undefined }));
+
+    const submittedAddress = user.address.trim();
+    const canAutoSave =
+      isValidPersonName(user.name) &&
+      isValidPhone(user.phone) &&
+      submittedAddress.length > 0;
+
+    if (!canAutoSave) {
+      setLocationSaveState({ kind: "locked" });
+      notify.warning("Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil");
+      return;
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append("name", user.name);
+      formData.append("phone", user.phone);
+      formData.append("student_education_level", user.student_education_level);
+      formData.append("grade", user.grade);
+      formData.append("school_name", user.school_name);
+      formData.append("learning_needs", user.learning_needs);
+      formData.append("address", submittedAddress);
+      formData.append("maps_link", nextMapsLink);
+      formData.append("latitude", nextLat);
+      formData.append("longitude", nextLng);
+      formData.append("location_consent", "1");
+      formData.append("_method", "PUT");
+
+      const response = await http.post("/user", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      const savedData = response.data?.data;
+      const savedAddress = savedText(savedData?.address, submittedAddress);
+      const savedMapsLink = savedText(savedData?.maps_link, nextMapsLink);
+      const savedLatitude = savedText(savedData?.latitude, nextLat);
+      const savedLongitude = savedText(savedData?.longitude, nextLng);
+      const savedLocationConsent = savedData?.location_consent_at === undefined
+        ? nextConsentAt
+        : savedData.location_consent_at
+          ? String(savedData.location_consent_at)
+          : null;
+
+      setUser((current) => ({
+        ...current,
+        address: savedAddress,
+        maps_link: savedMapsLink,
+        latitude: savedLatitude,
+        longitude: savedLongitude,
+        location_consent_at: savedLocationConsent,
+      }));
+
+      const savedAt = new Date().toISOString();
+      setLocationConfirmedAt(savedAt);
+      setLocationSaveState({ kind: "saved", savedAt });
+      notify.success("Lokasi berhasil disimpan");
+    } catch (err: any) {
+      console.error(err);
+      const msg = err.response?.data?.message || "Gagal menyimpan lokasi.";
+      notify.error(msg);
+      throw err;
     }
   };
 
@@ -668,6 +756,7 @@ export default function Profile() {
                     longitude={user.longitude}
                     accent="emerald"
                     testIdPrefix="student-map"
+                    confirmedAt={locationConfirmedAt}
                     helperText="Khusus pengguna komputer/laptop: klik langsung di peta atau geser pin bila lokasi otomatis browser kurang tepat."
                     onChange={({ latitude, longitude, mapsLink }) => {
                       setUser((current) => ({
@@ -677,8 +766,10 @@ export default function Profile() {
                         maps_link: mapsLink,
                         location_consent_at: current.location_consent_at || new Date().toISOString(),
                       }));
+                      setLocationSaveState(null);
                       setFieldErrors((prev) => ({ ...prev, coordinates: undefined, locationConsent: undefined }));
                     }}
+                    onConfirm={handleConfirmLocation}
                     onApplySuggestedAddress={(suggestedAddress) => {
                       setUser((current) => ({ ...current, address: suggestedAddress }));
                       setFieldErrors((prev) => ({ ...prev, address: undefined }));
@@ -687,14 +778,58 @@ export default function Profile() {
                   {fieldErrors.coordinates && <p className="mt-2 text-xs font-bold text-rose-600">{fieldErrors.coordinates}</p>}
                 </div>
                 <div className="md:col-span-2">
-                  <div className={`flex items-start gap-3 rounded-2xl border p-4 ${user.latitude && user.longitude ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
-                    <LocateFixed className={`mt-0.5 shrink-0 ${user.latitude && user.longitude ? "text-emerald-600" : "text-amber-600"}`} size={18} />
+                  <div
+                    data-testid="student-location-save-status"
+                    className={`flex items-start gap-3 rounded-2xl border p-4 ${
+                      locationSaveState?.kind === "locked"
+                        ? "border-amber-200 bg-amber-50"
+                        : user.latitude && user.longitude
+                          ? "border-emerald-200 bg-emerald-50"
+                          : "border-amber-200 bg-amber-50"
+                    }`}
+                  >
+                    <LocateFixed
+                      className={`mt-0.5 shrink-0 ${
+                        locationSaveState?.kind === "locked"
+                          ? "text-amber-600"
+                          : user.latitude && user.longitude
+                            ? "text-emerald-600"
+                            : "text-amber-600"
+                      }`}
+                      size={18}
+                    />
                     <div className="min-w-0">
-                      <p className={`text-sm font-black ${user.latitude && user.longitude ? "text-emerald-800" : "text-amber-800"}`}>
-                        {user.latitude && user.longitude ? "Titik lokasi belajar sudah diatur" : "Titik lokasi belajar belum diatur"}
+                      <p
+                        className={`text-sm font-black ${
+                          locationSaveState?.kind === "locked"
+                            ? "text-amber-900"
+                            : user.latitude && user.longitude
+                              ? "text-emerald-800"
+                              : "text-amber-800"
+                        }`}
+                      >
+                        {locationSaveState?.kind === "saved"
+                          ? `Lokasi tersimpan otomatis · ${formatWibTime(locationSaveState.savedAt)}`
+                          : locationSaveState?.kind === "locked"
+                            ? "Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil"
+                            : user.latitude && user.longitude
+                              ? "Titik lokasi belajar sudah diatur"
+                              : "Titik lokasi belajar belum diatur"}
                       </p>
-                      <p className={`mt-1 text-xs leading-5 ${user.latitude && user.longitude ? "text-emerald-700" : "text-amber-700"}`}>
-                        Koordinat disimpan otomatis dari pin peta saat profil disimpan.
+                      <p
+                        className={`mt-1 text-xs leading-5 ${
+                          locationSaveState?.kind === "locked"
+                            ? "text-amber-800"
+                            : user.latitude && user.longitude
+                              ? "text-emerald-700"
+                              : "text-amber-700"
+                        }`}
+                      >
+                        {locationSaveState?.kind === "saved"
+                          ? "Koordinat titik belajar telah disimpan langsung ke profil kamu."
+                          : locationSaveState?.kind === "locked"
+                            ? "Isi nama lengkap, nomor WhatsApp, dan alamat lengkap lalu tekan Simpan Perubahan agar lokasi tersimpan ke profil."
+                            : "Klik Konfirmasi Titik Lokasi pada peta untuk menyimpan koordinat secara otomatis."}
                       </p>
                     </div>
                   </div>

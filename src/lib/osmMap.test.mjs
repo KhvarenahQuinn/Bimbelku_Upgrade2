@@ -20,6 +20,7 @@ vm.runInNewContext(outputText, {
 
 const {
   buildGoogleMapsUrl,
+  coordinatesEqual,
   DEFAULT_MAP_CENTER,
   geolocationErrorMessage,
   latLngToWorld,
@@ -67,4 +68,18 @@ test("geolocationErrorMessage returns clear Indonesian guidance for permission, 
   assert.match(geolocationErrorMessage(2), /tidak tersedia/i);
   assert.match(geolocationErrorMessage(3), /batas waktu/i);
   assert.match(geolocationErrorMessage(undefined), /klik langsung|pilih titik/i);
+});
+
+test("coordinatesEqual compares draft and confirmed coordinates within tolerance", () => {
+  assert.equal(coordinatesEqual(null, null), true);
+  assert.equal(coordinatesEqual({ lat: -7.79558, lng: 110.36949 }, null), false);
+  assert.equal(coordinatesEqual(null, { lat: -7.79558, lng: 110.36949 }), false);
+  assert.equal(
+    coordinatesEqual({ lat: -7.79558, lng: 110.36949 }, { lat: -7.7955804, lng: 110.3694902 }),
+    true,
+  );
+  assert.equal(
+    coordinatesEqual({ lat: -7.79558, lng: 110.36949 }, { lat: -7.79658, lng: 110.36949 }),
+    false,
+  );
 });

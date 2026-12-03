@@ -1,10 +1,13 @@
 import {
+  CheckCircle2,
   Crosshair,
   Loader2,
   LocateFixed,
   MapPin,
   Minus,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   X,
 } from "lucide-react";
@@ -20,6 +23,7 @@ import {
 } from "react";
 import {
   buildGoogleMapsUrl,
+  coordinatesEqual,
   DEFAULT_MAP_CENTER,
   DEFAULT_SELECTED_ZOOM,
   DEFAULT_UNSET_ZOOM,
@@ -50,10 +54,12 @@ export interface MapLocationPickerProps {
   latitude: number | string | null | undefined;
   longitude: number | string | null | undefined;
   onChange: (coords: MapCoordinates) => void;
+  onConfirm?: (coords: { latitude: number; longitude: number }) => void | Promise<void>;
   onApplySuggestedAddress?: (address: string) => void;
   accent?: "emerald" | "indigo" | "amber";
   helperText?: string;
   testIdPrefix?: string;
+  confirmedAt?: string | number | null;
 }
 
 const ACCENT_CLASSES = {
@@ -87,10 +93,12 @@ export default function MapLocationPicker({
   latitude,
   longitude,
   onChange,
+  onConfirm,
   onApplySuggestedAddress,
   accent = "emerald",
   helperText = "Klik pada peta, cari nama lokasi, atau geser pin merah/warna untuk menentukan titik lokasi secara akurat.",
   testIdPrefix = "osm-map",
+  confirmedAt,
 }: MapLocationPickerProps) {
   const palette = ACCENT_CLASSES[accent];
   const listboxId = useId();
@@ -118,13 +126,24 @@ export default function MapLocationPicker({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(-1);
 
+  const [draftCoords, setDraftCoords] = useState<LatLng | null>(() =>
+    hasSelectedCoords ? { lat: parsedLat, lng: parsedLng } : null,
+  );
+  const [confirmedCoords, setConfirmedCoords] = useState<LatLng | null>(() =>
+    hasSelectedCoords ? { lat: parsedLat, lng: parsedLng } : null,
+  );
+  const [isConfirming, setIsConfirming] = useState(false);
+
   const [reverseAddress, setReverseAddress] = useState<string | null>(null);
   const [reverseLoading, setReverseLoading] = useState(false);
   const [reverseUnavailable, setReverseUnavailable] = useState(false);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
-  const lastCommittedKeyRef = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastCommittedKeyRef = useRef<string | null>(
+    hasSelectedCoords ? `${parsedLat.toFixed(7)},${parsedLng.toFixed(7)}` : null,
+  );
   const skipReverseKeyRef = useRef<string | null>(null);
   const reverseAbortRef = useRef<AbortController | null>(null);
   const reverseTimerRef = useRef<number | null>(null);
@@ -152,9 +171,23 @@ export default function MapLocationPicker({
     const incomingKey = `${parsedLat.toFixed(7)},${parsedLng.toFixed(7)}`;
     if (lastCommittedKeyRef.current === incomingKey) return;
     lastCommittedKeyRef.current = incomingKey;
-    setViewportCenter({ lat: parsedLat, lng: parsedLng });
+    const nextCoords = { lat: parsedLat, lng: parsedLng };
+    setViewportCenter(nextCoords);
     setZoom((current) => (current < DEFAULT_SELECTED_ZOOM ? DEFAULT_SELECTED_ZOOM : current));
+    setDraftCoords(nextCoords);
+    setConfirmedCoords(nextCoords);
   }, [parsedLat, parsedLng]);
+
+  // Sinkronkan status konfirmasi saat formulir induk disimpan manual.
+  useEffect(() => {
+    if (!confirmedAt) return;
+    setDraftCoords((currentDraft) => {
+      if (currentDraft) {
+        setConfirmedCoords(currentDraft);
+      }
+      return currentDraft;
+    });
+  }, [confirmedAt]);
 
   // Pantau ukuran kontainer peta agar ubin OpenStreetMap tetap presisi di HP maupun desktop.
   useEffect(() => {
@@ -288,6 +321,8 @@ export default function MapLocationPicker({
         setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, options.zoomTo)));
       }
 
+      setDraftCoords({ lat, lng });
+
       onChange({
         latitude: lat,
         longitude: lng,
@@ -298,9 +333,49 @@ export default function MapLocationPicker({
     [onChange, scheduleReverseGeocode],
   );
 
+  const hasDraft = draftCoords !== null;
+  const isUnconfirmed = hasDraft && !coordinatesEqual(draftCoords, confirmedCoords);
+  const isConfirmed = hasDraft && !isUnconfirmed;
+
+  const handleConfirmLocation = async () => {
+    if (!draftCoords || isConfirming) return;
+    setIsConfirming(true);
+    try {
+      await onConfirm?.({ latitude: draftCoords.lat, longitude: draftCoords.lng });
+      setConfirmedCoords(draftCoords);
+      setGeoFeedback(null);
+    } catch {
+      // Caller menampilkan notifikasi error; biarkan titik tetap belum terkonfirmasi agar dapat dicoba ulang.
+    } finally {
+      setIsConfirming(false);
+    }
+  };
+
+  const handleResetToConfirmed = () => {
+    if (!confirmedCoords || isConfirming) return;
+    const key = `${confirmedCoords.lat.toFixed(7)},${confirmedCoords.lng.toFixed(7)}`;
+    lastCommittedKeyRef.current = key;
+    setDraftCoords(confirmedCoords);
+    setViewportCenter(confirmedCoords);
+    setGeoFeedback(null);
+    onChange({
+      latitude: confirmedCoords.lat,
+      longitude: confirmedCoords.lng,
+      mapsLink: buildGoogleMapsUrl(confirmedCoords.lat, confirmedCoords.lng),
+    });
+  };
+
+  const handleEditConfirmed = () => {
+    setGeoFeedback({
+      kind: "status",
+      message: "Klik peta, cari alamat, atau geser pin untuk memilih titik lokasi baru.",
+    });
+    searchInputRef.current?.focus();
+  };
+
   const displayedPin: LatLng | null = useMemo(
-    () => dragPreview ?? (hasSelectedCoords ? { lat: parsedLat, lng: parsedLng } : null),
-    [dragPreview, hasSelectedCoords, parsedLat, parsedLng],
+    () => dragPreview ?? draftCoords ?? (hasSelectedCoords ? { lat: parsedLat, lng: parsedLng } : null),
+    [dragPreview, draftCoords, hasSelectedCoords, parsedLat, parsedLng],
   );
 
   const centerWorld = useMemo(
@@ -554,6 +629,7 @@ export default function MapLocationPicker({
             className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
           />
           <input
+            ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
@@ -842,12 +918,68 @@ export default function MapLocationPicker({
               </span>
             )}
           </div>
-          {displayedPin && (
-            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${palette.badge}`}>
-              Titik siap disimpan
+          {isUnconfirmed ? (
+            <span
+              data-testid={`${testIdPrefix}-status-badge`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900"
+            >
+              Titik belum dikonfirmasi
             </span>
-          )}
+          ) : isConfirmed ? (
+            <span
+              data-testid={`${testIdPrefix}-status-badge`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${palette.badge}`}
+            >
+              <CheckCircle2 size={12} aria-hidden="true" />
+              Lokasi terkonfirmasi
+            </span>
+          ) : null}
         </div>
+
+        {hasDraft && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2.5">
+            {isUnconfirmed ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isConfirming}
+                  onClick={() => void handleConfirmLocation()}
+                  data-testid={`${testIdPrefix}-confirm-btn`}
+                  className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black shadow-sm transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-60 ${palette.button}`}
+                >
+                  {isConfirming ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <CheckCircle2 size={14} />
+                  )}
+                  <span>{isConfirming ? "Menyimpan lokasi…" : "Konfirmasi Titik Lokasi"}</span>
+                </button>
+                {confirmedCoords && (
+                  <button
+                    type="button"
+                    disabled={isConfirming}
+                    onClick={handleResetToConfirmed}
+                    data-testid={`${testIdPrefix}-reset-btn`}
+                    className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Batalkan perubahan</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handleEditConfirmed}
+                data-testid={`${testIdPrefix}-edit-btn`}
+                className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 ${palette.applyBtn}`}
+              >
+                <Pencil size={13} />
+                <span>Ubah Titik</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {(reverseLoading || reverseAddress || reverseUnavailable) && (
           <div className="mt-2 border-t border-slate-200/80 pt-2">

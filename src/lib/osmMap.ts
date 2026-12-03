@@ -44,6 +44,16 @@ export function formatCoordinate(value: number, digits = 6): string {
   return value.toFixed(digits);
 }
 
+export function coordinatesEqual(
+  a: LatLng | null | undefined,
+  b: LatLng | null | undefined,
+  tolerance = 1e-6,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return Math.abs(a.lat - b.lat) < tolerance && Math.abs(a.lng - b.lng) < tolerance;
+}
+
 export function parseCoordinate(
   value: number | string | null | undefined,
   kind: "lat" | "lng",
