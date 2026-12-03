@@ -779,6 +779,158 @@ class TeacherMatchingService
         }, 3);
     }
 
+    /**
+     * Cancel an unmatched tutor search after its scheduled start time has
+     * passed and delegate to the canonical tutor_not_found refund pipeline.
+     *
+     * @return array{
+     *   booking_request: BookingRequest,
+     *   package: LearningPackage,
+     *   refund: mixed,
+     *   status: string,
+     *   before_status: string,
+     *   before_package_status: string,
+     *   message: string
+     * }
+     */
+    public function cancelSearchByAdmin(
+        BookingRequest $bookingRequest,
+        User $admin,
+        string $reason,
+        RefundService $refundService
+    ): array {
+        $trimmedReason = trim($reason);
+
+        return DB::transaction(function () use ($bookingRequest, $admin, $trimmedReason, $refundService) {
+            $packageId = $bookingRequest->packageSubject?->learning_package_id
+                ?? PackageSubject::query()->whereKey($bookingRequest->package_subject_id)->value('learning_package_id');
+            abort_unless($packageId, 422, 'Permintaan ini tidak terhubung dengan paket belajar.');
+
+            // Canonical lock order: LearningPackage -> BookingRequest -> TeacherOffer
+            $lockedPackage = LearningPackage::query()
+                ->with(['subjects.bookingRequest', 'orders'])
+                ->lockForUpdate()
+                ->findOrFail($packageId);
+
+            $lockedRequest = BookingRequest::query()
+                ->with(['offers', 'packageSubject.package'])
+                ->lockForUpdate()
+                ->findOrFail($bookingRequest->id);
+
+            $lockedOffers = TeacherOffer::query()
+                ->where('booking_request_id', $lockedRequest->id)
+                ->lockForUpdate()
+                ->get();
+
+            abort_unless(
+                $lockedRequest->scheduled_date && $lockedRequest->start_time,
+                422,
+                'Jadwal mulai kelas belum lengkap untuk permintaan ini.'
+            );
+
+            $scheduledAt = $this->startAt($lockedRequest);
+            abort_if(
+                now()->lt($scheduledAt),
+                422,
+                'Pencarian hanya dapat dibatalkan setelah waktu mulai kelas terlewati.'
+            );
+
+            abort_if(
+                $lockedRequest->teacher_replacement_request_id !== null,
+                409,
+                'Pencarian tutor pengganti harus diproses melalui alur penggantian tutor, bukan pembatalan paket penuh.'
+            );
+
+            abort_if(
+                $lockedRequest->matched_teacher_id !== null || $lockedOffers->contains('status', 'accepted'),
+                409,
+                'Tutor sudah ditetapkan atau menerima penawaran untuk pencarian ini.'
+            );
+
+            abort_unless(
+                in_array($lockedRequest->status, ['matching', 'teacher_pending', 'no_teacher', 'expired'], true),
+                409,
+                'Status pencarian ini sudah tidak dapat dibatalkan.'
+            );
+
+            abort_unless(
+                in_array($lockedPackage->status, ['matching', 'teacher_pending', 'no_teacher', 'expired'], true),
+                409,
+                'Status paket sudah tidak dapat dibatalkan dari tahap pencarian.'
+            );
+
+            $hasMatchedSibling = $lockedPackage->subjects->contains(function (PackageSubject $subject) use ($lockedRequest) {
+                if ((int) $subject->id === (int) $lockedRequest->package_subject_id) {
+                    return false;
+                }
+
+                if (! in_array($subject->status, ['matching', 'teacher_pending', 'no_teacher', 'expired'], true)) {
+                    return true;
+                }
+
+                return $subject->bookingRequest !== null && $subject->bookingRequest->matched_teacher_id !== null;
+            });
+
+            abort_if(
+                $hasMatchedSibling,
+                409,
+                'Paket ini memiliki mata pelajaran lain yang sudah mendapatkan tutor dan tidak dapat dibatalkan penuh.'
+            );
+
+            $beforeStatus = $lockedRequest->status;
+            $beforePackageStatus = $lockedPackage->status;
+
+            $result = $refundService->cancelPackage(
+                learningPackage: $lockedPackage,
+                destination: null,
+                destinationDetails: [],
+                actorId: $admin->id,
+                sourceType: 'no_teacher',
+                reason: 'Tutor tidak ditemukan',
+                teacherNotice: "Pencarian tutor untuk paket {$lockedPackage->package_code} ditutup oleh admin karena waktu mulai kelas telah terlewati. Penawaran tidak lagi aktif.",
+                allowExpired: true,
+                sourceId: $lockedRequest->id,
+            );
+
+            MatchingOperationLog::create([
+                'booking_request_id' => $lockedRequest->id,
+                'actor_id' => $admin->id,
+                'action' => 'admin_search_cancelled',
+                'reason' => $trimmedReason,
+                'before_state' => [
+                    'status' => $beforeStatus,
+                    'package_status' => $beforePackageStatus,
+                    'matched_teacher_id' => null,
+                ],
+                'after_state' => [
+                    'status' => $result['status'],
+                    'package_status' => $result['package']->status,
+                    'refund_id' => $result['refund']?->id,
+                ],
+                'metadata' => [
+                    'source' => 'admin_cancel',
+                    'package_id' => $lockedPackage->id,
+                    'refund_source_type' => $result['refund']?->source_type,
+                    'scheduled_at' => $scheduledAt->toIso8601String(),
+                ],
+            ]);
+
+            $message = $result['refund'] !== null
+                ? 'Pencarian dibatalkan. Pesanan diteruskan ke alur pengembalian dana tutor tidak ditemukan dan murid diberi tahu untuk memilih tujuan refund.'
+                : 'Pencarian dibatalkan oleh admin dan jadwal telah dilepas.';
+
+            return [
+                'booking_request' => $lockedRequest->fresh(),
+                'package' => $result['package'],
+                'refund' => $result['refund'],
+                'status' => $result['status'],
+                'before_status' => $beforeStatus,
+                'before_package_status' => $beforePackageStatus,
+                'message' => $message,
+            ];
+        }, 3);
+    }
+
     private function candidateQuery(
         BookingRequest $bookingRequest,
         Collection $alreadyOffered,

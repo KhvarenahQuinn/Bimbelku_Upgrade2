@@ -402,6 +402,8 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
             ->middleware('throttle:admin-matching-expand-radius');
         Route::post('/tutor-searches/{bookingRequest}/assign-teacher', [AdminMatchingController::class, 'assignTeacher'])
             ->middleware('throttle:admin-matching-assign-teacher');
+        Route::post('/tutor-searches/{bookingRequest}/cancel', [AdminMatchingController::class, 'cancelSearch'])
+            ->middleware('throttle:admin-matching-cancel');
         Route::get('/cases', [SessionWorkflowController::class, 'adminCases']);
         Route::get('/teacher-replacements', [TeacherReplacementController::class, 'adminIndex'])
             ->middleware('feature:teacher_replacement');

@@ -250,28 +250,61 @@ class RefundService
         LearningPackage $learningPackage,
         ?string $destination = null,
         array $destinationDetails = [],
-        ?int $actorId = null
+        ?int $actorId = null,
+        ?string $sourceType = null,
+        ?string $reason = null,
+        ?string $teacherNotice = null,
+        bool $allowExpired = false,
+        ?int $sourceId = null
     ): array {
-        return DB::transaction(function () use ($learningPackage, $destination, $destinationDetails, $actorId) {
+        return DB::transaction(function () use (
+            $learningPackage,
+            $destination,
+            $destinationDetails,
+            $actorId,
+            $sourceType,
+            $reason,
+            $teacherNotice,
+            $allowExpired,
+            $sourceId
+        ) {
             $package = LearningPackage::query()
                 ->with(['subjects.sessions', 'subjects.bookingRequest.offers', 'promotionClaims', 'orders'])
                 ->lockForUpdate()
                 ->findOrFail($learningPackage->id);
 
+            $allowedStatuses = $allowExpired
+                ? ['matching', 'teacher_pending', 'no_teacher', 'expired']
+                : ['matching', 'teacher_pending', 'no_teacher'];
+
             abort_unless(
-                in_array($package->status, ['matching', 'teacher_pending', 'no_teacher'], true),
+                in_array($package->status, $allowedStatuses, true),
                 422,
                 'Paket ini tidak dapat dibatalkan dari tahap pencarian.'
             );
 
+            $hasRefundOrder = $package->orders->contains(
+                fn ($order) => in_array($order->status, ['refund_pending', 'refunded'], true)
+            );
+            abort_if($hasRefundOrder, 409, 'Pesanan paket ini sudah berada dalam alur pengembalian dana.');
+
             $paidOrder = $package->orders->where('status', 'paid')->sortByDesc('id')->first();
+            if ($paidOrder) {
+                $blockingRefundExists = Refund::query()
+                    ->where('order_id', $paidOrder->id)
+                    ->whereIn('status', ['paid', 'processing'])
+                    ->lockForUpdate()
+                    ->exists();
+                abort_if($blockingRefundExists, 409, 'Pengembalian dana untuk pesanan ini sudah diproses.');
+            }
+
             $isWallet = $this->isWalletDestination($destination);
             $isExternal = $this->isExternalDestination($destination);
 
             $targetStatus = match (true) {
-                $paidOrder && $isWallet => 'refunded',
-                $paidOrder && $isExternal => 'refund_pending',
-                $paidOrder => 'refund_pending',
+                $paidOrder !== null && $isWallet => 'refunded',
+                $paidOrder !== null && $isExternal => 'refund_pending',
+                $paidOrder !== null => 'refund_pending',
                 default => 'cancelled',
             };
 
@@ -319,8 +352,10 @@ class RefundService
                     [
                         'user_id' => $package->student_id,
                         'booking_id' => $paidOrder->booking_id,
+                        'source_type' => $sourceType,
+                        'source_id' => $sourceId,
                         'amount' => $paidOrder->amount,
-                        'reason' => 'Paket dibatalkan murid saat pencarian tutor',
+                        'reason' => $reason ?: 'Paket dibatalkan murid saat pencarian tutor',
                         'status' => 'pending',
                     ]
                 );
@@ -333,21 +368,40 @@ class RefundService
                     $refund = $refund->fresh();
                 } else {
                     $paidOrder->update(['status' => 'refund_pending']);
+                    $refund = $refund->fresh();
                 }
             }
 
-            // Notify cancelled tutors
-            $teacherIds->filter()->unique()->each(fn (int $teacherId) => Notification::updateOrCreate(
-                ['unique_key' => "package-search-cancelled:{$package->id}:{$teacherId}"],
-                [
-                    'user_id' => $teacherId,
-                    'title' => 'Permintaan paket dibatalkan',
-                    'message' => "Murid membatalkan pencarian paket {$package->package_code}. Penawaran tidak lagi aktif.",
-                    'type' => 'info',
-                    'target_url' => '/guru/permintaan',
-                    'is_read' => false,
-                ]
-            ));
+            // Dispatch notifications only after the outermost transaction commits
+            // so rollbacks never send phantom alerts.
+            DB::afterCommit(function () use ($teacherIds, $package, $teacherNotice, $sourceType, $refund) {
+                $teacherIds->filter()->unique()->each(fn (int $teacherId) => Notification::updateOrCreate(
+                    ['unique_key' => "package-search-cancelled:{$package->id}:{$teacherId}"],
+                    [
+                        'user_id' => $teacherId,
+                        'title' => 'Permintaan paket dibatalkan',
+                        'message' => $teacherNotice
+                            ?: "Murid membatalkan pencarian paket {$package->package_code}. Penawaran tidak lagi aktif.",
+                        'type' => 'info',
+                        'target_url' => '/guru/permintaan',
+                        'is_read' => false,
+                    ]
+                ));
+
+                if ($sourceType === 'no_teacher' && $refund !== null) {
+                    Notification::updateOrCreate(
+                        ['unique_key' => "admin-search-cancelled-refund:{$package->id}:{$package->student_id}"],
+                        [
+                            'user_id' => $package->student_id,
+                            'title' => 'Pencarian tutor ditutup — pilih tujuan refund',
+                            'message' => "Pencarian tutor untuk paket {$package->package_code} ditutup karena waktu mulai kelas telah terlewati tanpa tutor. Silakan pilih tujuan pengembalian dana penuh (Saldo BimbelKu atau metode pembayaran asal) di Riwayat Transaksi.",
+                            'type' => 'warning',
+                            'target_url' => '/student/history',
+                            'is_read' => false,
+                        ]
+                    );
+                }
+            });
 
             $message = match (true) {
                 $isWallet => 'Pencarian dihentikan. Refund dana berhasil ditambahkan langsung ke Saldo BimbelKu.',

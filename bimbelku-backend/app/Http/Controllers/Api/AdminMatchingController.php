@@ -7,6 +7,8 @@ use App\Models\BookingRequest;
 use App\Models\Setting;
 use App\Models\TeacherOffer;
 use App\Models\User;
+use App\Services\AdminActivityLogService;
+use App\Services\RefundService;
 use App\Services\TeacherAssignmentService;
 use App\Services\TeacherMatchingService;
 use Carbon\Carbon;
@@ -324,6 +326,69 @@ class AdminMatchingController extends Controller
         ]);
     }
 
+    public function cancelSearch(
+        Request $request,
+        BookingRequest $bookingRequest,
+        TeacherMatchingService $matchingService,
+        RefundService $refundService,
+        AdminActivityLogService $activityLog
+    ) {
+        $validated = $request->validate([
+            'reason' => [
+                'required',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (mb_strlen(trim((string) $value)) < 10) {
+                        $fail('Alasan pembatalan minimal 10 karakter.');
+                    }
+                },
+            ],
+        ]);
+
+        $reason = trim((string) $validated['reason']);
+        $result = $matchingService->cancelSearchByAdmin(
+            $bookingRequest,
+            $request->user(),
+            $reason,
+            $refundService
+        );
+
+        $activityLog->record(
+            $request,
+            $request->user(),
+            'matching',
+            'matching.search_cancelled',
+            "Membatalkan pencarian tutor #{$bookingRequest->id} ({$bookingRequest->subject_name}) setelah waktu kelas terlewati.",
+            'booking_request',
+            $bookingRequest->id,
+            [
+                'booking_request_id' => $bookingRequest->id,
+                'package_id' => $result['package']->id,
+                'reason' => $reason,
+                'before_status' => $result['before_status'],
+                'after_status' => $result['status'],
+                'before_package_status' => $result['before_package_status'],
+                'after_package_status' => $result['package']->status,
+                'refund_id' => $result['refund']?->id,
+                'refund_source_type' => $result['refund']?->source_type,
+            ]
+        );
+
+        return response()->json([
+            'message' => $result['message'],
+            'data' => [
+                'booking_request_id' => $result['booking_request']->id,
+                'status' => $result['status'],
+                'package_id' => $result['package']->id,
+                'package_status' => $result['package']->status,
+                'refund_id' => $result['refund']?->id,
+                'refund_status' => $result['refund']?->status,
+                'refund_source_type' => $result['refund']?->source_type,
+            ],
+        ]);
+    }
+
     private function summaryCounts(): array
     {
         $base = BookingRequest::query()
@@ -356,6 +421,8 @@ class AdminMatchingController extends Controller
         $startedAt = $matchingService->searchStartedAt($bookingRequest);
         $searchDeadline = $matchingService->searchDeadline($bookingRequest);
         $searchAgeSeconds = $matchingService->searchAgeSeconds($bookingRequest);
+        $scheduledAt = $this->scheduledAt($bookingRequest);
+        $isPastScheduled = $scheduledAt !== null && now()->gte($scheduledAt);
         $attention = $this->attentionReason($bookingRequest, $activeOffer, $searchDeadline);
 
         return [
@@ -370,7 +437,8 @@ class AdminMatchingController extends Controller
             'grade' => $bookingRequest->grade,
             'learning_mode' => $bookingRequest->learning_mode,
             'class_type' => 'private',
-            'scheduled_at' => $this->scheduledAt($bookingRequest)?->toIso8601String(),
+            'scheduled_at' => $scheduledAt?->toIso8601String(),
+            'is_past_scheduled_at' => $isPastScheduled,
             'status' => $bookingRequest->status,
             'status_label' => $this->statusLabel($bookingRequest->status),
             'status_description' => $this->statusDescription($bookingRequest),
@@ -402,9 +470,10 @@ class AdminMatchingController extends Controller
             'can_expand_radius' => $bookingRequest->learning_mode === 'offline'
                 && $bookingRequest->status === 'no_teacher'
                 && $this->nextRadiusValue((int) $bookingRequest->search_radius_km) !== null
-                && ($this->scheduledAt($bookingRequest)?->isFuture() ?? false),
+                && ($scheduledAt?->isFuture() ?? false),
             'can_assign_manually' => in_array($bookingRequest->status, self::ACTIVE_STATUSES, true)
-                && ($this->scheduledAt($bookingRequest)?->isFuture() ?? false),
+                && ($scheduledAt?->isFuture() ?? false),
+            'can_cancel_search' => $this->canCancelSearch($bookingRequest, $isPastScheduled),
             'matched_teacher' => $bookingRequest->matchedTeacher ? [
                 'id' => $bookingRequest->matchedTeacher->id,
                 'name' => $bookingRequest->matchedTeacher->name,
@@ -570,8 +639,35 @@ class AdminMatchingController extends Controller
             'matching_exhausted' => 'Batas pencarian berakhir',
             'schedule_changed' => 'Jadwal diubah',
             'search_restarted' => 'Pencarian diulang',
+            'admin_search_cancelled' => 'Pencarian dibatalkan admin',
             default => $action,
         };
+    }
+
+    private function canCancelSearch(BookingRequest $bookingRequest, bool $isPastScheduled): bool
+    {
+        if (! $isPastScheduled) {
+            return false;
+        }
+
+        if (! in_array($bookingRequest->status, self::MONITORED_STATUSES, true)) {
+            return false;
+        }
+
+        if ($bookingRequest->matched_teacher_id !== null || $bookingRequest->teacher_replacement_request_id !== null) {
+            return false;
+        }
+
+        if ($bookingRequest->offers->contains('status', 'accepted')) {
+            return false;
+        }
+
+        $packageStatus = $bookingRequest->packageSubject?->package?->status;
+        if ($packageStatus !== null && ! in_array($packageStatus, self::MONITORED_STATUSES, true)) {
+            return false;
+        }
+
+        return true;
     }
 
     private function scheduledAt(BookingRequest $bookingRequest): ?Carbon

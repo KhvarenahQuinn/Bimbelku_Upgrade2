@@ -296,6 +296,7 @@ class AppServiceProvider extends ServiceProvider
         $registerIsolatedLimiter('admin-matching-synchronize', 20, 'Sinkronisasi pencarian tutor dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['bookingRequest']);
         $registerIsolatedLimiter('admin-matching-expand-radius', 10, 'Perluasan radius dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['bookingRequest']);
         $registerIsolatedLimiter('admin-matching-assign-teacher', 10, 'Penetapan tutor dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['bookingRequest']);
+        $registerIsolatedLimiter('admin-matching-cancel', 10, 'Pembatalan pencarian tutor dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['bookingRequest']);
         $registerIsolatedLimiter('admin-refund-reconcile', 10, 'Pemeriksaan refund dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['refund']);
         $registerIsolatedLimiter('admin-refund-retry', 5, 'Pengulangan refund dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['refund']);
         $registerIsolatedLimiter('admin-payout-reconcile', 10, 'Pemeriksaan pencairan dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['payout']);

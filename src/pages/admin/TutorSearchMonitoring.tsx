@@ -1,12 +1,13 @@
 import { notify } from "@/lib/notify";
 import { formatSearchAge } from "@/lib/duration";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Ban,
   CalendarClock,
   CheckCircle2,
   CircleDot,
@@ -59,6 +60,7 @@ interface SearchItem {
   learning_mode: "online" | "offline";
   class_type: "private";
   scheduled_at?: string | null;
+  is_past_scheduled_at?: boolean;
   status: "matching" | "teacher_pending" | "no_teacher" | "expired";
   status_label: string;
   status_description: string;
@@ -78,6 +80,7 @@ interface SearchItem {
   next_radius_km?: number | null;
   can_expand_radius: boolean;
   can_assign_manually: boolean;
+  can_cancel_search?: boolean;
   matched_teacher?: PersonSummary | null;
   active_offer?: ActiveOffer | null;
   active_offers?: ActiveOffer[];
@@ -350,6 +353,16 @@ const resolveAttentionReason = (item: SearchItem, offers?: OfferHistory[]): stri
   return item.attention_reason;
 };
 
+const isScheduledAtPassed = (item: Pick<SearchItem, "scheduled_at" | "is_past_scheduled_at">): boolean => {
+  if (typeof item.is_past_scheduled_at === "boolean") {
+    return item.is_past_scheduled_at;
+  }
+  if (!item.scheduled_at) return false;
+  const parsed = new Date(item.scheduled_at);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return Date.now() >= parsed.getTime();
+};
+
 const formatBoundedSearchAge = (
   seconds?: number | null,
   minutes?: number | null,
@@ -390,6 +403,10 @@ export default function TutorSearchMonitoring() {
   const [assignmentReason, setAssignmentReason] = useState("");
   const [confirmedTeacherConsent, setConfirmedTeacherConsent] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const cancelReasonRef = useRef<HTMLTextAreaElement | null>(null);
   const openId = searchParams.get("open");
 
   useEffect(() => {
@@ -466,6 +483,8 @@ export default function TutorSearchMonitoring() {
     setDetail(null);
     setExpandOpen(false);
     setAssignOpen(false);
+    setCancelOpen(false);
+    setCancelReason("");
     setCandidates([]);
     setSelectedTeacherId(null);
     const next = new URLSearchParams(searchParams);
@@ -480,6 +499,8 @@ export default function TutorSearchMonitoring() {
     setDetail(null);
     setExpandOpen(false);
     setAssignOpen(false);
+    setCancelOpen(false);
+    setCancelReason("");
     const next = new URLSearchParams(searchParams);
     next.delete("status");
     next.delete("open");
@@ -604,6 +625,38 @@ export default function TutorSearchMonitoring() {
       notify.error(getApiError(requestError, "Tutor gagal ditetapkan."));
     } finally {
       setAssigning(false);
+    }
+  };
+
+  const openCancelDialog = () => {
+    if (!detail) return;
+    setCancelReason("");
+    setCancelOpen(true);
+  };
+
+  const cancelSearch = async () => {
+    if (!detail) return;
+    const trimmed = cancelReason.trim();
+    if (trimmed.length < 10) {
+      notify.error("Tuliskan alasan pembatalan minimal 10 karakter.");
+      return;
+    }
+
+    setCancelling(true);
+    try {
+      const response = await http.post<{ message: string }>(
+        `/admin/tutor-searches/${detail.id}/cancel`,
+        { reason: trimmed },
+      );
+      notify.success(response.data.message);
+      setCancelOpen(false);
+      setCancelReason("");
+      closeDetail();
+      await fetchSearches();
+    } catch (requestError) {
+      notify.error(getApiError(requestError, "Pencarian tutor gagal dibatalkan."));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -865,8 +918,8 @@ export default function TutorSearchMonitoring() {
                       {groupOperationHistory(detail.operation_history, detail.offer_history).map((operation) => (
                         <div key={operation.id} className="rounded-2xl border border-slate-200 p-4">
                           <div className="flex items-start gap-3">
-                            <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${operation.action === "teacher_assigned_manually" ? "bg-emerald-50 text-emerald-700" : "bg-orange-50 text-orange-700"}`}>
-                              {operation.action === "teacher_assigned_manually" ? <UserCheck size={19} /> : <Radar size={19} />}
+                            <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${operation.action === "teacher_assigned_manually" ? "bg-emerald-50 text-emerald-700" : operation.action === "admin_search_cancelled" ? "bg-rose-50 text-rose-700" : "bg-orange-50 text-orange-700"}`}>
+                              {operation.action === "teacher_assigned_manually" ? <UserCheck size={19} /> : operation.action === "admin_search_cancelled" ? <Ban size={19} /> : <Radar size={19} />}
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -971,38 +1024,73 @@ export default function TutorSearchMonitoring() {
                       </p>
                     </div>
                   </div>
-                  <div className="mt-4 grid gap-2 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      onClick={() => void synchronize()}
-                      disabled={!detail.can_synchronize || syncing}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      {syncing ? <Loader2 className="animate-spin" size={17} /> : <RefreshCw size={17} />}
-                      Sinkronkan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpandOpen(true)}
-                      disabled={!detail.can_expand_radius || !detail.next_radius_km}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-black text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <Radar size={17} />
-                      {detail.learning_mode === "online"
-                        ? "Khusus kelas offline"
-                        : detail.next_radius_km
-                          ? `Perluas ke ${detail.next_radius_km} km`
-                          : "Radius maksimum"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={openAssignment}
-                      disabled={!detail.can_assign_manually || detail.manual_candidate_count < 1}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-black text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <UserCheck size={17} /> Tetapkan tutor
-                    </button>
-                  </div>
+                  {(() => {
+                    const isPastScheduled = isScheduledAtPassed(detail);
+                    const hasAssignedTutor = Boolean(detail.matched_teacher);
+                    const canCancelSearch = detail.can_cancel_search ?? (
+                      isPastScheduled
+                      && !hasAssignedTutor
+                      && ["matching", "teacher_pending", "no_teacher", "expired"].includes(detail.status)
+                    );
+                    const assignDisabled = !detail.can_assign_manually || detail.manual_candidate_count < 1 || isPastScheduled;
+
+                    return (
+                      <>
+                        {isPastScheduled && !hasAssignedTutor && (
+                          <div
+                            role="status"
+                            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-900"
+                          >
+                            <AlertTriangle className="mt-0.5 shrink-0 text-amber-600" size={16} />
+                            <p>
+                              Waktu mulai kelas telah terlewati sehingga <span className="font-black">Tetapkan tutor</span> dinonaktifkan. Anda dapat membatalkan pencarian ini untuk meneruskan pesanan ke alur pengembalian dana penuh (<span className="font-mono font-bold">tutor_not_found</span>).
+                            </p>
+                          </div>
+                        )}
+                        <div className={`mt-4 grid gap-2 ${canCancelSearch ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
+                          <button
+                            type="button"
+                            onClick={() => void synchronize()}
+                            disabled={!detail.can_synchronize || syncing}
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {syncing ? <Loader2 className="animate-spin" size={17} /> : <RefreshCw size={17} />}
+                            Sinkronkan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandOpen(true)}
+                            disabled={!detail.can_expand_radius || !detail.next_radius_km}
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-black text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Radar size={17} />
+                            {detail.learning_mode === "online"
+                              ? "Khusus kelas offline"
+                              : detail.next_radius_km
+                                ? `Perluas ke ${detail.next_radius_km} km`
+                                : "Radius maksimum"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openAssignment}
+                            disabled={assignDisabled}
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-black text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <UserCheck size={17} /> Tetapkan tutor
+                          </button>
+                          {canCancelSearch && (
+                            <button
+                              type="button"
+                              onClick={openCancelDialog}
+                              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-sm font-black text-white hover:bg-rose-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+                            >
+                              <Ban size={17} /> Batalkan pencarian
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             ) : (
@@ -1199,6 +1287,96 @@ export default function TutorSearchMonitoring() {
               </button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={cancelOpen} onOpenChange={(open) => { if (!cancelling) setCancelOpen(open); }}>
+        <DialogContent
+          className="max-w-lg rounded-3xl"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            cancelReasonRef.current?.focus();
+          }}
+          onEscapeKeyDown={(event) => {
+            if (cancelling) event.preventDefault();
+          }}
+        >
+          <DialogHeader className="text-left">
+            <DialogTitle className="flex items-center gap-2 px-0 text-left text-xl font-black text-slate-950">
+              <Ban className="shrink-0 text-rose-600" size={22} /> Batalkan pencarian tutor
+            </DialogTitle>
+            <DialogDescription className="text-left">
+              Tindakan ini menutup pencarian karena waktu mulai kelas telah terlewati tanpa tutor dan meneruskan pesanan ke alur pengembalian dana penuh (<span className="font-mono font-bold text-slate-700">tutor_not_found</span>).
+            </DialogDescription>
+          </DialogHeader>
+          {detail && (() => {
+            const trimmedLength = cancelReason.trim().length;
+            const meetsMinLength = trimmedLength >= 10;
+
+            return (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs leading-5 text-rose-900">
+                  <p className="font-black">Alur pengembalian dana otomatis untuk murid</p>
+                  <p className="mt-1">
+                    Murid akan menerima notifikasi untuk memilih tujuan pengembalian dana penuhnya sendiri: langsung ke <span className="font-bold">Saldo BimbelKu</span> atau kembali ke <span className="font-bold">metode pembayaran asal Xendit</span>.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="cancel-search-reason" className="block text-sm font-black text-slate-800">
+                    Alasan pembatalan (catatan audit internal)
+                  </label>
+                  <p id="cancel-search-reason-hint" className="mt-1 text-xs leading-5 text-slate-500">
+                    Dicatat ke Admin Activity Log dan riwayat kontrol admin; tidak ditampilkan langsung sebagai pesan ke murid.
+                  </p>
+                  <textarea
+                    ref={cancelReasonRef}
+                    id="cancel-search-reason"
+                    aria-describedby="cancel-search-reason-hint cancel-search-reason-counter"
+                    aria-invalid={trimmedLength > 0 && !meetsMinLength}
+                    value={cancelReason}
+                    onChange={(event) => setCancelReason(event.target.value)}
+                    maxLength={500}
+                    rows={4}
+                    placeholder="Contoh: Jadwal kelas sudah lewat dan seluruh penawaran ke kandidat tutor berakhir tanpa respons."
+                    className="mt-2 w-full rounded-2xl border border-slate-300 px-4 py-3 text-sm outline-none focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
+                  />
+                  <div
+                    id="cancel-search-reason-counter"
+                    aria-live="polite"
+                    className={`mt-1.5 flex items-center justify-between text-xs font-bold ${meetsMinLength ? "text-emerald-700" : "text-slate-500"}`}
+                  >
+                    <span>
+                      {meetsMinLength
+                        ? "Alasan memenuhi batas minimal."
+                        : `Minimal 10 karakter (${Math.max(0, 10 - trimmedLength)} lagi)`}
+                    </span>
+                    <span>{trimmedLength}/500</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setCancelOpen(false)}
+                    disabled={cancelling}
+                    className="min-h-11 rounded-xl border border-slate-300 px-5 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Kembali
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void cancelSearch()}
+                    disabled={cancelling || !meetsMinLength}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-rose-600 px-5 text-sm font-black text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {cancelling ? <Loader2 className="animate-spin" size={17} /> : <Ban size={17} />}
+                    Konfirmasi batalkan pencarian
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </AdminLayout>
