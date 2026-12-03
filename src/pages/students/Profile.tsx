@@ -10,7 +10,7 @@ import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import MapLocationPicker from "@/components/MapLocationPicker";
 import { formatDateOnly, formatWibTime } from "@/lib/date";
 import { buildGoogleMapsUrl } from "@/lib/osmMap";
-import http, { getCached } from "@/lib/http";
+import http, { getApiError, getCached } from "@/lib/http";
 import {
   isValidPersonName,
   isValidPhone,
@@ -25,6 +25,25 @@ const savedText = (value: unknown, fallback: string): string => {
   if (value === undefined) return fallback;
   if (value === null) return "";
   return String(value);
+};
+
+const normalizeStudentEducation = (
+  rawLevel: unknown,
+  rawGrade: unknown,
+): { student_education_level: string; grade: string } => {
+  const levelStr = typeof rawLevel === "string" ? rawLevel.trim() : "";
+  const gradeStr = typeof rawGrade === "string" ? rawGrade.trim() : "";
+  const validLevels: readonly string[] = EDUCATION_LEVELS;
+
+  const student_education_level = validLevels.includes(levelStr)
+    ? levelStr
+    : validLevels.includes(gradeStr)
+      ? gradeStr
+      : "SD";
+  const allowedGrades = GRADES_BY_EDUCATION_LEVEL[student_education_level] || GRADES_BY_EDUCATION_LEVEL.SD;
+  const grade = allowedGrades.includes(gradeStr) ? gradeStr : allowedGrades[0];
+
+  return { student_education_level, grade };
 };
 
 export default function Profile() {
@@ -101,6 +120,10 @@ export default function Profile() {
         // Asumsi response backend mengembalikan { name, email, avatar_url }
         // Jika backend mengirim 'photo' atau 'avatar', sesuaikan di sini
         const userData = response.data;
+        const normalizedEducation = normalizeStudentEducation(
+          userData.student_education_level,
+          userData.grade,
+        );
         setUser({
             name: sanitizePersonName(userData.name || ""),
             email: userData.email,
@@ -110,8 +133,8 @@ export default function Profile() {
             has_password: userData.has_password !== false,
             password_updated_at: userData.password_updated_at || null,
             student_birth_date: userData.student_birth_date || null,
-            student_education_level: userData.student_education_level || "SD",
-            grade: userData.grade || "Kelas 1",
+            student_education_level: normalizedEducation.student_education_level,
+            grade: normalizedEducation.grade,
             school_name: userData.school_name || "",
             learning_needs: userData.learning_needs || "",
             address: userData.address || "",
@@ -164,6 +187,10 @@ export default function Profile() {
           getCached<{ url?: string }>("/settings/teacher-cover", { maxAgeMs: 5 * 60_000 }).catch(() => ({ data: {} })),
         ]);
         const userData = response.data;
+        const normalizedEducation = normalizeStudentEducation(
+          userData.student_education_level,
+          userData.grade,
+        );
         setUser({
             name: sanitizePersonName(userData.name || ""),
             email: userData.email,
@@ -173,8 +200,8 @@ export default function Profile() {
             has_password: userData.has_password !== false,
             password_updated_at: userData.password_updated_at || null,
             student_birth_date: userData.student_birth_date || null,
-            student_education_level: userData.student_education_level || "SD",
-            grade: userData.grade || "Kelas 1",
+            student_education_level: normalizedEducation.student_education_level,
+            grade: normalizedEducation.grade,
             school_name: userData.school_name || "",
             learning_needs: userData.learning_needs || "",
             address: userData.address || "",
@@ -300,11 +327,15 @@ export default function Profile() {
 
     try {
       // Gunakan FormData untuk kirim File + Text
+      const normalizedEducation = normalizeStudentEducation(
+        user.student_education_level,
+        user.grade,
+      );
       const formData = new FormData();
       formData.append("name", user.name);
       formData.append("phone", user.phone);
-      formData.append("student_education_level", user.student_education_level);
-      formData.append("grade", user.grade);
+      formData.append("student_education_level", normalizedEducation.student_education_level);
+      formData.append("grade", normalizedEducation.grade);
       formData.append("school_name", user.school_name);
       formData.append("learning_needs", user.learning_needs);
       const submittedAddress = user.address.trim();
@@ -425,11 +456,15 @@ export default function Profile() {
     }
 
     try {
+      const normalizedEducation = normalizeStudentEducation(
+        user.student_education_level,
+        user.grade,
+      );
       const formData = new FormData();
       formData.append("name", user.name);
       formData.append("phone", user.phone);
-      formData.append("student_education_level", user.student_education_level);
-      formData.append("grade", user.grade);
+      formData.append("student_education_level", normalizedEducation.student_education_level);
+      formData.append("grade", normalizedEducation.grade);
       formData.append("school_name", user.school_name);
       formData.append("learning_needs", user.learning_needs);
       formData.append("address", submittedAddress);
@@ -456,6 +491,8 @@ export default function Profile() {
 
       setUser((current) => ({
         ...current,
+        student_education_level: normalizedEducation.student_education_level,
+        grade: normalizedEducation.grade,
         address: savedAddress,
         maps_link: savedMapsLink,
         latitude: savedLatitude,
@@ -469,7 +506,7 @@ export default function Profile() {
       notify.success("Lokasi berhasil disimpan");
     } catch (err: any) {
       console.error(err);
-      const msg = err.response?.data?.message || "Gagal menyimpan lokasi.";
+      const msg = getApiError(err, "Gagal menyimpan lokasi.");
       notify.error(msg);
       throw err;
     }
