@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import PasswordInput from "@/components/PasswordInput";
 import { Label } from "@/components/ui/label";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError, getApiErrorDetails } from "@/lib/http";
 import { getPaymentReturnOrderId } from "@/lib/paymentReturn";
 import { showFilePreview } from "@/lib/filePreview";
@@ -215,6 +216,8 @@ export default function PaymentPage() {
   const [embeddedSession, setEmbeddedSession] = useState<EmbeddedSession | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [legacyCheckoutUrl, setLegacyCheckoutUrl] = useState<string | null>(null);
+  const checkoutDialogRef = useRef<HTMLElement | null>(null);
+  const checkoutReturnFocusRef = useRef<HTMLElement | null>(null);
   const orderKind = order?.orderKind;
   const isCheapClass = orderKind === "cheap_class";
   const isPackage = orderKind === "package";
@@ -868,14 +871,37 @@ export default function PaymentPage() {
     return () => window.clearInterval(timer);
   }, [checkStatus, checkoutOpen, paymentOrderId, state]);
 
+  const closeCheckoutPortal = useCallback(() => {
+    setCheckoutOpen(false);
+    if (paymentOrderId && state === "pending") {
+      void checkStatus(paymentOrderId, false);
+    }
+  }, [checkStatus, paymentOrderId, state]);
+
   useEffect(() => {
     if (!checkoutOpen) return;
-    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setCheckoutOpen(false); };
+    checkoutReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeCheckoutPortal();
+    };
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onEscape);
-    return () => { window.removeEventListener("keydown", onEscape); document.body.style.overflow = previousOverflow; };
-  }, [checkoutOpen]);
+    const frameId = window.requestAnimationFrame(() => {
+      checkoutDialogRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      window.removeEventListener("keydown", onEscape);
+      document.body.style.overflow = previousOverflow;
+      const returnTarget = checkoutReturnFocusRef.current;
+      if (returnTarget?.isConnected) {
+        window.requestAnimationFrame(() => {
+          returnTarget.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, [checkoutOpen, closeCheckoutPortal]);
 
   if (state === "loading") {
     return <StudentLayout title="Pembayaran"><div className="grid min-h-[65vh] place-items-center"><div className="text-center"><Loader2 className="mx-auto h-10 w-10 animate-spin text-indigo-600" /><p className="mt-3 text-sm font-bold text-slate-500">Menyiapkan tagihan…</p></div></div></StudentLayout>;
@@ -968,7 +994,7 @@ export default function PaymentPage() {
                   <div className="relative flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#f9c49c]">Tagihan aktif</p><p className="mt-2 break-all text-sm font-bold text-slate-100">{order.invoiceId || `#${order.orderId}`}</p></div><div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10"><CreditCard size={21} /></div></div>
                   <p className="relative mt-7 text-sm text-slate-300">Total yang perlu dibayar</p>
                   <p className="relative mt-1 text-3xl font-black tracking-tight sm:text-4xl">{rupiah(Number(order.outstandingAmount) > 0 ? Number(order.outstandingAmount) : order.price)}</p>
-                  {order.paymentDueAt && <div className="relative mt-6 flex items-center gap-2 border-t border-white/15 pt-4 text-sm"><Clock3 size={16} className="text-[#f9c49c]" /><span className="text-slate-300">Sisa waktu pembayaran</span><strong className="ml-auto font-mono text-base text-white">{timeText}</strong></div>}
+                  {order.paymentDueAt && <div className="relative mt-6 flex flex-wrap items-center gap-2 border-t border-white/15 pt-4 text-sm"><Clock3 size={16} className="text-[#f9c49c]" /><span className="text-slate-300">Sisa waktu pembayaran</span><strong className="ml-auto font-mono text-base text-white">{timeText}</strong><span className="w-full text-xs text-slate-300/90">Batas bayar: {formatWibDateTime(order.paymentDueAt, { dateStyle: "medium", timeStyle: "short" })}</span></div>}
                 </div>
                 <dl className="mt-6 space-y-3 text-sm">
                   <div className="flex justify-between gap-4 border-b border-slate-100 pb-3"><dt className="text-slate-500">Program</dt><dd className="max-w-[60%] text-right font-bold text-slate-900">{order.packageName || order.subject || "Pesanan BimbelKu"}</dd></div>
@@ -992,9 +1018,9 @@ export default function PaymentPage() {
                     </div>
                     {walletAvailable ? (
                       <>
-                        <button type="button" disabled={submitting || paymentExpired} onClick={() => setUseWallet((current) => !current)} className={`mt-3 flex min-h-12 w-full items-center justify-between rounded-xl border px-3 text-left text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50 ${useWallet ? "border-emerald-400 bg-white text-emerald-800" : "border-emerald-300 bg-white text-emerald-800"}`}>
-                          <span>{walletUsable ? `Bayar penuh dengan saldo (${rupiah(walletBalance)})` : `Pakai saldo ${rupiah(Math.min(walletBalance, Number(order.price || 0)))}, sisanya via Xendit`}</span>
-                          <span className={`grid h-5 w-5 place-items-center rounded-md border ${useWallet ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300"}`}>{useWallet ? <Check size={13} /> : null}</span>
+                        <button type="button" disabled={submitting || paymentExpired} onClick={() => setUseWallet((current) => !current)} className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border px-3 text-left text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50 ${useWallet ? "border-emerald-400 bg-white text-emerald-800" : "border-emerald-300 bg-white text-emerald-800"}`}>
+                          <span className="min-w-0">{walletUsable ? `Bayar penuh dengan saldo (${rupiah(walletBalance)})` : `Pakai saldo ${rupiah(Math.min(walletBalance, Number(order.price || 0)))}, sisanya via Xendit`}</span>
+                          <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border ${useWallet ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300"}`}>{useWallet ? <Check size={13} /> : null}</span>
                         </button>
                         {useWallet && (
                           <div className="mt-3 space-y-2">
@@ -1002,7 +1028,10 @@ export default function PaymentPage() {
                               <>
                                 <p className="text-xs font-semibold leading-5 text-emerald-900">Buat PIN pembayaran sekali untuk mengamankan pemakaian saldo.</p>
                                 {accountHasPassword ? (
-                                  <PasswordInput label="password akun" autoComplete="current-password" placeholder="Password akun" className="h-11 rounded-xl bg-white" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} />
+                                  <div>
+                                    <Label htmlFor="xendit-pin-password" className="mb-1 block text-xs font-black text-emerald-900">Password akun</Label>
+                                    <PasswordInput id="xendit-pin-password" label="password akun" autoComplete="current-password" placeholder="Password akun" className="h-11 rounded-xl bg-white" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} />
+                                  </div>
                                 ) : (
                                   <div className="rounded-xl border border-emerald-200 bg-white p-3 text-xs leading-5 text-emerald-900">
                                     <p className="font-black">Akun Google belum punya password.</p>
@@ -1010,14 +1039,20 @@ export default function PaymentPage() {
                                     <button type="button" onClick={() => navigate("/student/settings")} className="mt-2 font-black text-emerald-700 underline">Buka Pengaturan</button>
                                   </div>
                                 )}
-                                <PasswordInput label="PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="PIN baru (6 angka)" className="h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-                                <PasswordInput label="ulangi PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="Ulangi PIN baru" className="h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                                <div>
+                                  <Label htmlFor="xendit-pin-new" className="mb-1 block text-xs font-black text-emerald-900">PIN baru (6 angka)</Label>
+                                  <PasswordInput id="xendit-pin-new" label="PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="PIN baru (6 angka)" className="h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                                </div>
+                                <div>
+                                  <Label htmlFor="xendit-pin-confirm" className="mb-1 block text-xs font-black text-emerald-900">Ulangi PIN baru</Label>
+                                  <PasswordInput id="xendit-pin-confirm" label="ulangi PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Ulangi PIN baru" className="h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                                </div>
                                 <Button type="button" disabled={settingPin} onClick={() => void setupPaymentPin()} className="h-11 w-full rounded-xl bg-emerald-700 font-black text-white hover:bg-emerald-800">{settingPin ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}Simpan PIN</Button>
                               </>
                             ) : (
                               <>
-                                <Label className="font-black text-emerald-900">PIN pembayaran</Label>
-                                <PasswordInput label="PIN pembayaran" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="h-12 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Masukkan 6 angka" />
+                                <Label htmlFor="xendit-pin-verify" className="font-black text-emerald-900">PIN pembayaran</Label>
+                                <PasswordInput id="xendit-pin-verify" label="PIN pembayaran" inputMode="numeric" autoComplete="off" maxLength={6} className="h-12 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Masukkan 6 angka" />
                                 <div className="rounded-xl bg-white p-3 text-xs">
                                   <div className="flex items-center justify-between gap-3"><span className="font-bold text-slate-500">Dari saldo</span><span className="font-black text-emerald-700">{rupiah(walletAmount)}</span></div>
                                   {externalDue > 0.01 && <div className="mt-1 flex items-center justify-between gap-3"><span className="font-bold text-slate-500">Sisa via Xendit</span><span className="font-black text-[#bb5526]">{rupiah(externalDue)}</span></div>}
@@ -1049,10 +1084,10 @@ export default function PaymentPage() {
           </div>
         </div>
         {checkoutOpen && embeddedSession && createPortal(
-          <div className="fixed inset-0 z-[100] flex items-end justify-center bg-[#0c1f30]/65 sm:items-center sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setCheckoutOpen(false); }}>
-            <section role="dialog" aria-modal="true" aria-labelledby="payment-dialog-title" className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-2xl sm:max-h-[90dvh] sm:rounded-[1.75rem]">
+          <div className="fixed inset-0 z-[100] flex items-end justify-center bg-[#0c1f30]/65 sm:items-center sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCheckoutPortal(); }}>
+            <section ref={checkoutDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="payment-dialog-title" className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-2xl outline-none sm:max-h-[90dvh] sm:rounded-[1.75rem]">
               <div className="mx-auto mt-2 h-1.5 w-12 rounded-full bg-slate-200 sm:hidden" />
-              <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 pb-4 pt-5 sm:px-8 sm:pt-7"><div><p className="text-xs font-black uppercase tracking-[.15em] text-[#ba5527]">Langkah pembayaran</p><h2 id="payment-dialog-title" className="mt-1 text-xl font-black text-[#102b3f] sm:text-2xl">Pilih cara bayar</h2><p className="mt-1 text-sm text-slate-600">Pilih metode di bawah, lalu tekan tombol oranye untuk mengonfirmasi pilihanmu.</p></div><button type="button" onClick={() => setCheckoutOpen(false)} aria-label="Tutup pilihan pembayaran" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"><X size={19} /></button></div>
+              <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 pb-4 pt-5 sm:px-8 sm:pt-7"><div><p className="text-xs font-black uppercase tracking-[.15em] text-[#ba5527]">Langkah pembayaran</p><h2 id="payment-dialog-title" className="mt-1 text-xl font-black text-[#102b3f] sm:text-2xl">Pilih cara bayar</h2><p className="mt-1 text-sm text-slate-600">Pilih metode di bawah, lalu tekan tombol oranye untuk mengonfirmasi pilihanmu.</p></div><button type="button" onClick={closeCheckoutPortal} aria-label="Tutup pilihan pembayaran" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"><X size={19} /></button></div>
               <div className="min-h-0 overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:px-8 sm:py-7">
                 <Suspense fallback={<div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-600"><Loader2 size={18} className="animate-spin" />Memuat pilihan…</div>}>
                   {designPreview ? <PaymentDesignPreview amount={embeddedSession.amount} onComplete={() => { setCheckoutOpen(false); setState("paid"); }} /> : <EmbeddedCheckout
@@ -1114,13 +1149,13 @@ export default function PaymentPage() {
                   {Boolean(order.discountAmount && order.discountAmount > 0) && <p className="mt-1 text-[11px] font-bold text-emerald-700">Hemat {rupiah(order.discountAmount || 0)}</p>}
                 </div>
               </div>
-              {order.paymentDueAt && <div className="flex items-center justify-between rounded-2xl border border-amber-100 bg-amber-50 p-4 text-amber-800"><span className="flex items-center gap-2 text-sm font-bold"><Clock3 size={17} />Sisa waktu</span><span className="font-mono text-lg font-black">{timeText}</span></div>}
+              {order.paymentDueAt && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-amber-800"><span className="flex items-center gap-2 text-sm font-bold"><Clock3 size={17} />Sisa waktu</span><span className="font-mono text-lg font-black">{timeText}</span><span className="w-full text-xs font-semibold text-amber-900/80">Batas bayar: {formatWibDateTime(order.paymentDueAt, { dateStyle: "medium", timeStyle: "short" })}</span></div>}
               {walletQuote?.supported && !isTopUp && (
                 <div className={`rounded-2xl border p-4 ${useWallet && walletUsable ? "border-indigo-200 bg-indigo-50" : "border-slate-100 bg-slate-50"}`}>
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
                       <p className="flex items-center gap-2 text-sm font-black text-slate-900"><WalletCards size={17} className="text-indigo-600" />Saldo BimbelKu</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">Store credit dari refund. Bisa dipakai untuk biaya belajar dan tidak dapat ditarik tunai.</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-500">Saldo kredit dari refund. Bisa dipakai untuk biaya belajar dan tidak dapat ditarik tunai.</p>
                     </div>
                     <p className="shrink-0 text-base font-black text-indigo-700">{rupiah(walletQuote.balance)}</p>
                   </div>
@@ -1130,10 +1165,10 @@ export default function PaymentPage() {
                       <button
                         type="button"
                         onClick={() => setUseWallet((current) => !current)}
-                        className={`mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border px-3 text-left text-sm font-black transition ${useWallet ? "border-indigo-400 bg-white text-indigo-800" : "border-slate-200 bg-white text-slate-700"}`}
+                        className={`mt-3 flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border px-3 text-left text-sm font-black transition ${useWallet ? "border-indigo-400 bg-white text-indigo-800" : "border-slate-200 bg-white text-slate-700"}`}
                       >
-                        <span>Bayar penuh dengan saldo ({rupiah(walletQuote.usable_amount)})</span>
-                        <span className={`grid h-5 w-5 place-items-center rounded-md border ${useWallet ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300"}`}>{useWallet ? <Check size={13} /> : null}</span>
+                        <span className="min-w-0">Bayar penuh dengan saldo ({rupiah(walletQuote.usable_amount)})</span>
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border ${useWallet ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300"}`}>{useWallet ? <Check size={13} /> : null}</span>
                       </button>
                       {useWallet && <div className="mt-3 rounded-xl bg-white p-3 text-xs"><p className="font-bold text-slate-500">Dari saldo</p><p className="mt-1 font-black text-indigo-700">{rupiah(walletAmount)}</p><p className="mt-1 text-emerald-700">Saldo menutup seluruh tagihan. Tidak perlu transfer.</p></div>}
                     </>
@@ -1238,55 +1273,77 @@ export default function PaymentPage() {
 
           <form onSubmit={upload} className="rounded-[1.75rem] border border-slate-100 bg-white p-5 shadow-sm sm:rounded-[2rem] md:p-8">
             <p className="text-xs font-black uppercase tracking-[.2em] text-indigo-500">Konfirmasi pembayaran</p><h2 className="mt-2 text-2xl font-black text-slate-900">{walletOnly ? "Bayar dengan Saldo BimbelKu" : reason ? "Unggah bukti pengganti" : "Kirim bukti pembayaran"}</h2><p className="mt-2 text-sm leading-6 text-slate-500">{walletOnly ? "Saldo akan dipotong oleh backend dan pembayaran diproses otomatis tanpa pemeriksaan bukti transfer." : walletAmount > 0 ? `Transfer hanya sisa tagihan sebesar ${rupiah(externalDue)}, lalu unggah buktinya.` : "Pastikan nama pengirim, tujuan pembayaran, waktu, dan nominal terlihat jelas."}</p>
-            {useWallet && paymentPinConfigured === false && <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-              <p className="font-black text-amber-900">Buat atau reset PIN pembayaran</p>
-              <p className="mt-1 text-xs leading-5 text-amber-800">{accountHasPassword ? "Akun lama cukup membuat PIN sekali. Tidak ada SMS atau biaya tambahan." : "Akun Google belum memiliki password lokal. Kamu bisa membuat PIN langsung di sini, atau membuat password dulu melalui Profil."}</p>
+            {useWallet && paymentPinConfigured === false && <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-2.5">
+              <div>
+                <p className="font-black text-amber-900">Buat atau reset PIN pembayaran</p>
+                <p className="mt-1 text-xs leading-5 text-amber-800">{accountHasPassword ? "Akun lama cukup membuat PIN sekali. Tidak ada SMS atau biaya tambahan." : "Akun Google belum memiliki password lokal. Kamu bisa membuat PIN langsung di sini, atau membuat password dulu melalui Profil."}</p>
+              </div>
               {accountHasPassword ? (
-                <PasswordInput label="password akun" autoComplete="current-password" placeholder="Password akun" className="mt-3 h-11 rounded-xl bg-white" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} />
+                <div>
+                  <Label htmlFor="manual-pin-password" className="mb-1 block text-xs font-black text-amber-900">Password akun</Label>
+                  <PasswordInput id="manual-pin-password" label="password akun" autoComplete="current-password" placeholder="Password akun" className="h-11 rounded-xl bg-white" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} />
+                </div>
               ) : (
-                <button type="button" onClick={() => navigate("/student/profile")} className="mt-3 w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-black text-amber-900 underline">Buat password akun di Profil</button>
+                <button type="button" onClick={() => navigate("/student/profile")} className="mt-1 w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-black text-amber-900 underline">Buat password akun di Profil</button>
               )}
-              <PasswordInput label="PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="PIN baru (6 angka)" className="mt-2 h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-              <PasswordInput label="ulangi PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="Ulangi PIN baru" className="mt-2 h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-              <Button type="button" disabled={settingPin} onClick={() => void setupPaymentPin()} className="mt-3 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">{settingPin ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}Simpan PIN dan lanjut</Button>
+              <div>
+                <Label htmlFor="manual-pin-new" className="mb-1 block text-xs font-black text-amber-900">PIN baru (6 angka)</Label>
+                <PasswordInput id="manual-pin-new" label="PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="PIN baru (6 angka)" className="h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+              </div>
+              <div>
+                <Label htmlFor="manual-pin-confirm" className="mb-1 block text-xs font-black text-amber-900">Ulangi PIN baru</Label>
+                <PasswordInput id="manual-pin-confirm" label="ulangi PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Ulangi PIN baru" className="h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+              </div>
+              <Button type="button" disabled={settingPin} onClick={() => void setupPaymentPin()} className="mt-1 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">{settingPin ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}Simpan PIN dan lanjut</Button>
             </div>}
-            {useWallet && paymentPinConfigured === true && pinResetRequested && <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-              <p className="font-black text-amber-900">Reset PIN melalui email</p>
-              <p className="mt-1 text-xs leading-5 text-amber-800">Kode OTP 6 angka dikirim ke email akunmu dan berlaku selama 10 menit.</p>
+            {useWallet && paymentPinConfigured === true && pinResetRequested && <div className="mt-7 rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-2.5">
+              <div>
+                <p className="font-black text-amber-900">Reset PIN melalui email</p>
+                <p className="mt-1 text-xs leading-5 text-amber-800">Kode OTP 6 angka dikirim ke email akunmu dan berlaku selama 10 menit.</p>
+              </div>
               {!pinResetSent ? (
-                <Button type="button" disabled={requestingPinReset} onClick={() => void requestPinReset()} className="mt-3 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">
+                <Button type="button" disabled={requestingPinReset} onClick={() => void requestPinReset()} className="mt-1 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">
                   {requestingPinReset ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}
                   Kirim kode OTP
                 </Button>
               ) : (
                 <>
-                  <PasswordInput label="kode OTP dari email" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="Kode OTP dari email" className="mt-3 h-11 rounded-xl bg-white text-center font-black tracking-[.3em]" value={pinResetCode} onChange={(event) => setPinResetCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-                  <PasswordInput label="PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="PIN baru (6 angka)" className="mt-2 h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-                  <PasswordInput label="ulangi PIN baru" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="Ulangi PIN baru" className="mt-2 h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-                  <Button type="button" disabled={settingPin} onClick={() => void resetPaymentPin()} className="mt-3 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">
+                  <div>
+                    <Label htmlFor="manual-pin-reset-code" className="mb-1 block text-xs font-black text-amber-900">Kode OTP dari email</Label>
+                    <PasswordInput id="manual-pin-reset-code" label="kode OTP dari email" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="Kode OTP dari email" className="h-11 rounded-xl bg-white text-center font-black tracking-[.3em]" value={pinResetCode} onChange={(event) => setPinResetCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                  </div>
+                  <div>
+                    <Label htmlFor="manual-pin-reset-new" className="mb-1 block text-xs font-black text-amber-900">PIN baru (6 angka)</Label>
+                    <PasswordInput id="manual-pin-reset-new" label="PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="PIN baru (6 angka)" className="h-11 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                  </div>
+                  <div>
+                    <Label htmlFor="manual-pin-reset-confirm" className="mb-1 block text-xs font-black text-amber-900">Ulangi PIN baru</Label>
+                    <PasswordInput id="manual-pin-reset-confirm" label="ulangi PIN baru" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Ulangi PIN baru" className="h-11 rounded-xl bg-white" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                  </div>
+                  <Button type="button" disabled={settingPin} onClick={() => void resetPaymentPin()} className="mt-1 h-11 w-full rounded-xl bg-amber-600 font-black hover:bg-amber-700">
                     {settingPin ? <Loader2 size={16} className="mr-2 animate-spin" /> : null}
                     Simpan PIN baru
                   </Button>
-                  <button type="button" disabled={requestingPinReset} className="mt-3 w-full text-xs font-black text-amber-800 underline" onClick={() => void requestPinReset()}>
+                  <button type="button" disabled={requestingPinReset} className="mt-1 w-full text-xs font-black text-amber-800 underline" onClick={() => void requestPinReset()}>
                     {requestingPinReset ? "Mengirim ulang..." : "Kirim ulang kode"}
                   </button>
                 </>
               )}
-              <button type="button" className="mt-3 w-full text-xs font-black text-slate-600 underline" onClick={() => { setPinResetRequested(false); setPinResetSent(false); setPinResetCode(""); setPaymentPin(""); setPinConfirmation(""); }}>Batal</button>
+              <button type="button" className="mt-1 w-full text-xs font-black text-slate-600 underline" onClick={() => { setPinResetRequested(false); setPinResetSent(false); setPinResetCode(""); setPaymentPin(""); setPinConfirmation(""); }}>Batal</button>
             </div>}
             {useWallet && paymentPinConfigured === true && !pinResetRequested && <div className="mt-7 rounded-2xl border border-indigo-100 bg-indigo-50 p-4">
-              <Label className="font-black text-indigo-900">PIN pembayaran</Label>
-              <PasswordInput required label="PIN pembayaran" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="mt-2 h-12 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Masukkan 6 angka" />
+              <Label htmlFor="manual-pin-verify" className="font-black text-indigo-900">PIN pembayaran</Label>
+              <PasswordInput id="manual-pin-verify" required label="PIN pembayaran" inputMode="numeric" autoComplete="off" maxLength={6} className="mt-2 h-12 rounded-xl bg-white" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Masukkan 6 angka" />
                             <div className="mt-2 flex items-center justify-between gap-3">
                 <p className="text-xs text-indigo-700">PIN hanya diperlukan saat memakai Saldo Bimbelku.</p>
                 <button type="button" className="shrink-0 text-xs font-black text-indigo-700 underline" onClick={() => { setPinResetRequested(true); setPaymentPin(""); }}>Lupa PIN?</button>
               </div>
             </div>}
             {!walletOnly ? <div className="mt-7 space-y-5">
-              <div><Label className="flex items-center gap-2 font-bold"><UserRound size={16} />Nama pemilik rekening</Label><Input required className="mt-2 h-12 rounded-xl" value={senderName} onChange={(event) => setSenderName(sanitizePersonName(event.target.value, 150))} /></div>
-              <div><Label className="flex items-center gap-2 font-bold"><WalletCards size={16} />Bank/e-wallet asal</Label><Input required className="mt-2 h-12 rounded-xl" value={bankName} onChange={(event) => setBankName(event.target.value)} /></div>
-              <div><Label className="flex items-center gap-2 font-bold"><CreditCard size={16} />Nomor rekening/e-wallet asal</Label><Input required inputMode="numeric" minLength={PAYMENT_ACCOUNT_MIN_DIGITS} maxLength={PAYMENT_ACCOUNT_MAX_DIGITS} className="mt-2 h-12 rounded-xl" value={senderAccountNumber} onChange={(event) => setSenderAccountNumber(sanitizeDigits(event.target.value, PAYMENT_ACCOUNT_MAX_DIGITS))} /><p className="mt-2 text-xs leading-5 text-slate-500">Masukkan {PAYMENT_ACCOUNT_MIN_DIGITS}–{PAYMENT_ACCOUNT_MAX_DIGITS} digit untuk membantu admin memverifikasi transfer. Jika ada refund, kamu akan memilih tujuan pengembalian dana sendiri.</p></div>
-              <label className={`block cursor-pointer rounded-2xl border-2 border-dashed p-6 text-center transition ${proof ? "border-emerald-300 bg-emerald-50" : "border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40"}`}><Input required type="file" accept=".jpg,.jpeg,.png,.webp" className="hidden" onChange={(event) => selectProof(event.target.files?.[0])} />{proof ? <><FileImage className="mx-auto text-emerald-600" /><p className="mt-3 truncate text-sm font-black text-emerald-800">{proof.name}</p><p className="mt-1 text-xs text-emerald-600">Klik untuk mengganti</p></> : <><Upload className="mx-auto text-indigo-500" /><p className="mt-3 text-sm font-black text-slate-800">Pilih foto bukti pembayaran</p><p className="mt-1 text-xs text-slate-500">JPG, PNG, atau WebP · maks. 5 MB</p></>}</label>
+              <div><Label htmlFor="payment-sender-name" className="flex items-center gap-2 font-bold"><UserRound size={16} />Nama pemilik rekening</Label><Input id="payment-sender-name" required className="mt-2 h-12 rounded-xl" value={senderName} onChange={(event) => setSenderName(sanitizePersonName(event.target.value, 150))} /></div>
+              <div><Label htmlFor="payment-bank-name" className="flex items-center gap-2 font-bold"><WalletCards size={16} />Bank/e-wallet asal</Label><Input id="payment-bank-name" required className="mt-2 h-12 rounded-xl" value={bankName} onChange={(event) => setBankName(event.target.value)} /></div>
+              <div><Label htmlFor="payment-sender-account" className="flex items-center gap-2 font-bold"><CreditCard size={16} />Nomor rekening/e-wallet asal</Label><Input id="payment-sender-account" required inputMode="numeric" minLength={PAYMENT_ACCOUNT_MIN_DIGITS} maxLength={PAYMENT_ACCOUNT_MAX_DIGITS} className="mt-2 h-12 rounded-xl" value={senderAccountNumber} onChange={(event) => setSenderAccountNumber(sanitizeDigits(event.target.value, PAYMENT_ACCOUNT_MAX_DIGITS))} /><p className="mt-2 text-xs leading-5 text-slate-500">Masukkan {PAYMENT_ACCOUNT_MIN_DIGITS}–{PAYMENT_ACCOUNT_MAX_DIGITS} digit untuk membantu admin memverifikasi transfer. Jika ada refund, kamu akan memilih tujuan pengembalian dana sendiri.</p></div>
+              <label htmlFor="payment-proof-file" className={`relative block cursor-pointer rounded-2xl border-2 border-dashed p-6 text-center transition focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-2 ${proof ? "border-emerald-300 bg-emerald-50" : "border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40"}`}><Input id="payment-proof-file" required type="file" accept=".jpg,.jpeg,.png,.webp" className="sr-only" onChange={(event) => selectProof(event.target.files?.[0])} />{proof ? <><FileImage className="mx-auto text-emerald-600" /><p className="mt-3 truncate text-sm font-black text-emerald-800">{proof.name}</p><p className="mt-1 text-xs text-emerald-600">Klik untuk mengganti</p></> : <><Upload className="mx-auto text-indigo-500" /><p className="mt-3 text-sm font-black text-slate-800">Pilih foto bukti pembayaran</p><p className="mt-1 text-xs text-slate-500">JPG, PNG, atau WebP · maks. 5 MB</p></>}</label>
             </div> : <div className="mt-7 rounded-2xl border border-emerald-100 bg-emerald-50 p-5"><p className="font-black text-emerald-900">Saldo yang dipakai: {rupiah(walletAmount)}</p><p className="mt-2 text-xs leading-5 text-emerald-800">Tidak ada biaya yang harus ditransfer. Setelah dikonfirmasi, saldo langsung diterapkan ke tagihan ini.</p></div>}
             <Button disabled={submitting || paymentExpired || pinResetRequested || (useWallet && (paymentPinConfigured !== true || paymentPin.length !== 6)) || (externalDue > 0.01 && (!proof || !paymentDestinationReady))} className="mt-7 h-12 w-full rounded-xl bg-indigo-600 font-black hover:bg-indigo-700">{submitting ? <Loader2 size={18} className="mr-2 animate-spin" /> : walletOnly ? <WalletCards size={18} className="mr-2" /> : <CreditCard size={18} className="mr-2" />}{walletOnly ? "Bayar dengan saldo" : "Kirim untuk diperiksa"}</Button>
             {(!isCheapClass || order.canCancel) && <Button type="button" variant="ghost" onClick={cancel} className="mt-2 w-full rounded-xl text-rose-600 hover:bg-rose-50 hover:text-rose-700">{isCheapClass ? "Batalkan keikutsertaan" : "Batalkan tagihan"}</Button>}
@@ -1298,7 +1355,7 @@ export default function PaymentPage() {
 }
 
 function Row({ icon: Icon, label, value }: { icon: typeof Check; label: string; value: string }) {
-  return <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2 text-slate-500"><Icon size={16} />{label}</span><span className="font-bold text-slate-900">{value}</span></div>;
+  return <div className="flex items-start justify-between gap-3"><span className="flex shrink-0 items-center gap-2 text-slate-500"><Icon size={16} className="shrink-0" />{label}</span><span className="min-w-0 break-words text-right font-bold text-slate-900">{value}</span></div>;
 }
 
 function Result({ icon: Icon, color, title, text, action, onClick }: { icon: typeof CheckCircle2; color: "emerald" | "rose" | "amber"; title: string; text: string; action: string; onClick: () => void }) {
