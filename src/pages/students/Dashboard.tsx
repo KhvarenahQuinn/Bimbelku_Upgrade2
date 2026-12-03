@@ -1,3 +1,4 @@
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -308,7 +309,7 @@ export default function Dashboard() {
                         <p className={`text-sm ${notif.is_read ? 'font-medium text-slate-600' : 'font-bold text-slate-900'}`}>{notif.title}</p>
                         <p className="mt-1 text-xs text-slate-500 line-clamp-1">{notif.message}</p>
                         <p className="mt-1 text-[10px] text-slate-500">
-                          {new Date(notif.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}
+                          {formatWibDate(notif.created_at, { day: "numeric", month: "short" })}
                         </p>
                       </div>
                     </div>
@@ -381,7 +382,7 @@ export default function Dashboard() {
                   {nearestSubjectSessions.length ? nearestSubjectSessions.map((session, index) => (
                     <div key={session.id ?? `${session.subject}-${session.start_at}-${index}`} className="flex min-w-0 items-center gap-3 rounded-2xl bg-slate-50 p-4">
                       <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm"><Clock3 size={18} /></div>
-                      <div className="min-w-0 flex-1"><p className="truncate text-sm font-black text-slate-800 sm:text-base">{session.subject}</p><p className="mt-1 truncate text-[11px] text-slate-500 sm:text-xs">{new Date(session.start_at).toLocaleString("id-ID", { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
+                      <div className="min-w-0 flex-1"><p className="truncate text-sm font-black text-slate-800 sm:text-base">{session.subject}</p><p className="mt-1 truncate text-[11px] text-slate-500 sm:text-xs">{formatWibDateTime(session.start_at, { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
                     </div>
                   )) : <p className="rounded-2xl bg-slate-50 p-5 text-sm font-semibold text-slate-500">Belum ada jadwal aktif.</p>}
                 </div>
@@ -467,7 +468,7 @@ function AdaptiveCard({ packageData, nextSession, dismissedRefundIds = new Set<n
   }
   if (nextSession) {
     const modeIcon = nextSession.learning_mode === "online" ? Monitor : MapPin;
-    return <ActionCard icon={modeIcon} eyebrow="Kelas berikutnya" title={`${nextSession.subject} bersama ${nextSession.teacher_name}`} description={new Date(nextSession.start_at).toLocaleString("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} to="/student/my-classes" action="Lihat Detail" />;
+    return <ActionCard icon={modeIcon} eyebrow="Kelas berikutnya" title={`${nextSession.subject} bersama ${nextSession.teacher_name}`} description={formatWibDateTime(nextSession.start_at, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} to="/student/my-classes" action="Lihat Detail" />;
   }
   return <ActionCard icon={BookOpenCheck} eyebrow="Paket aktif" title={`${packageData.remaining_sessions} sesi masih tersedia`} description="Buka Kelas Saya untuk melihat tutor, jadwal, dan laporan." to="/student/my-classes" action="Buka Kelas Saya" />;
 }

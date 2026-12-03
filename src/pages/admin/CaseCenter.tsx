@@ -1,3 +1,5 @@
+import { formatWibDateTime } from "@/lib/date";
+import { formatEvidenceStateLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -301,7 +303,7 @@ function TutorExitBreakdown({ preview }: { preview: TutorExitPreview }) {
     <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.14em] text-rose-500"><ListChecks size={13} /> {preview.sessions.length} sesi tersisa</p>
     <div className="mt-2 space-y-1 text-xs">
       {preview.sessions.map((session) => <div key={session.booking_id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-dashed border-slate-100 pb-1 last:border-0">
-        <span className="min-w-0 font-semibold text-slate-700">{session.subject || "Sesi"} · {session.start_at ? new Date(session.start_at).toLocaleString("id-ID") : "jadwal menyusul"}</span>
+        <span className="min-w-0 font-semibold text-slate-700">{session.subject || "Sesi"} · {session.start_at ? formatWibDateTime(session.start_at) : "jadwal menyusul"}</span>
         <span className="font-black text-slate-900">{rupiah(session.amount)}</span>
       </div>)}
     </div>
@@ -407,7 +409,7 @@ function CaseRow({ type, item, history, onOpen }: { type: CaseType; item: any; h
 function HistoryDecision({ item }: { item: any }) {
   const notes = item.review_notes || item.resolution_notes || item.completion_notes;
   const decidedAt = item.reviewed_at || item.resolved_at || item.updated_at;
-  return <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-900"><p className="font-black">Kasus sudah selesai · {String(item.status || "selesai").replace(/_/g, " ")}</p>{notes && <p className="mt-2 break-words leading-6"><strong>Catatan keputusan:</strong> {notes}</p>}{decidedAt && <p className="mt-2 text-xs font-bold text-emerald-700">Diproses {new Date(decidedAt).toLocaleString("id-ID")}</p>}</div>;
+  return <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-900"><p className="font-black">Kasus sudah selesai · {String(item.status || "selesai").replace(/_/g, " ")}</p>{notes && <p className="mt-2 break-words leading-6"><strong>Catatan keputusan:</strong> {notes}</p>}{decidedAt && <p className="mt-2 text-xs font-bold text-emerald-700">Diproses {formatWibDateTime(decidedAt)}</p>}</div>;
 }
 
 function CaseDetail({ type, item }: { type: CaseType; item: any }) {
@@ -427,7 +429,7 @@ function CaseDetail({ type, item }: { type: CaseType; item: any }) {
   const progressReport = booking?.latest_learning_progress_report || item.latest_learning_progress_report;
 
   return <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-sm text-slate-700">
-    {type === "report" && <><p><strong>Kronologi:</strong> {item.chronology}</p>{item.incident_at && <p><strong>Waktu:</strong> {new Date(item.incident_at).toLocaleString("id-ID")}</p>}{item.incident_location && <p><strong>Lokasi:</strong> {item.incident_location}</p>}{item.impact && <p><strong>Dampak:</strong> {item.impact}</p>}</>}
+    {type === "report" && <><p><strong>Kronologi:</strong> {item.chronology}</p>{item.incident_at && <p><strong>Waktu:</strong> {formatWibDateTime(item.incident_at)}</p>}{item.incident_location && <p><strong>Lokasi:</strong> {item.incident_location}</p>}{item.impact && <p><strong>Dampak:</strong> {item.impact}</p>}</>}
     {type === "dispute" && <p><strong>Masalah yang dilaporkan murid:</strong> {item.reason}</p>}
     {type === "completion" && <p><strong>Catatan tutor:</strong> {item.completion_notes || "-"}</p>}
     {type === "replacement" && <>
@@ -439,15 +441,15 @@ function CaseDetail({ type, item }: { type: CaseType; item: any }) {
       </div>
       <p><strong>Alasan:</strong> {String(item.reason_code || "lainnya").replace(/_/g, " ")}</p>
       <p><strong>Penjelasan murid:</strong> {item.reason_detail || "-"}</p>
-      {item.sessions?.length > 0 && <div className="rounded-xl border border-indigo-100 bg-white p-3"><p className="text-[10px] font-black uppercase tracking-[.14em] text-indigo-500">Sesi yang akan dialihkan</p><div className="mt-2 space-y-1">{item.sessions.map((row: any) => <p key={row.id}>{row.package_session?.scheduled_start_at ? new Date(row.package_session.scheduled_start_at).toLocaleString("id-ID") : "Sesi #" + row.package_session_id}</p>)}</div></div>}
+      {item.sessions?.length > 0 && <div className="rounded-xl border border-indigo-100 bg-white p-3"><p className="text-[10px] font-black uppercase tracking-[.14em] text-indigo-500">Sesi yang akan dialihkan</p><div className="mt-2 space-y-1">{item.sessions.map((row: any) => <p key={row.id}>{row.package_session?.scheduled_start_at ? formatWibDateTime(row.package_session.scheduled_start_at) : "Sesi #" + row.package_session_id}</p>)}</div></div>}
       {item.sessions?.some((row: any) => (row.old_booking?.reports?.length || 0) + (row.old_booking?.disputes?.length || 0) > 0) && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="font-black text-amber-900">Kasus sesi terkait</p>{item.sessions.map((row: any) => { const reports = row.old_booking?.reports?.length || 0; const disputes = row.old_booking?.disputes?.length || 0; return reports + disputes > 0 ? <p key={row.id} className="mt-1 text-amber-800">Sesi #{row.package_session_id}: {reports} laporan · {disputes} keberatan</p> : null; })}</div>}
     </>}
     {booking && <div className="rounded-xl border border-indigo-100 bg-white p-3">
       <p className="text-[10px] font-black uppercase tracking-[.14em] text-indigo-500">Jejak sesi otomatis</p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        <p><strong>Tutor siap:</strong> {booking?.tutor_ready_at ? new Date(booking.tutor_ready_at).toLocaleString("id-ID") : "-"}</p>
-        <p><strong>Murid hadir:</strong> {booking?.student_confirmed_at ? new Date(booking.student_confirmed_at).toLocaleString("id-ID") : "-"}</p>
-        <p><strong>Sesi berakhir:</strong> {endedAt ? new Date(endedAt).toLocaleString("id-ID") : "-"}</p>
+        <p><strong>Tutor siap:</strong> {booking?.tutor_ready_at ? formatWibDateTime(booking.tutor_ready_at) : "-"}</p>
+        <p><strong>Murid hadir:</strong> {booking?.student_confirmed_at ? formatWibDateTime(booking.student_confirmed_at) : "-"}</p>
+        <p><strong>Sesi berakhir:</strong> {endedAt ? formatWibDateTime(endedAt) : "-"}</p>
         <p><strong>Durasi aktual:</strong> {durationMinutes ?? "-"}{durationMinutes !== undefined && durationMinutes !== null ? " menit" : ""}</p>
       </div>
       {booking?.session_focus_note && <p className="mt-2"><strong>Fokus:</strong> {booking.session_focus_note}</p>}
@@ -476,12 +478,12 @@ function AttendanceEvidence({ bookingId }: { bookingId?: number }) {
   }, [bookingId]);
 
   if (!bookingId) return null;
-  const time = (value?: string | null) => (value ? new Date(value).toLocaleString("id-ID") : "-");
+  const time = (value?: string | null) => formatWibDateTime(value);
 
   return <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 text-sm text-indigo-950">
     <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.14em] text-indigo-600"><ScrollText size={14} /> Bukti kehadiran</p>
     {loading ? <p className="mt-2 flex items-center gap-2 text-xs font-bold"><Loader2 className="animate-spin" size={14} /> Memuat bukti...</p> : error ? <p className="mt-2 text-xs font-bold text-rose-700">{error}</p> : data ? <>
-      <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs font-black">Kesimpulan bukti: {String(data.evidence_state || "unclear").replace(/_/g, " ")}</p>
+      <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs font-black">Kesimpulan bukti: {formatEvidenceStateLabel(data.evidence_state)}</p>
       <div className="mt-2 grid gap-1 text-xs">
         <p>Tutor siap: {time(data.tutor_ready_at)}</p>
         <p>Murid konfirmasi: {time(data.student_confirmed_at)}</p>

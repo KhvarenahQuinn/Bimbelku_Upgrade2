@@ -5,6 +5,7 @@ import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import StudentPackageLink from "@/components/StudentPackageLink";
 import { useWebsiteContent } from "@/components/WebsiteContentProvider";
+import { formatWibDate } from "@/lib/date";
 import { getCached } from "@/lib/http";
 import { defaultWebsiteContent } from "@/lib/websiteContent";
 import { usePublicSectionMotion } from "@/hooks/usePublicSectionMotion";
@@ -98,7 +99,7 @@ export default function WhyUs() {
         </div>
       </section>
 
-      {facts.length > 0 && <section aria-label="Data BimbelKu dari sistem" className="border-b border-stone-200 bg-white px-5 py-8 sm:px-8"><div className="mx-auto grid max-w-[1160px] gap-6 sm:grid-cols-3">{facts.map((item) => <div key={item.id} className="border-l-2 border-teal-700 pl-4"><p className="text-2xl font-extrabold text-[#14213D]">{item.resolved_value}</p><p className="mt-1 text-sm font-bold text-slate-700">{item.title}</p><p className="mt-2 text-xs text-slate-500">Data sistem{item.source_updated_at ? ` · diperbarui ${new Date(item.source_updated_at).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}` : " aktif"}</p></div>)}</div></section>}
+      {facts.length > 0 && <section aria-label="Data BimbelKu dari sistem" className="border-b border-stone-200 bg-white px-5 py-8 sm:px-8"><div className="mx-auto grid max-w-[1160px] gap-6 sm:grid-cols-3">{facts.map((item) => <div key={item.id} className="border-l-2 border-teal-700 pl-4"><p className="text-2xl font-extrabold text-[#14213D]">{item.resolved_value}</p><p className="mt-1 text-sm font-bold text-slate-700">{item.title}</p><p className="mt-2 text-xs text-slate-500">Data sistem{item.source_updated_at ? ` · diperbarui ${formatWibDate(item.source_updated_at)}` : " aktif"}</p></div>)}</div></section>}
 
       <section id="cerita-bimbelku" className="scroll-mt-24 px-5 py-20 sm:px-8 sm:py-24"><div className="mx-auto grid max-w-[1160px] gap-12 lg:grid-cols-[.75fr_1.25fr]"><div><p className="text-xs font-black uppercase tracking-[.18em] text-teal-800">Mengapa cara ini penting</p><h2 className="mt-4 text-3xl font-extrabold leading-tight sm:text-4xl">Sebelum mencari guru, kita perlu tahu bagian mana yang ingin dipelajari.</h2></div><div className="space-y-5 text-base leading-8 text-slate-700 sm:text-lg"><p>“Butuh les Matematika” terdengar jelas, tetapi masih menyisakan banyak pertanyaan. Apakah murid belum paham pecahan, sedang menyiapkan ujian, atau kesulitan mengikuti kecepatan kelas di sekolah? Apakah ia lebih nyaman belajar sendiri, bersama teman, atau lewat layar?</p><p>Karena itu, BimbelKu meminta kebutuhan, jenjang, materi, jumlah pertemuan, dan waktu belajar dijelaskan di awal. Bukan untuk membuat pemesanan terasa panjang, melainkan agar tutor yang menerima kelas mengetahui apa yang diharapkan keluarga. Untuk tatap muka, alamat dan titik lokasi membantu memeriksa apakah perjalanan tutor masuk akal.</p><p className="border-l-2 border-orange-500 pl-5 font-semibold text-[#14213D]">Kami tidak menganggap semua anak harus mengikuti satu cara belajar. Yang dicari adalah pilihan yang bisa dijalankan dengan konsisten oleh murid dan tutor.</p></div></div></section>
 

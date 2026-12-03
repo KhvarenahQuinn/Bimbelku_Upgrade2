@@ -21,6 +21,7 @@ import {
 import LearningSessionHub from "@/components/LearningSessionHub";
 import StudentLayout from "@/components/StudentLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 import {
@@ -71,9 +72,7 @@ type StudentClassRow = {
 
 type DetailTab = "material" | "history";
 
-const dateTime = (value?: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "-";
+const dateTime = (value?: string | null) => formatWibDateTime(value);
 
 const topicStatusLabel = (status?: string | null, needsReview = false) => {
   if (status === "completed" && needsReview) return "Selesai · perlu diulang";

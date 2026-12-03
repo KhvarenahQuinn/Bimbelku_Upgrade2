@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Loader2, RefreshCw, ShieldAlert, Star } from "lucide-react";
 import TeacherLayout from "@/components/TeacherLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
 
@@ -14,9 +15,7 @@ type PerformanceData = {
   ratings: RatingItem[];
 };
 
-const dateTime = (value?: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "-";
+const dateTime = (value?: string | null) => formatWibDateTime(value);
 
 export default function TeacherPerformance() {
   const [data, setData] = useState<PerformanceData | null>(null);
@@ -62,7 +61,7 @@ export default function TeacherPerformance() {
             </section>
             <section className="grid gap-3 sm:grid-cols-2">
               <Metric label="Nilai rata-rata" value={data.rating.count ? data.rating.average.toFixed(1) + " / 5" : "-"} detail={data.rating.count + " penilaian terverifikasi"} />
-              <Metric label="Status menerima kelas" value={data.suspended_until ? "Dijeda sementara" : "Aktif"} detail={data.suspended_until ? "Sampai " + dateTime(data.suspended_until) + " WIB" : "Tidak ada pembatasan respons"} />
+              <Metric label="Status menerima kelas" value={data.suspended_until ? "Dijeda sementara" : "Aktif"} detail={data.suspended_until ? `Sampai ${dateTime(data.suspended_until)}` : "Tidak ada pembatasan respons"} />
             </section>
             <section className="grid gap-5 rounded-[1.7rem] border border-slate-200 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-6 lg:grid-cols-[16rem_1fr]">
               <div className="rounded-2xl bg-slate-50 p-5">

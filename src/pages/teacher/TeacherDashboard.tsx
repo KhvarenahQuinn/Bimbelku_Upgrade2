@@ -5,6 +5,7 @@ import { AlertCircle, ArrowRight, Banknote, Bell, BookOpen, CalendarClock, Clipb
 import DynamicBannerCarousel from "@/components/DynamicBannerCarousel";
 import TeacherLayout from "@/components/TeacherLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import { getApiError, getCached } from "@/lib/http";
 
 type DashboardData = {
@@ -51,7 +52,8 @@ const normalizeDashboard = (raw: Partial<DashboardData> | null | undefined): Das
 });
 
 const rupiah = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
-const dateTime = (value?: string | null) => value ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(value)) : "-";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 export default function TeacherDashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
@@ -102,7 +104,7 @@ export default function TeacherDashboard() {
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5"><Metric icon={BookOpen} label="Kelas aktif" value={String(data.classes.active)} /><Metric icon={Users} label="Murid aktif" value={String(data.classes.student_count)} /><Metric icon={ClipboardCheck} label="Sesi selesai" value={`${data.classes.session_progress?.completed ?? 0}/${data.classes.session_progress?.total ?? 0}`} /><Metric icon={Star} label="Penilaian" value={data.rating.count ? `${data.rating.average.toFixed(1)} / 5` : "-"} /><Metric icon={Banknote} label="Siap dicairkan" value={rupiah(data.earnings.available)} /></section>
 
       <section className="grid gap-4 lg:grid-cols-[1.35fr_.65fr]">
-        <article className="rounded-[1.7rem] border border-slate-100 bg-white p-5 shadow-sm sm:rounded-[2rem] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-wider text-indigo-500">Sesi berikutnya</p><h2 className="mt-2 text-xl font-black text-slate-900">{data.classes.next?.subject || "Belum ada jadwal"}</h2></div>{data.classes.next && <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${data.classes.next.learning_mode === "online" ? "bg-indigo-50 text-indigo-600" : "bg-emerald-50 text-emerald-600"}`}>{data.classes.next.learning_mode === "online" ? <Monitor size={19} /> : <MapPin size={19} />}</span>}</div>{data.classes.next ? <><p className="mt-2 text-sm text-slate-500">{data.classes.next.chapter || "Materi sesuai permintaan murid"}</p><div className="mt-4 rounded-2xl bg-slate-50 p-4 text-sm font-bold text-slate-700"><CalendarClock className="mr-2 inline text-indigo-600" size={17} />{dateTime(data.classes.next.start_at)} WIB</div><Button asChild className="mt-4 h-11 w-full rounded-xl bg-indigo-600"><Link to="/guru/kelas">Buka kelas <ArrowRight className="ml-2" size={16} /></Link></Button></> : <p className="mt-3 text-sm leading-6 text-slate-500">Permintaan yang diterima dan kelas berbayar akan muncul di sini.</p>}</article>
+        <article className="rounded-[1.7rem] border border-slate-100 bg-white p-5 shadow-sm sm:rounded-[2rem] sm:p-6"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-wider text-indigo-500">Sesi berikutnya</p><h2 className="mt-2 text-xl font-black text-slate-900">{data.classes.next?.subject || "Belum ada jadwal"}</h2></div>{data.classes.next && <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${data.classes.next.learning_mode === "online" ? "bg-indigo-50 text-indigo-600" : "bg-emerald-50 text-emerald-600"}`}>{data.classes.next.learning_mode === "online" ? <Monitor size={19} /> : <MapPin size={19} />}</span>}</div>{data.classes.next ? <><p className="mt-2 text-sm text-slate-500">{data.classes.next.chapter || "Materi sesuai permintaan murid"}</p><div className="mt-4 rounded-2xl bg-slate-50 p-4 text-sm font-bold text-slate-700"><CalendarClock className="mr-2 inline text-indigo-600" size={17} />{dateTime(data.classes.next.start_at)}</div><Button asChild className="mt-4 h-11 w-full rounded-xl bg-indigo-600"><Link to="/guru/kelas">Buka kelas <ArrowRight className="ml-2" size={16} /></Link></Button></> : <p className="mt-3 text-sm leading-6 text-slate-500">Permintaan yang diterima dan kelas berbayar akan muncul di sini.</p>}</article>
         <article className="rounded-[1.7rem] border border-slate-100 bg-white p-5 shadow-sm sm:rounded-[2rem] sm:p-6"><p className="text-xs font-black uppercase tracking-wider text-emerald-600">Ringkasan saldo</p><Money label="Ditahan" value={data.earnings.held} /><Money label="Tersedia" value={data.earnings.available} /><Money label="Diajukan" value={data.earnings.requested} /><Button asChild variant="outline" className="mt-4 h-11 w-full rounded-xl border-emerald-200 text-emerald-700"><Link to="/guru/gaji">Kelola pencairan</Link></Button></article>
       </section>
     </>}

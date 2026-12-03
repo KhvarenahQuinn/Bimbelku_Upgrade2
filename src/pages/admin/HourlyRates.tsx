@@ -199,7 +199,7 @@ export default function HourlyRates() {
 
           <section className="rounded-[2rem] border border-slate-100 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between gap-4">
-              <div><h2 className="text-xl font-black text-slate-900">Daftar tarif khusus</h2><p className="mt-1 text-sm text-slate-500">Hanya override aktif yang dipertimbangkan; harga bawaan dipakai jika tidak ada override aktif yang cocok.</p></div>
+              <div><h2 className="text-xl font-black text-slate-900">Daftar tarif khusus</h2><p className="mt-1 text-sm text-slate-500">Hanya tarif khusus aktif yang dipertimbangkan; harga bawaan dipakai jika tidak ada tarif khusus aktif yang cocok.</p></div>
               <div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><BookOpen size={20} /></div>
             </div>
 

@@ -2,6 +2,7 @@ import DashboardBrand from "@/components/DashboardBrand";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import ProfileQuickMenu from "@/components/ProfileQuickMenu";
+import { formatWibDateTime } from "@/lib/date";
 import { scheduleNonCriticalTask } from "@/lib/schedule";
 import { usePersistentSidebarScroll } from "@/hooks/usePersistentSidebarScroll";
 import { announceNavigationAttentionChanged, attentionTargetLabel, hasSidebarAttention, NAVIGATION_ATTENTION_CHANGED_EVENT, unreadIdsForCurrentPage, type AttentionNotification } from "@/lib/navigationAttention";
@@ -255,7 +256,7 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
                 <DashboardBrand />
                 <div>
                   <h1 className="text-xl font-black text-slate-900 tracking-tight leading-none">BimbelKu</h1>
-                  <span className="text-[10px] font-bold text-blue-600 uppercase tracking-[0.2em] bg-blue-50 px-1.5 py-0.5 rounded mt-1 inline-block">Student</span>
+                  <span className="text-[10px] font-bold text-blue-600 uppercase tracking-[0.2em] bg-blue-50 px-1.5 py-0.5 rounded mt-1 inline-block">Murid</span>
                 </div>
             </div>
             <button type="button" aria-label="Tutup menu" className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-50 text-slate-500 transition hover:bg-slate-100 hover:text-slate-600 xl:hidden" onClick={() => setSidebarOpen(false)}>
@@ -336,7 +337,7 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
                                             <h4 className={`break-words text-sm ${notif.is_read ? 'font-medium text-slate-600' : 'font-bold text-slate-800'}`}>{notif.title}</h4>
                                             <p className="mt-1 line-clamp-2 break-words text-xs leading-relaxed text-slate-500">{notif.message}</p>
                                             <p className="text-[10px] text-slate-500 mt-2 font-medium flex items-center gap-1">
-                                                {new Date(notif.created_at).toLocaleDateString('id-ID', {day: 'numeric', month: 'short', hour: '2-digit', minute:'2-digit'})}
+                                                {formatWibDateTime(notif.created_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                                             </p>
                                         </div>
                                     </button>
@@ -411,7 +412,7 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 sm:text-xs">
                                 <span>Dari Admin</span>
                                 <span>•</span>
-                                <span>{new Date(selectedNotif.created_at).toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short' })}</span>
+                                <span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
                             </div>
                         </div>
                     </div>

@@ -5,6 +5,7 @@ import { AlertCircle, ArrowRight, CheckCircle2, Loader2, RefreshCw, Tag, TicketP
 import axios from "axios";
 
 import StudentLayout from "@/components/StudentLayout";
+import { formatWibDate } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
 
@@ -139,7 +140,7 @@ export default function Vouchers() {
 }
 
 function VoucherCard({ promotion, status }: { promotion: Promotion; status: string }) {
-  return <div className="relative overflow-hidden rounded-[1.5rem] bg-slate-950 p-5 text-white sm:rounded-[2rem]"><div className="absolute -right-8 -top-8 h-32 w-32 rounded-full border-[22px] border-white/5" /><span className="text-[10px] font-black uppercase tracking-[.2em] text-orange-300">{status}</span><h3 className="mt-3 text-xl font-black">{promotion.title}</h3><p className="mt-2 text-sm text-slate-400">{promotion.code ? `Kode ${promotion.code}` : "Pilih saat membuat paket"}</p><div className="mt-5 flex flex-wrap items-end justify-between gap-2"><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-black">🏷️ {discountLabel(promotion)}</span>{promotion.ends_at && <span className="text-[10px] text-slate-400">Sampai {new Date(promotion.ends_at).toLocaleDateString("id-ID")}</span>}</div></div>;
+  return <div className="relative overflow-hidden rounded-[1.5rem] bg-slate-950 p-5 text-white sm:rounded-[2rem]"><div className="absolute -right-8 -top-8 h-32 w-32 rounded-full border-[22px] border-white/5" /><span className="text-[10px] font-black uppercase tracking-[.2em] text-orange-300">{status}</span><h3 className="mt-3 text-xl font-black">{promotion.title}</h3><p className="mt-2 text-sm text-slate-400">{promotion.code ? `Kode ${promotion.code}` : "Pilih saat membuat paket"}</p><div className="mt-5 flex flex-wrap items-end justify-between gap-2"><span className="rounded-full bg-white/10 px-3 py-1 text-xs font-black">🏷️ {discountLabel(promotion)}</span>{promotion.ends_at && <span className="text-[10px] text-slate-400">Sampai {formatWibDate(promotion.ends_at, { day: "numeric", month: "numeric", year: "numeric" })}</span>}</div></div>;
 }
 
 function ErrorState({ type, onRetry }: { type: ErrorType; onRetry: () => void }) {

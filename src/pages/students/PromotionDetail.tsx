@@ -5,6 +5,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, RefreshCw, Tag, TicketPe
 import axios from "axios";
 
 import StudentLayout from "@/components/StudentLayout";
+import { formatWibDate } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 
 type ErrorType = "network" | "unauthorized" | "forbidden" | "not_found" | "generic" | null;
@@ -84,7 +85,7 @@ export default function PromotionDetail() {
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <Rule label="Minimal pembelian" value={new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(promotion.minimum_purchase || 0)} />
               <Rule label="Kuota tersisa" value={promotion.total_quota ? `${Math.max(0, promotion.total_quota - (promotion.used_quota || 0))} klaim` : "Tanpa batas total"} />
-              <Rule label="Masa berlaku" value={promotion.ends_at ? new Date(promotion.ends_at).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }) : "Sampai dinonaktifkan"} />
+              <Rule label="Masa berlaku" value={promotion.ends_at ? formatWibDate(promotion.ends_at) : "Sampai dinonaktifkan"} />
               <Rule label="Kode promo" value={promotion.code || "Klaim ke Voucher Saya"} />
               <Rule label="Paket" value={promotion.target_plans?.length ? promotion.target_plans.join(", ") : "Semua paket"} />
               <Rule label="Jenjang" value={promotion.target_levels?.length ? promotion.target_levels.join(", ") : "Semua jenjang"} />

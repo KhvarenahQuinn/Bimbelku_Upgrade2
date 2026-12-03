@@ -1,4 +1,5 @@
 import { Check, Circle } from "lucide-react";
+import { formatStatusLabel } from "@/lib/statusLabels";
 
 const steps = ["Pesanan", "Ringkasan", "Pembayaran", "Cari Tutor", "Tutor Ditemukan", "Aktif", "Selesai"];
 
@@ -44,7 +45,7 @@ export default function OrderProgress({ status }: { status: string }) {
           );
         })}
       </ol>
-      {stopped && <p className="mt-3 text-left text-xs font-bold text-amber-700 sm:text-center">Alur berhenti pada status: {status.replaceAll("_", " ")}.</p>}
+      {stopped && <p className="mt-3 text-left text-xs font-bold text-amber-700 sm:text-center">Alur berhenti pada status: {formatStatusLabel(status)}.</p>}
     </div>
   );
 }

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
 
@@ -360,8 +361,8 @@ function OfferCard({
       <div className="mt-5 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
         <Info icon={UserRound} label="Murid" value={request.student.name} />
         <Info icon={UserRound} label="Kelas" value="Privat" />
-        <Info icon={CalendarDays} label="Tanggal" value={new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(new Date(`${request.scheduled_date.substring(0, 10)}T00:00:00`))} />
-        <Info icon={Clock3} label="Waktu" value={`${request.start_time.slice(0, 5)}–${request.end_time.slice(0, 5)}`} />
+        <Info icon={CalendarDays} label="Tanggal" value={formatWibDate(request.scheduled_date.substring(0, 10), { dateStyle: "medium" })} />
+        <Info icon={Clock3} label="Waktu" value={`${request.start_time.slice(0, 5)}–${request.end_time.slice(0, 5)} WIB`} />
         <Info icon={request.learning_mode === "online" ? Monitor : MapPin} label="Mode" value={request.learning_mode === "online" ? "Online" : "Offline"} />
         <Info icon={Clock3} label="Durasi" value={`${request.duration_hours} jam`} />
       </div>
@@ -384,7 +385,7 @@ function OfferCard({
               <div key={session.id} className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 text-xs">
                 <span className="font-bold text-slate-500">Sesi {session.sequence}</span>
                 <span className="text-right font-black text-slate-800">
-                  {new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(session.scheduled_start_at))}
+                  {formatWibDateTime(session.scheduled_start_at)}
                 </span>
               </div>
             ))}

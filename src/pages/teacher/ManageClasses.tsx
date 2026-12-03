@@ -1,4 +1,6 @@
 import { notify } from "@/lib/notify";
+import { formatWibDateTime, formatWibTimeRange, toJakartaDateTimeInput } from "@/lib/date";
+import { formatDisputeStatusLabel, formatPayoutStatusLabel, formatStatusLabel } from "@/lib/statusLabels";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -203,25 +205,13 @@ const parseDate = (value?: string) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-const dateTime = (value?: string) => {
-  const date = parseDate(value);
-  return date
-    ? new Intl.DateTimeFormat("id-ID", { dateStyle: "full", timeStyle: "short" }).format(date)
-    : "Jadwal belum tersedia";
-};
+const dateTime = (value?: string) =>
+  formatWibDateTime(value, { dateStyle: "full", timeStyle: "short", fallback: "Jadwal belum tersedia" });
 
-const timeRange = (start?: string, end?: string) => {
-  const startDate = parseDate(start);
-  const endDate = parseDate(end);
-  if (!startDate || !endDate) return "Jam belum tersedia";
-  const format = (date: Date) => date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-  return `${format(startDate)}–${format(endDate)}`;
-};
+const timeRange = (start?: string, end?: string) =>
+  formatWibTimeRange(start, end, { fallback: "Jam belum tersedia" });
 
-const localDateTimeInput = () => {
-  const date = new Date();
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-};
+const localDateTimeInput = () => toJakartaDateTimeInput(new Date());
 
 export default function ManageClasses() {
   const confirm = useConfirmDialog();
@@ -662,13 +652,13 @@ export default function ManageClasses() {
             <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 text-sm sm:grid-cols-2"><Info icon={GraduationCap} text={`${selected.education_level || ""} ${selected.grade || ""}`} /><Info icon={Clock3} text={timeRange(selected.start_at, selected.end_at)} /><Info icon={selected.method === "online" ? Monitor : MapPin} text={selected.method === "online" ? "Online" : selected.address || "Alamat murid"} /><Info icon={WalletCards} text={`Komisi admin ${selected.commission_percent}%`} /></div>
             {selected.learning_goal && <div className="rounded-2xl border border-indigo-100 bg-indigo-50 p-4"><p className="text-xs font-black uppercase tracking-widest text-indigo-500">Target atau materi yang ingin difokuskan</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-indigo-900">{selected.learning_goal}</p></div>}
             {selected.method === "online" ? (["confirmed", "in_progress"].includes(selected.status) ? <div><Label className="font-bold">Tautan Google Meet/Zoom</Label><div className="mt-2 flex gap-2"><Input type="url" className="h-11 rounded-xl" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="https://..." /><Button aria-label="Simpan tautan kelas" onClick={() => saveMeetingLink(selected)} disabled={processing} className="rounded-xl bg-indigo-600"><Link2 size={16} /></Button></div></div> : <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-sm text-slate-600"><p className="font-black text-slate-800">Tautan sesi</p>{selected.meeting_link ? <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 font-bold text-indigo-700 underline">Buka tautan kelas <ExternalLink size={13} /></a> : <p className="mt-1 text-xs">Tidak ada tautan tersimpan.</p>}</div>) : selected.maps_link ? <Button asChild className="rounded-xl bg-emerald-600 hover:bg-emerald-700"><a href={selected.maps_link} target="_blank" rel="noreferrer"><MapPin size={16} className="mr-2" />Buka lokasi murid</a></Button> : <div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-sm text-amber-800">Alamat lengkap dibuka setelah pembayaran dikonfirmasi.</div>}
-            <div><p className="text-sm font-black text-slate-800">Peserta</p><div className="mt-2 space-y-2">{selected.participants.length ? selected.participants.map((participant) => <div key={participant.id} className="flex items-center justify-between rounded-xl border border-slate-100 p-3 text-sm"><div><p className="font-bold text-slate-800">{participant.name}</p><p className="text-xs text-slate-400">{participant.status}</p></div><span className="font-bold text-slate-600">{rupiah(participant.amount)}</span></div>) : <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">Data peserta belum tersedia.</p>}</div></div>
+            <div><p className="text-sm font-black text-slate-800">Peserta</p><div className="mt-2 space-y-2">{selected.participants.length ? selected.participants.map((participant) => <div key={participant.id} className="flex items-center justify-between rounded-xl border border-slate-100 p-3 text-sm"><div><p className="font-bold text-slate-800">{participant.name}</p><p className="text-xs text-slate-400">{formatStatusLabel(participant.status)}</p></div><span className="font-bold text-slate-600">{rupiah(participant.amount)}</span></div>) : <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">Data peserta belum tersedia.</p>}</div></div>
             {["confirmed", "in_progress", "awaiting_student_approval", "disputed", "absence_review", "admin_review_required", "completed"].includes(selected.status) && <div className="grid gap-2 sm:grid-cols-2"><Button variant="outline" className={`rounded-xl ${selected.status === "in_progress" && selected.completion_steps.attendance && !selected.completion_steps.check_out ? "border-orange-300 bg-orange-50 text-orange-800" : "border-indigo-200 text-indigo-700"}`} onClick={() => { setHubReturnClass(selected); setHubInitialTab("session"); setHubBookingId(selected.id); setSelected(null); }}><MessageCircle size={16} className="mr-2" />{selected.status === "in_progress" && selected.completion_steps.attendance && !selected.completion_steps.check_out ? "Buka & selesaikan belajar" : "Buka ruang belajar"}</Button>{selected.package_subject_id && <Button asChild variant="outline" className="rounded-xl border-violet-200 text-violet-700"><Link to={`/guru/progress/package-subject/${selected.package_subject_id}`}><BarChart3 size={16} className="mr-2" />Lihat Progress Kelas</Link></Button>}</div>}
             {["confirmed", "in_progress", "awaiting_student_approval", "completed"].includes(selected.status) && <CompletionGuide item={selected} onOpenProgress={() => { setHubReturnClass(selected); setHubInitialTab("progress"); setHubBookingId(selected.id); setSelected(null); }} />}
-            {selected.latest_report && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900"><FileWarning className="shrink-0" /><div><p className="font-black">Laporan {selected.latest_report.status}</p><p className="mt-1 line-clamp-3 leading-6">{selected.latest_report.chronology}</p></div></div>}
-            {selected.latest_dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900"><ShieldAlert className="shrink-0" /><div><p className="font-black">Keberatan murid {selected.latest_dispute.status}</p><p className="mt-1 leading-6">{selected.latest_dispute.reason}</p></div></div>}
+            {selected.latest_report && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900"><FileWarning className="shrink-0" /><div><p className="font-black">Laporan · {formatStatusLabel(selected.latest_report.status)}</p><p className="mt-1 line-clamp-3 leading-6">{selected.latest_report.chronology}</p></div></div>}
+            {selected.latest_dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900"><ShieldAlert className="shrink-0" /><div><p className="font-black">Keberatan murid · {formatDisputeStatusLabel(selected.latest_dispute.status)}</p><p className="mt-1 leading-6">{selected.latest_dispute.reason}</p></div></div>}
             <div className="grid gap-2 sm:grid-cols-2">{selected.can_report_absence && <Button variant="outline" onClick={() => openAction("absence", selected)} className="rounded-xl border-amber-200 text-amber-700"><UserRoundX size={16} className="mr-2" />Murid absen</Button>}{selected.can_report_emergency && <Button variant="outline" onClick={() => openAction("emergency", selected)} className="rounded-xl border-rose-200 text-rose-700"><AlertTriangle size={16} className="mr-2" />Darurat</Button>}</div>
-            {selected.status === "completed" && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">Pendapatan bersih {rupiah(selected.teacher_net_amount)} · status pencairan: {selected.payout_status}.</div>}
+            {selected.status === "completed" && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">Pendapatan bersih {rupiah(selected.teacher_net_amount)} · status pencairan: {formatPayoutStatusLabel(selected.payout_status)}.</div>}
           </>}
         </DialogContent>
       </Dialog>

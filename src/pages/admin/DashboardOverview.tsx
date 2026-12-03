@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -105,13 +106,8 @@ const formatRupiah = (value: number) =>
     maximumFractionDigits: 0,
   }).format(value || 0);
 
-const formatDateTime = (value?: string | null) => {
-  if (!value) return "Jadwal belum tersedia";
-  return new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-};
+const formatDateTime = (value?: string | null) =>
+  formatWibDateTime(value, { fallback: "Jadwal belum tersedia" });
 
 const workIcons: Record<string, typeof CreditCard> = {
   payments: CreditCard,
@@ -411,7 +407,7 @@ function OperationalChart({ rows, showSessions, showOrders }: { rows: NonNullabl
   );
   const barHeight = (value: number) => (value === 0 ? 2 : Math.max(12, Math.round((value / max) * 112)));
   const selectedDate = selectedRow
-    ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${selectedRow.date}T00:00:00`))
+    ? formatWibDate(selectedRow.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
     : "";
 
   return (

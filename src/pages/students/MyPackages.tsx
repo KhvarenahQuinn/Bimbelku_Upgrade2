@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import { formatSearchAge } from "@/lib/duration";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -194,18 +195,19 @@ const matchingWindowEndsAt = (item: PackageData): Date | null => {
   return new Date(Math.max(...relevant.map((date) => date.getTime())));
 };
 
-const formatShortDate = (value?: string | null): string => {
-  const date = validDate(value);
-  return date
-    ? date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })
-    : "Setelah pembayaran";
-};
+const formatShortDate = (value?: string | null): string =>
+  formatWibDate(value, { day: "numeric", month: "short", year: "numeric", fallback: "Setelah pembayaran" });
 
 const formatSessionDate = (value?: string | null): string | null => {
-  const date = validDate(value);
-  return date
-    ? date.toLocaleString("id-ID", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-    : null;
+  const formatted = formatWibDateTime(value, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    fallback: "",
+  });
+  return formatted || null;
 };
 
 const rupiah = (value: number) =>

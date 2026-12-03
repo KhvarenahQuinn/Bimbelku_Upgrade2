@@ -5,6 +5,7 @@ import { Bell, CheckCheck, ChevronRight, ExternalLink, Loader2, RefreshCw, Searc
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { announceNavigationAttentionChanged, attentionTargetLabel } from "@/lib/navigationAttention";
 
@@ -24,10 +25,7 @@ type NotificationCenterProps = {
   role?: NotificationRole;
 };
 
-const dateTime = (value: string) => new Intl.DateTimeFormat("id-ID", {
-  dateStyle: "medium",
-  timeStyle: "short",
-}).format(new Date(value));
+const dateTime = (value: string) => formatWibDateTime(value);
 
 export default function NotificationCenter({ role = "teacher" }: NotificationCenterProps) {
   const navigate = useNavigate();

@@ -28,6 +28,15 @@ import SubjectCombobox, { SubjectOption } from "@/components/SubjectCombobox";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import { EDUCATION_LEVELS, GRADES_BY_EDUCATION_LEVEL } from "@/lib/educationCatalog";
 import { notify } from "@/lib/notify";
+import {
+  addJakartaDays,
+  formatWibDate,
+  formatWibDateTime,
+  formatWibTimeRange,
+  jakartaIsoWeekday,
+  parseJakartaDateTime,
+  toJakartaDateInput,
+} from "@/lib/date";
 import LearningFocusPicker, { type LearningFocusMode } from "@/components/LearningFocusPicker";
 import { maxWeekdaysForSessions, normalizePackageWeekdays, normalizeWeekdays } from "@/lib/packageWeekdays";
 import { getPackageBuilderTutorialKey } from "@/lib/tutorialStorage";
@@ -143,18 +152,17 @@ const draftKeyForCurrentUser = () => {
 const rupiah = (value: number) =>
   new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 
-const dateInput = (date: Date) => {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 10);
-};
-
 const earliestScheduleDate = (time: string, leadHours = 24) => {
   const threshold = new Date(Date.now() + leadHours * 60 * 60 * 1000);
-  const [hour] = time.split(":").map(Number);
-  const candidate = new Date(threshold);
-  candidate.setHours(hour || 0, 0, 0, 0);
-  if (candidate < threshold) candidate.setDate(candidate.getDate() + 1);
-  return dateInput(candidate);
+  const thresholdDate = toJakartaDateInput(threshold);
+  const [hourText = "00", minuteText = "00"] = time.split(":");
+  const candidate = parseJakartaDateTime(
+    `${thresholdDate}T${hourText.padStart(2, "0")}:${minuteText.padStart(2, "0")}`,
+  );
+  if (candidate && candidate.getTime() < threshold.getTime()) {
+    return addJakartaDays(thresholdDate, 1);
+  }
+  return thresholdDate;
 };
 
 const normalizeDurationHours = (value: unknown): DurationHours => Number(value) === 2 ? 2 : 1;
@@ -175,13 +183,18 @@ const preferredSlotTime = (slots: TimeSlot[], durationHours: DurationHours) => {
 };
 
 const timeRange = (value: string, durationHours: DurationHours) => {
-  const start = new Date(value);
+  const start = parseJakartaDateTime(value);
+  if (!start) return "--.--";
   const end = new Date(start.getTime() + durationHours * 3_600_000);
-  return `${start.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`;
+  return formatWibTimeRange(start, end, { withWib: false });
 };
 
-const fullSchedule = (value: string, durationHours: DurationHours) =>
-  `${new Date(value).toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short" })} · ${timeRange(value, durationHours)} WIB`;
+const fullSchedule = (value: string, durationHours: DurationHours) => {
+  const start = parseJakartaDateTime(value);
+  if (!start) return "-";
+  const end = new Date(start.getTime() + durationHours * 3_600_000);
+  return formatWibTimeRange(start, end, { includeDate: true, withWib: true });
+};
 
 const WEEKDAYS = [
   { value: 1, label: "Senin", short: "Sen" },
@@ -193,32 +206,25 @@ const WEEKDAYS = [
   { value: 7, label: "Minggu", short: "Min" },
 ];
 
-const isoWeekday = (date: Date) => ((date.getDay() + 6) % 7) + 1;
-
 const nextSlots = (count: number, time = "18:00", startDate?: string, weekdays: number[] = []) => {
   const result: string[] = [];
   if (!weekdays.length) return result;
-  const cursor = startDate ? new Date(`${startDate}T00:00:00`) : new Date();
-  if (!startDate) cursor.setDate(cursor.getDate() + 4);
-  const [hour] = time.split(":").map(Number);
-  cursor.setHours(hour || 0, 0, 0, 0);
+  let cursorDate = startDate ? startDate.slice(0, 10) : addJakartaDays(toJakartaDateInput(), 4);
   const selectedDays = new Set(weekdays);
   let guard = 0;
   while (result.length < count && guard < 730) {
-    if (selectedDays.has(isoWeekday(cursor))) {
-      const local = new Date(cursor.getTime() - cursor.getTimezoneOffset() * 60_000);
-      result.push(local.toISOString().slice(0, 16));
+    if (selectedDays.has(jakartaIsoWeekday(cursorDate))) {
+      result.push(`${cursorDate}T${time}`);
     }
-    cursor.setDate(cursor.getDate() + 1);
+    cursorDate = addJakartaDays(cursorDate, 1);
     guard += 1;
   }
   return result;
 };
 
 const createSubject = (sessionCount = 1, time = "", offsetDays = 0, withSchedule = false, leadHours = 24): DraftSubject => {
-  const scheduleBase = withSchedule ? new Date(`${earliestScheduleDate(time || "18:00", leadHours)}T00:00:00`) : null;
-  if (scheduleBase && offsetDays > 0) scheduleBase.setDate(scheduleBase.getDate() + offsetDays);
-  const scheduleStartDate = scheduleBase ? dateInput(scheduleBase) : "";
+  const baseDate = withSchedule ? earliestScheduleDate(time || "18:00", leadHours) : "";
+  const scheduleStartDate = baseDate ? (offsetDays > 0 ? addJakartaDays(baseDate, offsetDays) : baseDate) : "";
   const weekdays = withSchedule ? normalizeWeekdays(sessionCount >= 10 ? [1, 3, 5] : [2, 4], maxWeekdaysForSessions(sessionCount)) : [];
   return {
     key: `${Date.now()}-${Math.random()}`,
@@ -943,13 +949,13 @@ export default function PackageBuilder() {
     setMode(pendingDraft.mode);
     setDurationHours(restoredDuration);
     const allowedRestoredDays = new Set(normalizeWeekdays(pendingDraft.subjects.flatMap((item) =>
-      Array.isArray(item.weekdays) && item.weekdays.length ? item.weekdays : (item.schedules || []).map((schedule) => isoWeekday(new Date(schedule))),
+      Array.isArray(item.weekdays) && item.weekdays.length ? item.weekdays : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(schedule))),
     ), maxWeekdaysForSessions(savedPlan.session_count)));
     setSubjects(pendingDraft.subjects.map((item, index) => {
       const restoredDays = normalizeWeekdays(
         Array.isArray(item.weekdays) && item.weekdays.length
           ? item.weekdays
-          : (item.schedules || []).map((schedule) => isoWeekday(new Date(schedule))),
+          : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(schedule))),
       ).filter((day) => allowedRestoredDays.has(day));
       const candidateTime = item.schedule_time?.slice(3, 5) === "00" ? item.schedule_time : restoredDefaultTime;
       const restoredTime = timeSlots.some((slot) => slot.start_time.slice(0, 5) === candidateTime)
@@ -969,13 +975,13 @@ export default function PackageBuilder() {
       };
       const savedSchedulesAreValid = restored.schedules.length === restored.session_count
         && restored.schedules.every((schedule) => {
-          const date = new Date(schedule);
-          return Number.isFinite(date.getTime())
+          const date = parseJakartaDateTime(schedule);
+          return Boolean(date)
             && timeSlots.some((slot) => slot.start_time.slice(0, 5) === schedule.slice(11, 16) && slotSupportsDuration(schedule.slice(11, 16), restoredDuration))
-            && restored.weekdays.includes(isoWeekday(date));
+            && restored.weekdays.includes(jakartaIsoWeekday(toJakartaDateInput(schedule)));
         });
       return savedSchedulesAreValid
-        ? { ...restored, schedules: [...restored.schedules].sort((a, b) => new Date(a).getTime() - new Date(b).getTime()) }
+        ? { ...restored, schedules: [...restored.schedules].sort((a, b) => (parseJakartaDateTime(a)?.getTime() ?? 0) - (parseJakartaDateTime(b)?.getTime() ?? 0)) }
         : rebuildSchedules(restored);
     }));
     setPromoCode(pendingDraft.promo_code || "");
@@ -1177,7 +1183,7 @@ export default function PackageBuilder() {
           <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="font-black">Ada draf yang belum selesai</p>
-              <p className="mt-0.5 text-xs text-amber-800">Form tetap kosong. Tekan “Lanjutkan draf” jika ingin memakai pilihan yang disimpan {new Date(pendingDraft.saved_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.</p>
+              <p className="mt-0.5 text-xs text-amber-800">Form tetap kosong. Tekan “Lanjutkan draf” jika ingin memakai pilihan yang disimpan {formatWibDateTime(pendingDraft.saved_at)}.</p>
             </div>
             <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
               <button type="button" onClick={resetDraft} className="min-h-11 rounded-xl border border-amber-200 bg-white px-4 text-xs font-black text-amber-800 hover:bg-amber-100">Hapus draf</button>
@@ -1190,7 +1196,7 @@ export default function PackageBuilder() {
           <div className="flex flex-col gap-3 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="font-black">{draftRestored ? "Draf terakhir dipulihkan" : "Draf tersimpan otomatis"}</p>
-              <p className="mt-0.5 text-xs text-blue-700">Terakhir disimpan {new Date(draftSavedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.</p>
+              <p className="mt-0.5 text-xs text-blue-700">Terakhir disimpan {formatWibDateTime(draftSavedAt)}.</p>
             </div>
             <button type="button" onClick={resetDraft} className="min-h-11 rounded-xl border border-blue-200 bg-white px-4 text-xs font-black text-blue-700 hover:bg-blue-100">Mulai ulang</button>
           </div>
@@ -1510,7 +1516,7 @@ export default function PackageBuilder() {
                   <div className="mt-4 rounded-2xl bg-indigo-50 p-4 text-sm text-indigo-900">
                     <p className="font-black">{item.subject_name || `Mapel ${subjectIndex + 1}`} · {item.schedules.length} pertemuan otomatis</p>
                     <p className="mt-1 text-xs font-medium leading-5 text-indigo-700">
-                      {item.schedules.length ? `${item.weekdays.map((day) => WEEKDAYS.find((option) => option.value === day)?.label).filter(Boolean).join(", ")} · ${new Date(item.schedules[0]).toLocaleDateString("id-ID", { dateStyle: "medium" })} sampai ${new Date(item.schedules[item.schedules.length - 1]).toLocaleDateString("id-ID", { dateStyle: "medium" })}. Jam tiap pertemuan dapat diubah di bawah.` : "Jadwal belum dipilih."}
+                      {item.schedules.length ? `${item.weekdays.map((day) => WEEKDAYS.find((option) => option.value === day)?.label).filter(Boolean).join(", ")} · ${formatWibDate(item.schedules[0], { dateStyle: "medium" })} sampai ${formatWibDate(item.schedules[item.schedules.length - 1], { dateStyle: "medium" })}. Jam tiap pertemuan dapat diubah di bawah.` : "Jadwal belum dipilih."}
                     </p>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-xs font-black">Lihat atau ubah tanggal dan jam tiap pertemuan</summary>

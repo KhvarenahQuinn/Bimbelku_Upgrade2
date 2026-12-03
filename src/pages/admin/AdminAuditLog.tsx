@@ -1,3 +1,4 @@
+import { formatWibDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -159,10 +160,7 @@ const technicalFields = new Set([
   "destination_account_number",
 ]);
 
-const dateTime = (value: string) => new Date(value).toLocaleString("id-ID", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+const dateTime = (value: string) => formatWibDateTime(value);
 
 export default function AdminAuditLog() {
   const [activeTab, setActiveTab] = useState<"financial" | "activity">("financial");

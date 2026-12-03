@@ -4,6 +4,7 @@ import { BookOpenCheck, CalendarCheck2, ChartNoAxesColumnIncreasing, CheckCircle
 import Reveal from "@/components/Reveal";
 import LandingAmbientOrbit from "@/components/LandingAmbientOrbit";
 import { useWebsiteContent } from "@/components/WebsiteContentProvider";
+import { formatWibDate } from "@/lib/date";
 import type { WebsiteTrustItem } from "@/lib/websiteContent";
 
 const icons: Record<string, ComponentType<{ className?: string; size?: number }>> = {
@@ -108,7 +109,7 @@ export default function TrustSection() {
 
 function TrustCard({ item, index, inView, animationsEnabled }: { item: WebsiteTrustItem; index: number; inView: boolean; animationsEnabled: boolean }) {
   const Icon = icons[item.icon_key || ""] || CheckCircle2;
-  const updated = item.source_updated_at ? new Intl.DateTimeFormat("id-ID", { month: "short", year: "numeric" }).format(new Date(item.source_updated_at)) : null;
+  const updated = item.source_updated_at ? formatWibDate(item.source_updated_at, { month: "short", year: "numeric" }) : null;
   const sourceLabel = item.source_type === "system" ? "Data sistem" : item.source_type === "manual" ? `Sumber terverifikasi${updated ? ` · ${updated}` : ""}` : "Komitmen layanan";
 
   return (

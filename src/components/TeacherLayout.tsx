@@ -2,6 +2,7 @@ import DashboardBrand from "@/components/DashboardBrand";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import ProfileQuickMenu from "@/components/ProfileQuickMenu";
+import { formatWibDateTime } from "@/lib/date";
 import { scheduleNonCriticalTask } from "@/lib/schedule";
 import { usePersistentSidebarScroll } from "@/hooks/usePersistentSidebarScroll";
 import { useDrawerFocusTrap } from "@/hooks/useDrawerFocusTrap";
@@ -237,14 +238,14 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
       >
         <div className="h-24 flex items-center px-8 border-b border-slate-50">
              <DashboardBrand className="mr-3 h-10 w-10" />
-             <div><h1 className="text-xl font-black text-slate-900 tracking-tight leading-none">BimbelKu</h1><span className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest bg-indigo-50 px-1.5 py-0.5 rounded mt-1 inline-block">Teacher</span></div>
+             <div><h1 className="text-xl font-black text-slate-900 tracking-tight leading-none">BimbelKu</h1><span className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest bg-indigo-50 px-1.5 py-0.5 rounded mt-1 inline-block">Tutor</span></div>
              <button type="button" aria-label="Tutup menu" className="xl:hidden ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition" onClick={() => setSidebarOpen(false)}><X size={20} /></button>
         </div>
 
         <nav ref={sidebarScrollRef} onScroll={handleSidebarScroll} className="flex-1 px-5 py-6 space-y-8 overflow-y-auto custom-scrollbar">
             <div>
                 <div className="px-4 mb-3 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest flex items-center gap-2"><span className="w-1.5 h-1.5 bg-indigo-400 rounded-full"></span> Dashboard</div>
-                <NavItem to="/guru" icon={LayoutDashboard} label="Overview" active={isActive('/guru', true)} attention={hasSidebarAttention("teacher", "/guru", attentionNotifications)} />
+                <NavItem to="/guru" icon={LayoutDashboard} label="Ringkasan" active={isActive('/guru', true)} attention={hasSidebarAttention("teacher", "/guru", attentionNotifications)} />
             </div>
             <div>
                 <div className="px-4 mb-3 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest flex items-center gap-2"><span className="w-1.5 h-1.5 bg-violet-400 rounded-full"></span> Akademik</div>
@@ -303,7 +304,7 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
                                 {notifications.length > 0 ? notifications.map((notif) => (
                                     <button type="button" key={notif.id} onClick={() => handleNotifClick(notif)} className={`flex w-full items-start gap-4 rounded-2xl p-4 text-left hover:bg-indigo-50/50 transition ${notif.is_read ? 'opacity-60 bg-white' : 'bg-indigo-50/30 border border-indigo-100'}`}>
                                         <div className={`w-2 h-2 mt-2 rounded-full shrink-0 ${notif.is_read ? 'bg-slate-300' : 'bg-indigo-500'}`}></div>
-                                        <div className="min-w-0 flex-1"><h4 className={`break-words text-sm ${notif.is_read ? 'font-medium text-slate-600' : 'font-bold text-slate-800'}`}>{notif.title}</h4><p className="mt-1 line-clamp-2 break-words text-xs leading-relaxed text-slate-500">{notif.message}</p><p className="text-[10px] text-slate-400 mt-2">{new Date(notif.created_at).toLocaleString('id-ID')}</p></div>
+                                        <div className="min-w-0 flex-1"><h4 className={`break-words text-sm ${notif.is_read ? 'font-medium text-slate-600' : 'font-bold text-slate-800'}`}>{notif.title}</h4><p className="mt-1 line-clamp-2 break-words text-xs leading-relaxed text-slate-500">{notif.message}</p><p className="text-[10px] text-slate-400 mt-2">{formatWibDateTime(notif.created_at)}</p></div>
                                     </button>
                                 )) : <div className="p-8 text-center text-slate-400 text-sm">Belum ada notifikasi.</div>}
                             </div>
@@ -355,7 +356,7 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
                         <div>
                             <h3 className="min-w-0 break-words text-xl font-black leading-tight text-slate-900 sm:text-2xl">{selectedNotif.title}</h3>
                             <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-slate-400 sm:text-xs sm:tracking-wider">
-                                <span>Dari Admin</span><span>•</span><span>{new Date(selectedNotif.created_at).toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short' })}</span>
+                                <span>Dari Admin</span><span>•</span><span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
                             </div>
                         </div>
                     </div>

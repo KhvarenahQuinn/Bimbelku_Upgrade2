@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { formatWibDateTime } from "@/lib/date";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -68,9 +69,8 @@ const STATUS_OPTIONS = [
   ["refunded", "Direfund"],
 ] as const;
 
-const dateTime = (value?: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "Jadwal belum tersedia";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { fallback: "Jadwal belum tersedia" });
 
 export default function ClassMonitoring() {
   const [rows, setRows] = useState<Row[]>([]);

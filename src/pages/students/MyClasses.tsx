@@ -1,3 +1,5 @@
+import { formatWibDateTime, formatWibTime } from "@/lib/date";
+import { formatDisputeStatusLabel, formatRefundStatusLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -209,19 +211,11 @@ const validDate = (value?: string | null): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-const dateTime = (value?: string | null) => {
-  const date = validDate(value);
-  return date
-    ? new Intl.DateTimeFormat("id-ID", { dateStyle: "full", timeStyle: "short" }).format(date)
-    : "Jadwal belum tersedia";
-};
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { dateStyle: "full", timeStyle: "short", fallback: "Jadwal belum tersedia" });
 
-const timeOnly = (value?: string | null) => {
-  const date = validDate(value);
-  return date
-    ? date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
-    : "--.--";
-};
+const timeOnly = (value?: string | null) =>
+  formatWibTime(value, { fallback: "--.--", withWib: false });
 
 const readClassRows = (payload: ClassListResponse): ClassItem[] | null => {
   if (Array.isArray(payload)) return payload;
@@ -925,8 +919,8 @@ export default function MyClasses() {
             {selected.can_report_teacher_absence && <Button variant="outline" className="rounded-xl border-rose-200 text-rose-700" onClick={() => setAbsenceReport(selected)}><ShieldAlert size={16} className="mr-2" />Tutor belum hadir setelah 15 menit</Button>}
             {selected.can_appeal_lapsed_session && <Button variant="outline" className="rounded-xl border-amber-200 text-amber-800" onClick={() => setAppeal(selected)}><MessageSquareWarning size={16} className="mr-2" />Kendala sesi / tidak terlaksana</Button>}
             {selected.completion_notes && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4"><div className="flex items-center gap-2 font-black text-emerald-900"><FileCheck2 size={18} />Hasil belajar dari tutor</div><div className="mt-3 flex flex-wrap gap-2"><span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-emerald-800">Durasi aktual {selected.actual_duration_minutes ?? "-"} menit</span>{selected.scheduled_duration_minutes ? <span className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-slate-600">Jadwal {selected.scheduled_duration_minutes} menit</span> : null}</div><p className="mt-3 text-sm leading-6 text-emerald-800">{selected.completion_notes}</p>{selected.objection_deadline && <p className="mt-2 text-xs font-bold text-emerald-700">Batas keputusan: {dateTime(selected.objection_deadline)}</p>}</div>}
-            {selected.dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800"><MessageSquareWarning className="shrink-0" /><div><p className="font-black">Keberatan {selected.dispute.status}</p><p className="mt-1 leading-6">{selected.dispute.reason}</p></div></div>}
-            {selected.refund && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800"><ShieldAlert className="shrink-0" /><div><p className="font-black">Refund {selected.refund.status} · {rupiah(selected.refund.amount)}</p><p className="mt-1">{selected.refund.reason}</p></div></div>}
+            {selected.dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800"><MessageSquareWarning className="shrink-0" /><div><p className="font-black">Keberatan · {formatDisputeStatusLabel(selected.dispute.status)}</p><p className="mt-1 leading-6">{selected.dispute.reason}</p></div></div>}
+            {selected.refund && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800"><ShieldAlert className="shrink-0" /><div><p className="font-black">Refund · {formatRefundStatusLabel(selected.refund.status)} · {rupiah(selected.refund.amount)}</p><p className="mt-1">{selected.refund.reason}</p></div></div>}
             {(selected.can_approve || selected.can_dispute) && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4"><div className="flex gap-3 text-sm text-amber-900"><AlertCircle className="shrink-0" /><p>Cek singkat hasil belajar dan durasi sesi. Pilih Sesi Sesuai jika semuanya wajar, atau Ada masalah jika ada hal yang perlu diperiksa admin.</p></div><div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">{selected.can_dispute && <Button variant="outline" className="rounded-xl border-rose-200 text-rose-700" onClick={() => setDispute(selected)}>Ada masalah</Button>}{selected.can_approve && <Button className="rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => approve(selected)} disabled={processing === selected.id}><CheckCircle2 size={16} className="mr-2" />Sesi Sesuai</Button>}</div></div>}
           </>}
         </DialogContent>

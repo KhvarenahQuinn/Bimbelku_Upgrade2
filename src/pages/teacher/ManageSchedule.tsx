@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDate, toJakartaDateInput } from "@/lib/date";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -46,7 +47,7 @@ interface AvailabilityException {
 
 const DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
-const localToday = () => { const now = new Date(); return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
+const localToday = () => toJakartaDateInput();
 const defaultSchedules: ScheduleItem[] = DAYS.map((day) => ({ day, is_active: false, ranges: [] }));
 
 const rangeIsValid = (range: TimeRange) => /^(?:[01]\d|2[0-3]):00$/.test(range.start_time)
@@ -289,7 +290,7 @@ export default function ManageSchedule() {
           </div>
           {exceptionDateRangeError(exceptionForm.start_date, exceptionForm.end_date) && <p id="exception-date-range-error" role="alert" className="mt-2 text-sm font-medium text-rose-700">{exceptionDateRangeError(exceptionForm.start_date, exceptionForm.end_date)}</p>}
           <div className="mt-4 space-y-2">
-            {exceptions.length ? exceptions.map((item) => <div key={item.id} className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="font-black text-slate-900">{new Date(`${item.start_date}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" })}{item.end_date !== item.start_date ? ` – ${new Date(`${item.end_date}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" })}` : ""}</p><p className="mt-1 text-xs text-slate-500">{item.reason || "Tidak tersedia"}</p></div><button type="button" onClick={() => void deleteException(item.id)} className="grid min-h-11 place-items-center rounded-xl bg-rose-50 px-4 text-rose-600 hover:bg-rose-100 sm:w-11 sm:px-0" aria-label="Hapus tanggal tidak tersedia"><Trash2 size={17} /></button></div>) : <p className="rounded-2xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">Belum ada tanggal khusus yang diblokir.</p>}
+            {exceptions.length ? exceptions.map((item) => <div key={item.id} className="flex flex-col gap-3 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="font-black text-slate-900">{formatWibDate(item.start_date, { dateStyle: "long" })}{item.end_date !== item.start_date ? ` – ${formatWibDate(item.end_date, { dateStyle: "long" })}` : ""}</p><p className="mt-1 text-xs text-slate-500">{item.reason || "Tidak tersedia"}</p></div><button type="button" onClick={() => void deleteException(item.id)} className="grid min-h-11 place-items-center rounded-xl bg-rose-50 px-4 text-rose-600 hover:bg-rose-100 sm:w-11 sm:px-0" aria-label="Hapus tanggal tidak tersedia"><Trash2 size={17} /></button></div>) : <p className="rounded-2xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">Belum ada tanggal khusus yang diblokir.</p>}
           </div>
         </section>
       </div>

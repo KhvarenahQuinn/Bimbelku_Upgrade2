@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react";
 import http, { getApiError } from "@/lib/http";
+import { formatWibDateTime } from "@/lib/date";
+import { formatAdminModuleLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 
 type ActivityItem = {
@@ -22,7 +24,7 @@ type ActivityResponse = {
 };
 type Filters = { search: string; actor_id: string; module: string; outcome: string; date_from: string; date_to: string };
 const emptyFilters: Filters = { search: "", actor_id: "", module: "", outcome: "", date_from: "", date_to: "" };
-const dateTime = (value: string) => new Date(value).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+const dateTime = (value: string) => formatWibDateTime(value);
 
 export default function AdminActivityLogPanel() {
   const [filters, setFilters] = useState<Filters>(emptyFilters);
@@ -91,6 +93,5 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 function moduleLabel(module: string) {
-  const labels: Record<string, string> = { admins: "Admin & akses", auth: "Autentikasi", pricing: "Tarif & harga", tutors: "Tutor", users: "Pengguna" };
-  return labels[module] || module;
+  return formatAdminModuleLabel(module);
 }

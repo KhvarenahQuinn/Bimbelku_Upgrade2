@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
-import { dateInputValue } from "@/lib/date";
+import { dateInputValue, formatWibDate, formatWibDateTime, formatWibTimeRange } from "@/lib/date";
 
 type Subject = { id: number; name: string; education_levels: string[]; grades: string[] };
 type Chapter = { id: number; curriculum_subject_id: number; subject_name: string; education_level: string; grade: string; title: string };
@@ -28,8 +28,10 @@ const minimumStart = (closingMinutes = 60) => {
 };
 const timeInputValue = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:00`;
 const money = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value);
-const dateTime = (value: string) => new Date(value).toLocaleString("id-ID", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const fullDateTime = (value: Date) => value.toLocaleString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const dateTime = (value: string) =>
+  formatWibDateTime(value, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fullDateTime = (value: Date) =>
+  formatWibDateTime(value, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const WEEKDAYS = [
   { value: 1, label: "Senin", short: "Sen" },
   { value: 2, label: "Selasa", short: "Sel" },
@@ -469,7 +471,7 @@ function ScheduleReviewModal({
         <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black text-slate-900">Urutan sesi</p><p className="mt-1 text-[11px] text-slate-500">Tanggal ini mengikuti perhitungan yang dikirim ke backend.</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${recurring ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{recurring ? "Berulang mingguan" : "Sekali dibuat"}</span></div>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">{sessions.map((session, index) => {
           const endsAt = new Date(session.getTime() + durationMinutes * 60_000);
-          return <div key={`${session.toISOString()}-${index}`} className="flex gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-xs font-black text-white">{index + 1}</span><div><p className="text-xs font-black text-slate-800">{session.toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</p><p className="mt-1 text-[11px] text-slate-500">{session.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}–{endsAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</p></div></div>;
+          return <div key={`${session.toISOString()}-${index}`} className="flex gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-xs font-black text-white">{index + 1}</span><div><p className="text-xs font-black text-slate-800">{formatWibDate(session, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</p><p className="mt-1 text-[11px] text-slate-500">{formatWibTimeRange(session, endsAt)}</p></div></div>;
         })}</div>
       </div>
 

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import StudentLayout from "@/components/StudentLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import { notify } from "@/lib/notify";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
@@ -47,9 +48,8 @@ const statusTone = (status: string) => status === "completed"
   ? "border-slate-200 bg-white text-slate-600"
   : "border-emerald-100 bg-emerald-50 text-emerald-700";
 
-const dateTime = (value?: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "Jadwal belum tersedia";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { fallback: "Jadwal belum tersedia" });
 
 export default function LearningProgress() {
   const [packages, setPackages] = useState<StudentPackageProgress[]>([]);

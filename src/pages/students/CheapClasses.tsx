@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowRight, BarChart3, BookOpen, CalendarDays, CheckCircle2, Clock3, CreditCard, Loader2, Users } from "lucide-react";
 import StudentLayout from "@/components/StudentLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
@@ -57,7 +58,8 @@ type CheapClass = {
 };
 
 const money = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value);
-const dateTime = (value: string) => new Date(value).toLocaleString("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+const dateTime = (value: string) =>
+  formatWibDateTime(value, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 const stateLabel: Record<string, string> = {
   waiting_teacher: "Tutor pengganti sedang dicari",

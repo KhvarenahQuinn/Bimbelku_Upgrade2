@@ -18,6 +18,7 @@ import {
 import LearningSessionHub from "@/components/LearningSessionHub";
 import TeacherLayout from "@/components/TeacherLayout";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 
@@ -82,9 +83,8 @@ type TeacherProgressData = {
 
 type Tab = "material" | "history";
 
-const dateTime = (value?: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
-  : "Jadwal belum tersedia";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { fallback: "Jadwal belum tersedia" });
 
 const statusLabel = (status?: string | null, needsReview = false) => {
   if (status === "completed" && needsReview) return "Selesai · perlu diulang";

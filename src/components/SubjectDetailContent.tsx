@@ -1,4 +1,5 @@
 import { BookOpenText, CheckCircle2, Clock3, Compass, GraduationCap, ShieldCheck, Sparkles, UserRound } from "lucide-react";
+import { formatWibDate } from "@/lib/date";
 
 export type SubjectPage = {
   hero_intro?: string | null;
@@ -140,7 +141,7 @@ export default function SubjectDetailContent({ name, content, testimonials, tuto
       <div className="mx-auto max-w-[900px] px-5 sm:px-8">
         <p className="text-xs font-extrabold uppercase tracking-[.18em] text-teal-700">Jawaban sebelum memesan</p><h2 className="mt-2 text-3xl font-extrabold text-[#14213D]">Pertanyaan tentang Les {name}</h2>
         <div className="mt-6 space-y-2">{content?.faqs?.map((item, index) => <details key={`${item.question}-${index}`} className="group rounded-2xl border border-stone-200 bg-white p-5 open:border-orange-300"><summary className="cursor-pointer list-none pr-6 font-bold text-[#14213D]">{item.question}</summary><p className="mt-3 text-sm leading-6 text-slate-700">{item.answer}</p></details>)}</div>
-        {(content?.source_note || content?.reviewed_at) && <div className="mt-8 flex gap-3 rounded-2xl border border-stone-200 bg-white p-4 text-xs leading-5 text-slate-500"><Clock3 size={17} className="mt-0.5 shrink-0" /><p>{content?.source_note}{content?.reviewed_at ? ` Ditinjau ${new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(new Date(content.reviewed_at))}.` : ""}</p></div>}
+        {(content?.source_note || content?.reviewed_at) && <div className="mt-8 flex gap-3 rounded-2xl border border-stone-200 bg-white p-4 text-xs leading-5 text-slate-500"><Clock3 size={17} className="mt-0.5 shrink-0" /><p>{content?.source_note}{content?.reviewed_at ? ` Ditinjau ${formatWibDate(content.reviewed_at, { dateStyle: "long" })}.` : ""}</p></div>}
       </div>
     </section>}
   </>;

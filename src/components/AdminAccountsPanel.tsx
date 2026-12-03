@@ -264,8 +264,8 @@ export default function AdminAccountsPanel() {
 function AdminPermissionSelector({ groups, preset, permissions, onPresetChange, onPermissionsChange }: { groups: PermissionGroup[]; preset: AdminRolePreset; permissions: string[]; onPresetChange: (preset: AdminRolePreset) => void; onPermissionsChange: (permissions: string[]) => void }) {
   const togglePermission = (code: string, checked: boolean) => onPermissionsChange(checked ? [...new Set([...permissions, code])] : permissions.filter((permission) => permission !== code));
   return <fieldset className="space-y-3 rounded-2xl border border-slate-200 p-4">
-    <legend className="px-1 text-sm font-black text-slate-900">Admin Role Presets</legend>
-    <label className="block text-xs font-bold text-slate-600">Preset akses<select value={preset} onChange={(event) => onPresetChange(event.target.value as AdminRolePreset)} className="form-field mt-1 min-h-11">{ADMIN_ROLE_PRESET_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+    <legend className="px-1 text-sm font-black text-slate-900">Preset Peran Admin</legend>
+    <label className="block text-xs font-bold text-slate-600">Preset akses<select value={preset} onChange={(event) => onPresetChange(event.target.value as AdminRolePreset)} className="form-field mt-1 min-h-11">{ADMIN_ROLE_PRESET_OPTIONS.map((option) => <option key={option} value={option}>{option === "Custom" ? "Kustom" : option}</option>)}</select></label>
     <p className="text-xs leading-5 text-slate-500">Preset mengisi izin awal. Centang atau hapus izin di bawah untuk penyesuaian; peran akun tetap <code>admin</code>.</p>
     {groups.map((group) => <section key={group.key} className="rounded-xl bg-slate-50 p-3">
       <h3 className="text-xs font-black uppercase tracking-wide text-slate-700">{group.label}</h3>
@@ -274,7 +274,7 @@ function AdminPermissionSelector({ groups, preset, permissions, onPresetChange, 
         <span><span className="block font-bold text-slate-800">{permission.label}</span><span className="mt-0.5 block text-xs leading-5 text-slate-500">{permission.description}</span></span>
       </label>)}</div>
     </section>)}
-    <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-900" role="status">Ringkasan: {permissions.length} dari {groups.reduce((count, group) => count + group.permissions.length, 0)} izin aktif{preset !== "Custom" ? ` · ${preset}` : " · Custom"}</p>
+    <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-900" role="status">Ringkasan: {permissions.length} dari {groups.reduce((count, group) => count + group.permissions.length, 0)} izin aktif{preset !== "Custom" ? ` · ${preset}` : " · Kustom"}</p>
   </fieldset>;
 }
 

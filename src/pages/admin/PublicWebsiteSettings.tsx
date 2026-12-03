@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import AdminLayout from "@/components/AdminLayout";
 import { ADMIN_PERMISSIONS, canAdmin, readStoredAdmin } from "@/lib/adminPermissions";
 import http, { clearApiCache, getCached } from "@/lib/http";
+import { formatWibDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { sanitizePhoneInput } from "@/lib/validation";
 
@@ -422,7 +423,7 @@ export default function PublicWebsiteSettings() {
     <AdminLayout title="Website Publik" subtitle="Fondasi identitas, navigasi, konsultasi, dan bukti yang tampil kepada pengunjung.">
       <form onSubmit={save} className="mx-auto max-w-6xl space-y-6 pb-24">
         <header className="rounded-3xl border border-stone-200 bg-[#FFFBF7] p-6 sm:p-8">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-orange-700">Warm, Clear, Trusted</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-orange-700">Hangat, Jelas, Tepercaya</p>
           <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h1 className="text-3xl font-extrabold text-[#14213D]">Fondasi website publik</h1>
@@ -541,7 +542,7 @@ export default function PublicWebsiteSettings() {
             {testimonials.map((item, index) => {
               const selected = testimonialFiles[item.client_key] || {};
               return <article key={item.client_key} className="rounded-2xl border border-stone-200 p-4 sm:p-5">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-center gap-3">{item.photo_url ? <img src={item.photo_url} alt="" loading="lazy" decoding="async" className="h-16 w-16 rounded-2xl object-cover" /> : <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-stone-100 text-xs font-extrabold text-stone-400">FOTO</span>}<div><p className="font-extrabold text-[#14213D]">{item.display_name || `Testimoni baru ${index + 1}`}</p><p className="mt-1 text-xs font-semibold text-slate-500">{item.is_visible ? "Siap tampil setelah semua syarat terpenuhi" : "Draft / tidak tampil"}</p>{item.verified_at && <p className="mt-1 text-xs text-slate-500">Diperiksa {item.verified_by_name || "belum tercatat"} · {item.verified_at}</p>}</div></div><button type="button" onClick={() => removeTestimonial(index)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-rose-200 px-3 text-xs font-extrabold text-rose-700"><Trash2 size={15} /> Hapus</button></div>
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex min-w-0 items-center gap-3">{item.photo_url ? <img src={item.photo_url} alt="" loading="lazy" decoding="async" className="h-16 w-16 rounded-2xl object-cover" /> : <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-stone-100 text-xs font-extrabold text-stone-400">FOTO</span>}<div><p className="font-extrabold text-[#14213D]">{item.display_name || `Testimoni baru ${index + 1}`}</p><p className="mt-1 text-xs font-semibold text-slate-500">{item.is_visible ? "Siap tampil setelah semua syarat terpenuhi" : "Draft / tidak tampil"}</p>{item.verified_at && <p className="mt-1 text-xs text-slate-500">Diperiksa {item.verified_by_name || "belum tercatat"} · {formatWibDate(item.verified_at, { dateStyle: "medium" })}</p>}</div></div><button type="button" onClick={() => removeTestimonial(index)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-rose-200 px-3 text-xs font-extrabold text-rose-700"><Trash2 size={15} /> Hapus</button></div>
                 <div className="mt-5 grid gap-3 md:grid-cols-2">
                   <Field label="Nama publik"><input required value={item.display_name} onChange={(event) => updateTestimonial(index, { display_name: event.target.value })} maxLength={100} className="form-field" /></Field>
                   <Field label="Peran"><input value={nullable(item.audience_role)} onChange={(event) => updateTestimonial(index, { audience_role: event.target.value })} placeholder="Siswa kelas 12 / Orang tua murid" maxLength={120} className="form-field" /></Field>

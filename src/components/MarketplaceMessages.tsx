@@ -20,6 +20,7 @@ import { openProtectedFile } from "@/components/ProtectedImage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { JAKARTA_TIMEZONE, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { validateUpload } from "@/lib/validation";
 
@@ -74,11 +75,11 @@ type PendingMessage = {
 
 const formatDate = (value: unknown, options: Intl.DateTimeFormatOptions, fallback: string) => {
   if (typeof value !== "string" || !value.trim()) return fallback;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return fallback;
+  const date = parseJakartaDateTime(value);
+  if (!date) return fallback;
 
   try {
-    return new Intl.DateTimeFormat("id-ID", options).format(date);
+    return new Intl.DateTimeFormat("id-ID", { ...options, timeZone: JAKARTA_TIMEZONE }).format(date);
   } catch {
     return fallback;
   }

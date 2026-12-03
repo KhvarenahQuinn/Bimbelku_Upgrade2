@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatStatusLabel } from "@/lib/statusLabels";
 import http, { API_BASE_URL, getApiError } from "@/lib/http";
 import { useCallback, useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
@@ -249,8 +250,8 @@ export default function UserManagement() {
                     <div className="mt-1 flex min-w-0 items-start gap-2 break-all text-sm text-gray-500">
                        <Mail size={14} /> {selectedUser.email}
                     </div>
-                    <span className={`inline-block mt-2 px-2 py-0.5 rounded text-xs font-bold ${selectedUser.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                        Status: {selectedUser.status.toUpperCase()}
+                    <span className={`inline-block mt-2 px-2 py-0.5 rounded text-xs font-bold ${selectedUser.status === 'active' ? 'bg-green-100 text-green-700' : selectedUser.status === 'rejected' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+                        Status: {formatStatusLabel(selectedUser.status)}
                     </span>
                   </div>
                </div>
@@ -382,7 +383,7 @@ export default function UserManagement() {
                </div>
 
                <div className="pt-4 mt-4 border-t border-gray-100">
-                 <button type="button" onClick={() => { setUserDraft({ name: selectedUser.name || "", email: selectedUser.email || "", phone: selectedUser.phone || "", guardian_name: selectedUser.guardian?.name || "", guardian_phone: selectedUser.guardian?.phone || "", guardian_relationship: selectedUser.guardian?.relationship || "" }); setEditingUser(true); }} className="mb-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 font-bold text-white"><Pencil size={16} />Edit Data User</button>
+                 <button type="button" onClick={() => { setUserDraft({ name: selectedUser.name || "", email: selectedUser.email || "", phone: selectedUser.phone || "", guardian_name: selectedUser.guardian?.name || "", guardian_phone: selectedUser.guardian?.phone || "", guardian_relationship: selectedUser.guardian?.relationship || "" }); setEditingUser(true); }} className="mb-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 font-bold text-white"><Pencil size={16} />Edit Data Pengguna</button>
                  <button type="button" onClick={() => setModalOpen(false)} className="w-full py-3 bg-gray-100 text-gray-700 font-bold rounded-xl hover:bg-gray-200 transition-colors">Tutup</button>
                </div>
                </>}

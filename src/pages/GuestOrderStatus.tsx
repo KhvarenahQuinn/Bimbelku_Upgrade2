@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import { notify } from "@/lib/notify";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 
 type Status = {
@@ -103,7 +104,7 @@ export default function GuestOrderStatus() {
     {loading ? <div className="grid min-h-[50vh] place-items-center"><div className="inline-flex items-center gap-2 font-bold text-slate-600"><Loader2 className="animate-spin" />Memuat pesanan…</div></div> : error && !status ? <EmptyState title="Pesanan belum dapat dilanjutkan" text={error} /> : expired ? <EmptyState title="Waktu penyimpanan pesanan habis" text="Draf disimpan selama satu jam agar harga dan jadwal tidak tertahan tanpa kepastian. Belum ada tagihan atau pencarian tutor yang dibuat." /> : status && <section className="overflow-hidden rounded-[2rem] border border-stone-200 bg-white shadow-xl shadow-stone-200/60">
       <div className="grid gap-8 bg-[#14213D] p-7 text-white sm:p-10 lg:grid-cols-[1fr_280px] lg:items-center">
         <div><CheckCircle2 className="text-emerald-300" size={38} /><p className="mt-5 text-xs font-black uppercase tracking-[.16em] text-orange-300">Pesanan berhasil disimpan</p><h1 className="mt-2 max-w-2xl text-3xl font-black sm:text-4xl">Satu langkah lagi sebelum pembayaran.</h1><p className="mt-3 max-w-2xl leading-7 text-slate-200">Hubungkan email yang sama ke akun BimbelKu. Pembayaran dan pencarian tutor belum dimulai pada tahap ini.</p></div>
-        <div className="rounded-3xl border border-white/10 bg-white/10 p-5"><p className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-orange-200"><Clock3 size={16} />Sisa waktu draf</p><p className="mt-3 font-mono text-3xl font-black tracking-wider">{timeLabel}</p><p className="mt-2 text-xs leading-5 text-slate-300">Sampai {new Date(status.expires_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}</p></div>
+        <div className="rounded-3xl border border-white/10 bg-white/10 p-5"><p className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-orange-200"><Clock3 size={16} />Sisa waktu draf</p><p className="mt-3 font-mono text-3xl font-black tracking-wider">{timeLabel}</p><p className="mt-2 text-xs leading-5 text-slate-300">Sampai {formatWibDateTime(status.expires_at)}</p></div>
       </div>
 
       <div className="grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_320px]">

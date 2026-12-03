@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDate } from "@/lib/date";
 import { API_BASE_URL } from "@/lib/http";
 import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
@@ -228,7 +229,7 @@ export default function AdminNotes() {
 
                             <div className="mt-4 flex items-center justify-between border-t border-black/5 pt-4 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                                 <span className="text-[10px] text-slate-400 font-medium">
-                                    {new Date(note.updated_at).toLocaleDateString('id-ID', {day:'numeric', month:'short'})}
+                                    {formatWibDate(note.updated_at, { day: "numeric", month: "short" })}
                                 </span>
                                 <button 
                                     type="button"

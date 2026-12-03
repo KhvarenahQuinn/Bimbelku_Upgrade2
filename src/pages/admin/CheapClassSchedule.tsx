@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import http, { getApiError } from "@/lib/http";
+import { formatWibDate, formatWibDateTime, formatWibTimeRange } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 
@@ -85,9 +86,11 @@ type Meta = { view: ViewMode; scope: ScheduleScope; sort: SortDirection; page: n
 
 const initialMeta: Meta = { view: "packages", scope: "active", sort: "asc", page: 1, per_page: 10, total: 0, last_page: 1 };
 const money = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value);
-const fullDate = (value: string) => new Date(value).toLocaleDateString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-const dateTime = (value: string) => new Date(value).toLocaleString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-const timeRange = (start: string, end: string) => `${new Date(start).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}–${new Date(end).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`;
+const fullDate = (value: string) =>
+  formatWibDate(value, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const dateTime = (value: string) =>
+  formatWibDateTime(value, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const timeRange = (start: string, end: string) => formatWibTimeRange(start, end);
 
 const statusText: Record<string, string> = {
   waiting_teacher: "Mencari tutor",

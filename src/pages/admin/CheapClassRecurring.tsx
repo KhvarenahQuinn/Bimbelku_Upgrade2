@@ -5,6 +5,7 @@ import AdminLayout from "@/components/AdminLayout";
 import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import http, { getApiError } from "@/lib/http";
+import { formatWibDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 
 type RecurringTemplate = {
@@ -43,9 +44,8 @@ const DAY_NAMES: Record<number, string> = {
   7: "Minggu",
 };
 
-const dateTime = (value?: string | null) => value
-  ? new Date(value).toLocaleString("id-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
-  : "—";
+const dateTime = (value?: string | null) =>
+  formatWibDateTime(value, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", fallback: "—" });
 const money = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const timeLabel = (value: string) => String(value || "").slice(0, 5).replace(":", ".");
 

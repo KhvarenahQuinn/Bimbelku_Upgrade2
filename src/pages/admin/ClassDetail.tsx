@@ -1,3 +1,5 @@
+import { formatWibTimeRange } from "@/lib/date";
+import { formatStatusLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -21,11 +23,11 @@ import {
 const rupiah = (value: number) =>
   new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 
-const dateTimeRange = (start: string, end: string) => {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  return `${startDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })} · ${startDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}–${endDate.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`;
-};
+const dateTimeRange = (start: string, end: string) =>
+  formatWibTimeRange(start, end, {
+    includeDate: true,
+    dateOptions: { day: "numeric", month: "short", year: "numeric" },
+  });
 
 export default function ClassDetail() {
   const { id } = useParams();
@@ -190,7 +192,7 @@ export default function ClassDetail() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-black text-slate-800">{student.name}</p>
                       <p className="mt-0.5 truncate text-[10px] font-medium text-slate-400">{student.email}</p>
-                      <p className="mt-1 text-[10px] font-black text-indigo-600">{student.status} · {student.order_status || "tanpa tagihan"}</p>
+                      <p className="mt-1 text-[10px] font-black text-indigo-600">{formatStatusLabel(student.status)} · {student.order_status ? formatStatusLabel(student.order_status) : "tanpa tagihan"}</p>
                     </div>
                     {student.phone && <a href={`https://wa.me/${String(student.phone).replace(/\D/g, "").replace(/^0/, "62")}`} target="_blank" rel="noreferrer" aria-label={`Hubungi ${student.name} melalui WhatsApp`} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-100"><Phone size={14} /></a>}
                   </div>
