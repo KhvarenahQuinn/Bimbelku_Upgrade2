@@ -64,6 +64,15 @@ export default function Navbar() {
   useDrawerFocusTrap(mobileOpen, mobileNavRef, mobileMenuButtonRef, () => setMobileOpen(false));
 
   useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -207,7 +216,7 @@ export default function Navbar() {
       {activeMenu === "guides" && <GuidesMenu close={closeMenus} />}
       {activeMenu === "about" && <AboutMenu consultationUrl={consultationUrl} close={closeMenus} />}
 
-      {mobileOpen && <MobileNavigation containerRef={mobileNavRef} user={user} dashboardLink={dashboardLink} consultationUrl={consultationUrl} programGroups={programGroups} close={closeMenus} />}
+      {mobileOpen && <MobileNavigation containerRef={mobileNavRef} user={user} dashboardLink={dashboardLink} consultationUrl={consultationUrl} programGroups={programGroups} close={closeMenus} onSearch={(query) => { closeMenus(); navigate(query ? `/program?q=${encodeURIComponent(query)}` : "/program"); }} />}
       <PublicWhatsappButton />
     </header>
   );
@@ -259,13 +268,13 @@ function CompactPanel({ width, children }: { width: number; children: ReactNode 
   return <div className="absolute top-full overflow-y-auto rounded-3xl border border-stone-200 bg-white shadow-2xl" style={{ left: "50%", width: `min(${width}px, calc(100vw - 48px))`, maxHeight: "calc(100dvh - 9rem)", transform: "translateX(-50%)" }}><div className="px-7 py-6">{children}</div></div>;
 }
 
-function MobileNavigation({ containerRef, user, dashboardLink, consultationUrl, programGroups, close }: { containerRef: RefObject<HTMLDivElement | null>; user: StoredUser | null; dashboardLink: string; consultationUrl: string | null; programGroups: ProgramGroup[]; close: () => void }) {
+function MobileNavigation({ containerRef, user, dashboardLink, consultationUrl, programGroups, close, onSearch }: { containerRef: RefObject<HTMLDivElement | null>; user: StoredUser | null; dashboardLink: string; consultationUrl: string | null; programGroups: ProgramGroup[]; close: () => void; onSearch: (query: string) => void }) {
   return <div ref={containerRef} id="mobile-navigation" tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigasi utama seluler" className="max-h-[calc(100dvh-7rem)] overflow-y-auto border-b border-stone-200 bg-white px-5 py-4 shadow-xl xl:hidden"><div className="mx-auto max-w-[1200px] space-y-2">
     <MobileGroup label="Kategori & program">{programGroups.length ? programGroups.map((group) => <MobileLink key={group.id} to={`/program?group=${encodeURIComponent(group.slug)}#g-${encodeURIComponent(group.slug)}`} close={close}>{group.name}</MobileLink>) : <><MobileLink to="/program?level=SD" close={close}>Program SD</MobileLink><MobileLink to="/program?level=SMP" close={close}>Program SMP</MobileLink><MobileLink to="/program?level=SMA" close={close}>Program SMA</MobileLink></>}<MobileLink to="/program" close={close}>Semua kategori & program</MobileLink></MobileGroup>
     <MobileGroup label="Cara Belajar"><MobileLink to="/cara-belajar" close={close}>Ringkasan cara belajar</MobileLink><MobileLink to="/cara-belajar/privat-tatap-muka" close={close}>Privat tatap muka</MobileLink><MobileLink to="/cara-belajar/privat-online" close={close}>Privat online</MobileLink><MobileLink to="/cara-belajar/kelas-bersama" close={close}>Kelas Bersama</MobileLink></MobileGroup>
     <MobileGroup label="Wawasan"><MobileLink to="/cara-belajar/panduan-memilih-program" close={close}>Panduan memilih program</MobileLink><MobileLink to="/cara-belajar/cara-pemesanan" close={close}>Cara pemesanan</MobileLink><MobileLink to="/cara-belajar/sistem-matching-tutor" close={close}>Sistem matching tutor</MobileLink><MobileLink to="/cara-belajar/pembayaran-dan-refund" close={close}>Pembayaran dan refund</MobileLink></MobileGroup>
     <MobileGroup label="Tentang"><MobileLink to="/why-us" close={close}>Tentang BimbelKu</MobileLink><MobileLink to="/tutor" close={close}>Kenali tutor</MobileLink><MobileLink to="/seleksi-tutor" close={close}>Seleksi tutor</MobileLink><MobileLink to="/area-layanan" close={close}>Area layanan</MobileLink></MobileGroup>
-    <form onSubmit={(event) => { event.preventDefault(); const input = new FormData(event.currentTarget).get("q")?.toString().trim(); window.location.assign(input ? `/program?q=${encodeURIComponent(input)}` : "/program"); }} className="flex gap-2 border-t border-stone-100 pt-4"><input name="q" placeholder="Cari program" className="h-11 min-w-0 flex-1 rounded-xl border border-stone-300 px-3 text-sm font-semibold" /><button className="grid h-11 w-11 place-items-center rounded-xl bg-[#14213D] text-white" aria-label="Cari"><Search size={17} /></button></form>
+    <form onSubmit={(event) => { event.preventDefault(); const input = new FormData(event.currentTarget).get("q")?.toString().trim() || ""; onSearch(input); }} className="flex gap-2 border-t border-stone-100 pt-4"><input name="q" aria-label="Cari program atau mapel" placeholder="Cari program" className="h-11 min-w-0 flex-1 rounded-xl border border-stone-300 px-3 text-sm font-semibold outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100" /><button type="submit" className="grid h-11 w-11 place-items-center rounded-xl bg-[#14213D] text-white" aria-label="Cari"><Search size={17} /></button></form>
     {consultationUrl && <a href={consultationUrl} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-green-50 text-sm font-extrabold text-green-800"><MessageCircle size={17} />WhatsApp</a>}
     <div className="border-t border-stone-100 pt-3">{user ? <Link to={dashboardLink} onClick={close} className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-extrabold text-[#14213D]"><LayoutDashboard size={18} />Dashboard {user.name ? `· ${user.name.split(" ")[0]}` : ""}</Link> : <Link to="/login" onClick={close} className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-extrabold text-[#14213D]"><User size={18} />Masuk ke akun</Link>}</div>
   </div></div>;

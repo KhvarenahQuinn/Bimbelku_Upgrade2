@@ -177,8 +177,9 @@ export default function HourlyRates() {
               <h2 className="text-xl font-black text-slate-900">Tambah tarif khusus</h2>
               <div className="mt-5 space-y-4">
                 <div>
-                  <Label className="mb-2 block font-bold">Mata pelajaran</Label>
+                  <Label htmlFor="hourly-rate-subject" className="mb-2 block font-bold">Mata pelajaran</Label>
                   <SubjectCombobox
+                    id="hourly-rate-subject"
                     options={subjectOptions}
                     value={form.subject_name}
                     educationLevel={form.education_level === "all" ? undefined : form.education_level}
@@ -189,8 +190,8 @@ export default function HourlyRates() {
                   />
                   <p className="mt-2 text-xs leading-5 text-slate-500">Ketik untuk memfilter. Jika belum ada, pilih tombol tambah yang muncul di daftar.</p>
                 </div>
-                <div><Label className="mb-2 block font-bold">Jenjang</Label><Select value={form.education_level} onValueChange={(value) => setForm((current) => ({ ...current, education_level: value }))}><SelectTrigger className="h-12 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Semua jenjang</SelectItem>{EDUCATION_LEVELS.map((level) => <SelectItem key={level} value={level}>{level}</SelectItem>)}</SelectContent></Select></div>
-                <div><Label className="mb-2 block font-bold">Mode</Label><Select value={form.learning_mode} onValueChange={(value) => setForm((current) => ({ ...current, learning_mode: value }))}><SelectTrigger className="h-12 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="online">Online</SelectItem><SelectItem value="offline">Offline</SelectItem></SelectContent></Select></div>
+                <div><Label htmlFor="hourly-rate-level" className="mb-2 block font-bold">Jenjang</Label><Select value={form.education_level} onValueChange={(value) => setForm((current) => ({ ...current, education_level: value }))}><SelectTrigger id="hourly-rate-level" className="h-12 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Semua jenjang</SelectItem>{EDUCATION_LEVELS.map((level) => <SelectItem key={level} value={level}>{level}</SelectItem>)}</SelectContent></Select></div>
+                <div><Label htmlFor="hourly-rate-mode" className="mb-2 block font-bold">Mode</Label><Select value={form.learning_mode} onValueChange={(value) => setForm((current) => ({ ...current, learning_mode: value }))}><SelectTrigger id="hourly-rate-mode" className="h-12 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="online">Online</SelectItem><SelectItem value="offline">Offline</SelectItem></SelectContent></Select></div>
                 <div><Label htmlFor="custom-hourly-rate" className="mb-2 block font-bold">Nominal per jam</Label><Input id="custom-hourly-rate" type="text" inputMode="numeric" min="1000" max={MAX_HOURLY_RATE} step="1000" aria-invalid={Boolean(customAmountError)} aria-describedby={customAmountError ? "custom-hourly-rate-error" : undefined} value={form.amount} onChange={(event) => { setForm((current) => ({ ...current, amount: sanitizeMoney(event.target.value) })); setFormError(""); }} className="h-12 rounded-xl" required />{customAmountError && <p id="custom-hourly-rate-error" role="alert" className="mt-1 text-sm font-semibold text-rose-700">{customAmountError}</p>}<p className="mt-1 text-xs text-slate-500">Rp1.000–Rp10.000.000 per jam.</p></div>
                 <Button type="submit" disabled={saving} className="h-12 w-full rounded-xl bg-slate-950 hover:bg-indigo-700 font-bold">{saving ? <Loader2 size={17} className="mr-2 animate-spin" /> : <Plus size={17} className="mr-2" />} Simpan tarif</Button>
               </div>

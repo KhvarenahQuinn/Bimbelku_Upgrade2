@@ -169,8 +169,10 @@ export function ResponsiveMultiSelect({
         </DialogHeader>
         <div className="border-b border-slate-100 p-4">
           <label className="relative block">
+            <span className="sr-only">Cari opsi</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
             <input
+              aria-label="Cari opsi"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm font-semibold outline-none focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"

@@ -6,6 +6,7 @@ import {
   Search, Send, X, MessageSquare, Loader2, RefreshCw,
 } from "lucide-react";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type NotificationRecipient = {
   id: number;
@@ -140,6 +141,7 @@ export default function SendMessage() {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20}/>
                 <input 
                     type="text" 
+                    aria-label="Cari nama atau email pengguna"
                     placeholder="Cari nama atau email..." 
                     className="w-full pl-12 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition"
                     value={search}
@@ -208,27 +210,38 @@ export default function SendMessage() {
         )}
 
         {/* MODAL KIRIM PESAN */}
-        {isModalOpen && selectedUser && (
-            <div className="fixed inset-0 z-[var(--layer-modal)] flex items-center justify-center p-3 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 sm:p-4">
-                <div className="bg-white w-full max-w-lg rounded-[2.5rem] shadow-2xl p-8 relative animate-in zoom-in-95 duration-200">
-                    <button onClick={() => setIsModalOpen(false)} className="absolute top-6 right-6 p-2 bg-slate-50 rounded-full hover:bg-slate-100 transition"><X size={20}/></button>
+        <Dialog open={Boolean(isModalOpen && selectedUser)} onOpenChange={(open) => { if (!open && !isSending) setIsModalOpen(false); }}>
+            {selectedUser && (
+                <DialogContent
+                    hideCloseButton
+                    className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-white p-6 shadow-2xl sm:rounded-[2.5rem] sm:p-8"
+                >
+                    <button
+                        type="button"
+                        aria-label="Tutup dialog kirim notifikasi"
+                        onClick={() => setIsModalOpen(false)}
+                        className="absolute top-6 right-6 inline-flex h-10 w-10 items-center justify-center bg-slate-50 rounded-full hover:bg-slate-100 transition"
+                    >
+                        <X size={20}/>
+                    </button>
                     
-                    <div className="mb-6">
+                    <DialogHeader className="mb-2 text-left">
                         <div className="w-14 h-14 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 mb-4 shadow-sm">
                             <MessageSquare size={28}/>
                         </div>
-                        <h3 className="text-2xl font-black text-slate-900">Kirim Notifikasi</h3>
-                        <p className="text-slate-500 text-sm mt-1">
+                        <DialogTitle className="text-2xl font-black text-slate-900">Kirim Notifikasi</DialogTitle>
+                        <DialogDescription className="text-slate-500 text-sm mt-1">
                             Pesan ini akan muncul di dashboard <span className="font-bold text-indigo-600">{selectedUser.name}</span>.
-                        </p>
-                    </div>
+                        </DialogDescription>
+                    </DialogHeader>
 
                     <div className="space-y-4">
                         <div>
-                            <label className="text-xs font-bold text-slate-400 uppercase ml-1">Judul Pesan</label>
+                            <label htmlFor="send-notif-title" className="text-xs font-bold text-slate-500 uppercase ml-1">Judul Pesan</label>
                             <input 
+                                id="send-notif-title"
                                 type="text" 
-                                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                className="form-field mt-1 bg-slate-50 font-bold text-slate-800"
                                 placeholder="Contoh: Pengingat Jadwal"
                                 value={messageTitle}
                                 onChange={(e) => setMessageTitle(e.target.value)}
@@ -236,9 +249,10 @@ export default function SendMessage() {
                             />
                         </div>
                         <div>
-                            <label className="text-xs font-bold text-slate-400 uppercase ml-1">Isi Pesan</label>
+                            <label htmlFor="send-notif-body" className="text-xs font-bold text-slate-500 uppercase ml-1">Isi Pesan</label>
                             <textarea 
-                                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-700 h-32 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                id="send-notif-body"
+                                className="form-textarea mt-1 bg-slate-50 font-medium text-slate-700 h-32 resize-none"
                                 placeholder="Tulis pesan Anda di sini..."
                                 value={messageBody}
                                 onChange={(e) => setMessageBody(e.target.value)}
@@ -247,9 +261,10 @@ export default function SendMessage() {
                         </div>
                     </div>
 
-                    <div className="mt-8 flex justify-end gap-3">
-                        <button onClick={() => setIsModalOpen(false)} className="px-6 py-3 rounded-xl font-bold text-slate-500 hover:bg-slate-50 transition">Batal</button>
+                    <div className="mt-6 flex justify-end gap-3">
+                        <button type="button" onClick={() => setIsModalOpen(false)} className="px-6 py-3 rounded-xl font-bold text-slate-500 hover:bg-slate-50 transition">Batal</button>
                         <button 
+                            type="button"
                             onClick={handleSend} 
                             disabled={isSending}
                             className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-lg shadow-indigo-200 transition-all active:scale-95 flex items-center gap-2"
@@ -258,9 +273,9 @@ export default function SendMessage() {
                             Kirim Sekarang
                         </button>
                     </div>
-                </div>
-            </div>
-        )}
+                </DialogContent>
+            )}
+        </Dialog>
 
       </div>
     </AdminLayout>

@@ -173,7 +173,7 @@ export default function CameraCapture({
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="overflow-hidden rounded-[2rem] p-0 sm:max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-[2rem] p-0 sm:max-w-xl">
           <div className="p-6 pb-4">
             <DialogHeader>
               <DialogTitle>{dialogTitle}</DialogTitle>

@@ -5,22 +5,23 @@ import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import axios from "axios";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { 
   Plus, Search, Pin, Trash2, X, Palette, Loader2, Save
 } from "lucide-react";
 
 // Pilihan Warna Pastel
 const COLORS = [
-  { id: 'white', bg: 'bg-white', border: 'border-slate-200' },
-  { id: 'red', bg: 'bg-rose-50', border: 'border-rose-100' },
-  { id: 'orange', bg: 'bg-orange-50', border: 'border-orange-100' },
-  { id: 'yellow', bg: 'bg-yellow-50', border: 'border-yellow-100' },
-  { id: 'green', bg: 'bg-emerald-50', border: 'border-emerald-100' },
-  { id: 'teal', bg: 'bg-teal-50', border: 'border-teal-100' },
-  { id: 'blue', bg: 'bg-blue-50', border: 'border-blue-100' },
-  { id: 'indigo', bg: 'bg-indigo-50', border: 'border-indigo-100' },
-  { id: 'purple', bg: 'bg-violet-50', border: 'border-violet-100' },
-  { id: 'pink', bg: 'bg-pink-50', border: 'border-pink-100' },
+  { id: 'white', label: 'Putih', bg: 'bg-white', border: 'border-slate-200' },
+  { id: 'red', label: 'Merah muda', bg: 'bg-rose-50', border: 'border-rose-100' },
+  { id: 'orange', label: 'Oranye', bg: 'bg-orange-50', border: 'border-orange-100' },
+  { id: 'yellow', label: 'Kuning', bg: 'bg-yellow-50', border: 'border-yellow-100' },
+  { id: 'green', label: 'Hijau', bg: 'bg-emerald-50', border: 'border-emerald-100' },
+  { id: 'teal', label: 'Teal', bg: 'bg-teal-50', border: 'border-teal-100' },
+  { id: 'blue', label: 'Biru', bg: 'bg-blue-50', border: 'border-blue-100' },
+  { id: 'indigo', label: 'Indigo', bg: 'bg-indigo-50', border: 'border-indigo-100' },
+  { id: 'purple', label: 'Ungu', bg: 'bg-violet-50', border: 'border-violet-100' },
+  { id: 'pink', label: 'Pink', bg: 'bg-pink-50', border: 'border-pink-100' },
 ];
 
 export default function AdminNotes() {
@@ -166,6 +167,7 @@ export default function AdminNotes() {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
                 <input 
                     type="text" 
+                    aria-label="Cari catatan"
                     placeholder="Cari catatan..." 
                     className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm transition"
                     value={search}
@@ -173,6 +175,7 @@ export default function AdminNotes() {
                 />
             </div>
             <button 
+                type="button"
                 onClick={() => openModal()}
                 className="w-full md:w-auto px-6 py-3 bg-slate-900 text-white rounded-xl font-bold hover:bg-slate-800 transition shadow-lg flex items-center justify-center gap-2"
             >
@@ -247,78 +250,86 @@ export default function AdminNotes() {
         )}
 
         {/* MODAL FORM */}
-        {isModalOpen && (
-            <div className="fixed inset-0 z-[var(--layer-modal)] flex items-center justify-center p-3 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 sm:p-4">
-                <div className={`w-full max-w-lg rounded-[2rem] shadow-2xl p-6 relative animate-in zoom-in-95 duration-200 transition-colors ${COLORS.find(c => c.id === color)?.bg || 'bg-white'}`}>
-                    
-                    {/* Toolbar Atas */}
-                    <div className="flex justify-between items-center mb-4">
-                        <div className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-                            {editingNote ? 'Edit Catatan' : 'Catatan Baru'}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <button 
-                                type="button"
-                                aria-label={isPinned ? "Lepas pin catatan" : "Pin catatan"}
-                                onClick={() => setIsPinned(!isPinned)}
-                                className={`p-2 rounded-full transition ${isPinned ? 'bg-slate-900 text-white' : 'bg-white/50 text-slate-400 hover:bg-white'}`}
-                                title="Pin Catatan"
-                            >
-                                <Pin size={18} className={isPinned ? 'fill-current' : ''}/>
-                            </button>
-                            <button type="button" aria-label="Tutup formulir catatan" onClick={() => setIsModalOpen(false)} className="p-2 bg-white/50 text-slate-500 rounded-full hover:bg-white transition">
-                                <X size={20}/>
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Inputs */}
-                    <div className="space-y-2">
-                        <input 
-                            type="text" 
-                            placeholder="Judul Catatan" 
-                            className="w-full bg-transparent text-xl font-bold text-slate-900 placeholder:text-slate-400 outline-none border-none p-0"
-                            value={title}
-                            onChange={(e) => setTitle(e.target.value)}
-                            autoFocus
-                        />
-                        <textarea 
-                            placeholder="Tulis sesuatu..." 
-                            className="w-full bg-transparent text-base text-slate-700 placeholder:text-slate-400 outline-none border-none p-0 resize-none min-h-[200px] leading-relaxed custom-scrollbar"
-                            value={content}
-                            onChange={(e) => setContent(e.target.value)}
-                        ></textarea>
-                    </div>
-
-                    {/* Footer: Color Picker & Save */}
-                    <div className="mt-6 pt-4 border-t border-black/5 flex flex-wrap items-center justify-between gap-4">
-                        
-                        {/* Color Picker */}
-                        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide">
-                            <Palette size={16} className="text-slate-400 mr-1"/>
-                            {COLORS.map((c) => (
-                                <button
-                                    key={c.id}
-                                    onClick={() => setColor(c.id)}
-                                    className={`w-6 h-6 rounded-full border-2 transition-all ${c.bg} ${color === c.id ? 'border-slate-900 scale-110 shadow-sm' : 'border-black/5 hover-scale-110'}`}
-                                    title={c.id}
-                                />
-                            ))}
-                        </div>
-
+        <Dialog open={isModalOpen} onOpenChange={(open) => { if (!open && !isSaving) setIsModalOpen(false); }}>
+            <DialogContent
+                hideCloseButton
+                className={`max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-[2rem] p-6 shadow-2xl transition-colors sm:rounded-[2rem] sm:p-6 ${COLORS.find(c => c.id === color)?.bg || 'bg-white'}`}
+            >
+                <DialogHeader className="flex flex-row items-center justify-between space-y-0 mb-2 text-left">
+                    <DialogTitle className="text-xs font-bold text-slate-500 uppercase tracking-widest">
+                        {editingNote ? 'Edit Catatan' : 'Catatan Baru'}
+                    </DialogTitle>
+                    <DialogDescription className="sr-only">
+                        Formulir untuk menulis, memberi warna, dan menyematkan catatan admin.
+                    </DialogDescription>
+                    <div className="flex items-center gap-2">
                         <button 
-                            onClick={handleSave} 
-                            disabled={isSaving}
-                            className="px-6 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800 transition shadow-md disabled:opacity-50 flex items-center gap-2"
+                            type="button"
+                            aria-label={isPinned ? "Lepas pin catatan" : "Pin catatan"}
+                            aria-pressed={isPinned}
+                            onClick={() => setIsPinned(!isPinned)}
+                            className={`inline-flex min-h-10 min-w-10 items-center justify-center rounded-full transition ${isPinned ? 'bg-slate-900 text-white' : 'bg-white/50 text-slate-500 hover:bg-white'}`}
+                            title="Pin Catatan"
                         >
-                            {isSaving && <Loader2 className="animate-spin" size={16}/>}
-                            Simpan
+                            <Pin size={18} className={isPinned ? 'fill-current' : ''}/>
+                        </button>
+                        <button type="button" aria-label="Tutup formulir catatan" onClick={() => setIsModalOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center bg-white/50 text-slate-600 rounded-full hover:bg-white transition">
+                            <X size={20}/>
                         </button>
                     </div>
+                </DialogHeader>
 
+                {/* Inputs */}
+                <div className="space-y-2">
+                    <input 
+                        type="text" 
+                        aria-label="Judul catatan"
+                        placeholder="Judul Catatan" 
+                        className="w-full bg-transparent text-xl font-bold text-slate-900 placeholder:text-slate-400 outline-none border-none p-0"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        autoFocus
+                    />
+                    <textarea 
+                        aria-label="Isi catatan"
+                        placeholder="Tulis sesuatu..." 
+                        className="w-full bg-transparent text-base text-slate-700 placeholder:text-slate-400 outline-none border-none p-0 resize-none min-h-[200px] leading-relaxed custom-scrollbar"
+                        value={content}
+                        onChange={(e) => setContent(e.target.value)}
+                    ></textarea>
                 </div>
-            </div>
-        )}
+
+                {/* Footer: Color Picker & Save */}
+                <div className="mt-4 pt-4 border-t border-black/5 flex flex-wrap items-center justify-between gap-4">
+                    
+                    {/* Color Picker */}
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Pilih warna catatan">
+                        <Palette size={16} className="text-slate-400 mr-1" aria-hidden="true" />
+                        {COLORS.map((c) => (
+                            <button
+                                key={c.id}
+                                type="button"
+                                aria-label={`Pilih warna ${c.label}`}
+                                aria-pressed={color === c.id}
+                                onClick={() => setColor(c.id)}
+                                className={`min-h-10 min-w-10 rounded-full border-2 transition-all ${c.bg} ${color === c.id ? 'border-slate-900 scale-105 shadow-sm' : 'border-black/10 hover:scale-105'}`}
+                                title={c.label}
+                            />
+                        ))}
+                    </div>
+
+                    <button 
+                        type="button"
+                        onClick={handleSave} 
+                        disabled={isSaving}
+                        className="px-6 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800 transition shadow-md disabled:opacity-50 flex items-center gap-2"
+                    >
+                        {isSaving && <Loader2 className="animate-spin" size={16}/>}
+                        Simpan
+                    </button>
+                </div>
+            </DialogContent>
+        </Dialog>
 
       </div>
     </AdminLayout>

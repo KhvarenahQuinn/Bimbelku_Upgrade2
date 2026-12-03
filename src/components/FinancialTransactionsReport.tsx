@@ -336,23 +336,25 @@ export default function FinancialTransactionsReport() {
         className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"
       >
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="xl:col-span-2">
-            <span className="text-xs font-black text-slate-600">Cari transaksi, Invoice, atau UUID</span>
+          <div className="xl:col-span-2">
+            <label htmlFor="finance-filter-search" className="text-xs font-black text-slate-600">Cari transaksi, Invoice, atau UUID</label>
             <div className="relative mt-1">
-              <Search className="absolute left-3 top-3 text-slate-400" size={17} />
+              <Search className="absolute left-3 top-3.5 text-slate-400" size={17} />
               <input
+                id="finance-filter-search"
                 value={filters.q}
                 onChange={(event) => set("q", event.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-200 pl-10 pr-3 text-sm"
+                className="form-field h-11 pl-10 pr-3 text-sm"
                 placeholder="Cari transaksi, Invoice, UUID, atau ID Xendit…"
               />
             </div>
-          </label>
-          <Filter label="Jenis transaksi">
+          </div>
+          <Filter label="Jenis transaksi" htmlFor="finance-filter-event-type">
             <select
+              id="finance-filter-event-type"
               value={filters.event_type}
               onChange={(event) => set("event_type", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             >
               <option value="">Semua jenis</option>
               {data?.event_types.map((item) => (
@@ -362,11 +364,12 @@ export default function FinancialTransactionsReport() {
               ))}
             </select>
           </Filter>
-          <Filter label="Akun buku besar">
+          <Filter label="Akun buku besar" htmlFor="finance-filter-account-code">
             <select
+              id="finance-filter-account-code"
               value={filters.account_code}
               onChange={(event) => set("account_code", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             >
               <option value="">Semua akun</option>
               {data?.account_codes.map((item) => (
@@ -376,47 +379,52 @@ export default function FinancialTransactionsReport() {
               ))}
             </select>
           </Filter>
-          <Filter label="Dari tanggal">
+          <Filter label="Dari tanggal" htmlFor="finance-filter-date-from">
             <input
+              id="finance-filter-date-from"
               type="date"
               value={filters.date_from}
               onChange={(event) => set("date_from", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             />
           </Filter>
-          <Filter label="Sampai tanggal">
+          <Filter label="Sampai tanggal" htmlFor="finance-filter-date-to">
             <input
+              id="finance-filter-date-to"
               type="date"
               value={filters.date_to}
               onChange={(event) => set("date_to", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             />
           </Filter>
-          <Filter label="Nilai minimum">
+          <Filter label="Nilai minimum" htmlFor="finance-filter-min-amount">
             <input
+              id="finance-filter-min-amount"
               type="number"
               min="0"
               value={filters.min_amount}
               onChange={(event) => set("min_amount", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
               placeholder="Rp 0"
             />
           </Filter>
-          <Filter label="Nilai maksimum">
+          <Filter label="Nilai maksimum" htmlFor="finance-filter-max-amount">
             <input
+              id="finance-filter-max-amount"
               type="number"
               min="0"
               value={filters.max_amount}
               onChange={(event) => set("max_amount", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
               placeholder="Tanpa batas"
             />
           </Filter>
-          <Filter label="Urutan">
+          <Filter label="Urutan" htmlFor="finance-filter-sort">
             <select
+              id="finance-filter-sort"
               value={filters.sort}
               onChange={(event) => set("sort", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             >
               <option value="newest">Terbaru</option>
               <option value="oldest">Terlama</option>
@@ -424,11 +432,12 @@ export default function FinancialTransactionsReport() {
               <option value="amount_asc">Nilai terkecil</option>
             </select>
           </Filter>
-          <Filter label="Jumlah baris">
+          <Filter label="Jumlah baris" htmlFor="finance-filter-per-page">
             <select
+              id="finance-filter-per-page"
               value={filters.per_page}
               onChange={(event) => set("per_page", event.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800"
+              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
             >
               <option value="25">25 baris</option>
               <option value="50">50 baris</option>
@@ -634,11 +643,11 @@ function ExternalReference({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Filter({ label, children }: { label: string; children: React.ReactNode }) {
+function Filter({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
-    <label>
-      <span className="text-xs font-black text-slate-600">{label}</span>
+    <div>
+      <label htmlFor={htmlFor} className="text-xs font-black text-slate-600">{label}</label>
       <div className="mt-1">{children}</div>
-    </label>
+    </div>
   );
 }

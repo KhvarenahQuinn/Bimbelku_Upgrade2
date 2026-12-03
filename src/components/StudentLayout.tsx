@@ -2,6 +2,8 @@ import DashboardBrand from "@/components/DashboardBrand";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import ProfileQuickMenu from "@/components/ProfileQuickMenu";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useDrawerFocusTrap } from "@/hooks/useDrawerFocusTrap";
 import { formatWibDateTime } from "@/lib/date";
 import { scheduleNonCriticalTask } from "@/lib/schedule";
 import { usePersistentSidebarScroll } from "@/hooks/usePersistentSidebarScroll";
@@ -60,6 +62,8 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
   const [selectedNotif, setSelectedNotif] = useState<any>(null);
 
   const lastNotificationIdRef = useRef<number>(0);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const location = useLocation();
   const { sidebarScrollRef, handleSidebarScroll } = usePersistentSidebarScroll("student", location.pathname);
   const activeMenu = (() => {
@@ -80,6 +84,8 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
     setShowNotifDropdown(false);
   }, [location.pathname]);
 
+  useDrawerFocusTrap(sidebarOpen, drawerRef, menuButtonRef, () => setSidebarOpen(false));
+
   useEffect(() => {
     const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
     const syncBreakpoint = () => setIsDesktop(mediaQuery.matches);
@@ -89,13 +95,13 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
   }, []);
 
   useEffect(() => {
-    if (!selectedNotif) return;
+    if (!showNotifDropdown) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedNotif(null);
+      if (event.key === "Escape") setShowNotifDropdown(false);
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [selectedNotif]);
+  }, [showNotifDropdown]);
 
   // Profil untuk header disegarkan setelah pekerjaan kritis halaman selesai.
   // Nama/role tetap langsung tersedia dari localStorage sehingga tidak ada perubahan visual awal.
@@ -249,7 +255,15 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
       )}
 
       {/* --- SIDEBAR --- */}
-      <aside aria-label="Menu utama murid" className={`fixed xl:static inset-y-0 left-0 z-40 w-[min(18rem,88vw)] shrink-0 bg-white border-r border-slate-100 transform transition-transform duration-300 ease-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full xl:translate-x-0'} shadow-2xl xl:shadow-none flex flex-col`}>
+      <aside
+        id="student-mobile-navigation"
+        ref={drawerRef}
+        tabIndex={-1}
+        role={!isDesktop && sidebarOpen ? "dialog" : undefined}
+        aria-modal={!isDesktop && sidebarOpen ? true : undefined}
+        aria-label="Menu utama murid"
+        className={`fixed xl:static inset-y-0 left-0 z-40 w-[min(18rem,88vw)] shrink-0 bg-white border-r border-slate-100 transform transition-transform duration-300 ease-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full xl:translate-x-0'} shadow-2xl xl:shadow-none flex flex-col`}
+      >
         {/* LOGO AREA */}
         <div className="h-24 flex items-center px-8">
             <div className="flex items-center gap-3">
@@ -288,8 +302,8 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
         {/* HEADER */}
         <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between border-b border-slate-200/70 bg-white/95 px-3 backdrop-blur-xl transition-all sm:h-20 sm:px-6 xl:px-8">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-            <button type="button" aria-label="Buka menu" className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 shadow-sm transition hover:bg-slate-50 xl:hidden" onClick={() => setSidebarOpen(true)}>
-              <Menu size={20} />
+            <button ref={menuButtonRef} type="button" aria-label={sidebarOpen ? "Tutup menu" : "Buka menu"} aria-expanded={sidebarOpen} aria-controls="student-mobile-navigation" className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 shadow-sm transition hover:bg-slate-50 xl:hidden" onClick={() => setSidebarOpen((open) => !open)}>
+              {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
             <h1 className="truncate text-base font-black tracking-tight text-slate-800 sm:text-xl">{title}</h1>
           </div>
@@ -382,80 +396,73 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
         </Link>}
 
         {/* --- [FIXED] MODAL DETAIL NOTIFIKASI SISWA --- */}
-        {selectedNotif && (
-            <div role="dialog" aria-modal="true" aria-label="Detail notifikasi" className="fixed inset-0 z-[var(--layer-modal)] flex items-end justify-center bg-slate-900/60 p-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] backdrop-blur-sm animate-in fade-in duration-300 sm:items-center sm:p-4">
-                {/* [PERBAIKAN]
-                    1. flex flex-col: Agar children (header, content, footer) tertata vertikal
-                    2. max-h-[90dvh]: Batasi tinggi modal agar tidak melebihi layar
-                */}
-                <div className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl animate-in zoom-in-95 duration-300 sm:max-h-[90dvh] sm:rounded-[2.5rem]">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-blue-100/50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
+        <Dialog open={Boolean(selectedNotif)} onOpenChange={(open) => { if (!open) setSelectedNotif(null); }}>
+          {selectedNotif && (
+            <DialogContent
+              hideCloseButton
+              overlayClassName="bg-slate-900/60 backdrop-blur-sm"
+              className="flex max-h-[90dvh] w-full max-w-lg flex-col gap-0 overflow-hidden rounded-[2rem] bg-white p-0 shadow-2xl sm:max-h-[90dvh] sm:rounded-[2.5rem] sm:p-0"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-blue-100/50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
 
-                    {/* Header: Fixed */}
-                    <div className="relative z-10 shrink-0 bg-white p-5 pb-4 sm:p-8 sm:pb-4">
-                        <div className="flex justify-between items-start mb-6">
-                            <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 shadow-sm border border-blue-100">
-                                <MessageSquare size={28}/>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setSelectedNotif(null)}
-                                aria-label="Tutup notifikasi"
-                                className="grid h-10 w-10 shrink-0 place-items-center bg-slate-50 text-slate-500 rounded-full hover:bg-rose-50 hover:text-rose-500 transition"
-                            >
-                                <X size={20}/>
-                            </button>
-                        </div>
-
-                        <div>
-                            <h3 className="break-words text-xl font-black leading-tight text-slate-900 sm:text-2xl">{selectedNotif.title}</h3>
-                            <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 sm:text-xs">
-                                <span>Dari Admin</span>
-                                <span>•</span>
-                                <span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Content: Scrollable */}
-                    <div className="relative z-10 overflow-y-auto px-5 custom-scrollbar sm:px-8">
-                        <div className="whitespace-pre-wrap break-words rounded-3xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-600 sm:p-6">
-                            {selectedNotif.message}
-                        </div>
-                    </div>
-
-                    {/* Footer: Fixed */}
-                    <div className="relative z-10 shrink-0 bg-white p-5 pt-6 sm:p-8 sm:pt-6">
-                        <div className={`grid gap-2 ${selectedNotif.target_url?.startsWith("/") ? "sm:grid-cols-2" : ""}`}>
-                            <button
-                                type="button"
-                                onClick={() => setSelectedNotif(null)}
-                                className="w-full rounded-xl border border-slate-200 bg-white py-3 font-bold text-slate-700 transition hover:bg-slate-50"
-                            >
-                                Tutup Pesan
-                            </button>
-                            {selectedNotif.target_url?.startsWith("/") && (
-                                <Link
-                                    to={selectedNotif.target_url}
-                                    onClick={() => setSelectedNotif(null)}
-                                    className="flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-center font-bold text-white shadow-lg transition hover:bg-indigo-700"
-                                >
-                                    Buka {attentionTargetLabel("student", selectedNotif.target_url) || "halaman terkait"}
-                                </Link>
-                            )}
-                        </div>
-                    </div>
+              {/* Header: Fixed */}
+              <div className="relative z-10 shrink-0 bg-white p-5 pb-4 sm:p-8 sm:pb-4">
+                <div className="flex justify-between items-start mb-6">
+                  <div className="w-14 h-14 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 shadow-sm border border-blue-100">
+                    <MessageSquare size={28}/>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNotif(null)}
+                    aria-label="Tutup notifikasi"
+                    className="grid h-10 w-10 shrink-0 place-items-center bg-slate-50 text-slate-500 rounded-full hover:bg-rose-50 hover:text-rose-500 transition"
+                  >
+                    <X size={20}/>
+                  </button>
                 </div>
 
-                {/* Scrollbar Style */}
-                <style>{`
-                    .custom-scrollbar::-webkit-scrollbar { width: 6px; }
-                    .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-                    .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-                    .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-                `}</style>
-            </div>
-        )}
+                <div>
+                  <DialogTitle className="break-words text-xl font-black leading-tight text-slate-900 sm:text-2xl">{selectedNotif.title}</DialogTitle>
+                  <DialogDescription className="sr-only">Detail pesan notifikasi murid</DialogDescription>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 sm:text-xs">
+                    <span>Dari Admin</span>
+                    <span>•</span>
+                    <span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Content: Scrollable */}
+              <div className="relative z-10 overflow-y-auto px-5 custom-scrollbar sm:px-8">
+                <div className="whitespace-pre-wrap break-words rounded-3xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-600 sm:p-6">
+                  {selectedNotif.message}
+                </div>
+              </div>
+
+              {/* Footer: Fixed */}
+              <div className="relative z-10 shrink-0 bg-white p-5 pt-6 sm:p-8 sm:pt-6">
+                <div className={`grid gap-2 ${selectedNotif.target_url?.startsWith("/") ? "sm:grid-cols-2" : ""}`}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNotif(null)}
+                    className="w-full rounded-xl border border-slate-200 bg-white py-3 font-bold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Tutup Pesan
+                  </button>
+                  {selectedNotif.target_url?.startsWith("/") && (
+                    <Link
+                      to={selectedNotif.target_url}
+                      onClick={() => setSelectedNotif(null)}
+                      className="flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-center font-bold text-white shadow-lg transition hover:bg-indigo-700"
+                    >
+                      Buka {attentionTargetLabel("student", selectedNotif.target_url) || "halaman terkait"}
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </DialogContent>
+          )}
+        </Dialog>
 
       </main>
     </div>

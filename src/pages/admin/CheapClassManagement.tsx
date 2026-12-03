@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, CalendarRange, CheckCircle2, Clock3, Loader2, Plu
 import { Link } from "react-router-dom";
 import AdminLayout from "@/components/AdminLayout";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -379,7 +380,8 @@ export default function CheapClassManagement() {
       </div>
     </div>
 
-    {reviewOpen && <ScheduleReviewModal
+    <ScheduleReviewModal
+      open={reviewOpen}
       educationLevel={form.education_level}
       grade={form.grade}
       subjects={subjectsPreview}
@@ -397,11 +399,12 @@ export default function CheapClassManagement() {
       saving={saving}
       onBack={() => setReviewOpen(false)}
       onContinue={() => void createPackage()}
-    />}
+    />
   </AdminLayout>;
 }
 
 function ScheduleReviewModal({
+  open,
   educationLevel,
   grade,
   subjects,
@@ -420,6 +423,7 @@ function ScheduleReviewModal({
   onBack,
   onContinue,
 }: {
+  open: boolean;
   educationLevel: string;
   grade: string;
   subjects: { subject: string; chapter: string }[];
@@ -439,50 +443,57 @@ function ScheduleReviewModal({
   onContinue: () => void;
 }) {
   const selectedDays = WEEKDAYS.filter((day) => weekdays.includes(day.value)).map((day) => day.label).join(", ");
-  return <div className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-5">
-    <section role="dialog" aria-modal="true" aria-labelledby="cheap-class-review-title" className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl">
-    <div className="shrink-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-900 p-5 text-white sm:p-6">
-      <div className="flex items-start justify-between gap-4">
-        <div><p className="text-[10px] font-black uppercase tracking-[.2em] text-indigo-200">Langkah terakhir</p><h2 id="cheap-class-review-title" className="mt-2 text-xl font-black sm:text-2xl">Konfirmasi paket Kelas Bersama</h2><p className="mt-1 text-xs leading-5 text-indigo-100/75">Periksa seluruh data sebelum paket dan sesinya dibuat.</p></div>
-        <span className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-[10px] font-black text-indigo-100">Belum tersimpan</span>
-      </div>
-      <div className="mt-5 grid grid-cols-3 gap-2">
-        <PreviewMetric value={`${sessions.length || 0}`} label="Sesi" />
-        <PreviewMetric value={money(price)} label="Harga" />
-        <PreviewMetric value={`${minimumParticipants || 0}–${maximumParticipants || 0}`} label="Kuota" />
-      </div>
-    </div>
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen && !saving) onBack(); }}>
+      <DialogContent
+        hideCloseButton
+        onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}
+        onPointerDownOutside={(event) => { if (saving) event.preventDefault(); }}
+        className="flex max-h-[90dvh] w-full max-w-4xl flex-col gap-0 overflow-y-auto rounded-[2rem] bg-white p-0 shadow-2xl sm:max-h-[90dvh] sm:rounded-[2rem] sm:p-0"
+      >
+        <div className="shrink-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-900 p-5 text-white sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div><p className="text-[10px] font-black uppercase tracking-[.2em] text-indigo-200">Langkah terakhir</p><DialogTitle className="mt-2 text-xl font-black text-white sm:text-2xl">Konfirmasi paket Kelas Bersama</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-indigo-100/75">Periksa seluruh data sebelum paket dan sesinya dibuat.</DialogDescription></div>
+            <span className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-[10px] font-black text-indigo-100">Belum tersimpan</span>
+          </div>
+          <div className="mt-5 grid grid-cols-3 gap-2">
+            <PreviewMetric value={`${sessions.length || 0}`} label="Sesi" />
+            <PreviewMetric value={money(price)} label="Harga" />
+            <PreviewMetric value={`${minimumParticipants || 0}–${maximumParticipants || 0}`} label="Kuota" />
+          </div>
+        </div>
 
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
-      <div>
-        <div className="flex items-center gap-2 text-slate-900"><BookOpen size={17} className="text-indigo-600" /><p className="text-sm font-black">Materi</p></div>
-        <p className="mt-1 text-xs font-bold text-slate-500">{educationLevel || "Jenjang belum dipilih"} · {grade || "Kelas belum dipilih"}</p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">{subjects.map((item, index) => <div key={`${item.subject}-${index}`} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-black text-slate-800">{index + 1}. {item.subject}</p><p className="mt-1 text-[11px] leading-4 text-slate-500">{item.chapter}</p></div>)}</div>
-      </div>
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+          <div>
+            <div className="flex items-center gap-2 text-slate-900"><BookOpen size={17} className="text-indigo-600" /><p className="text-sm font-black">Materi</p></div>
+            <p className="mt-1 text-xs font-bold text-slate-500">{educationLevel || "Jenjang belum dipilih"} · {grade || "Kelas belum dipilih"}</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">{subjects.map((item, index) => <div key={`${item.subject}-${index}`} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-black text-slate-800">{index + 1}. {item.subject}</p><p className="mt-1 text-[11px] leading-4 text-slate-500">{item.chapter}</p></div>)}</div>
+          </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <PreviewInfo icon={<CalendarRange size={16} />} label="Pendaftaran dibuka" value={fullDateTime(registrationOpens)} />
-        <PreviewInfo icon={<Clock3 size={16} />} label="Pendaftaran ditutup" value={fullDateTime(registrationDeadline)} />
-        <PreviewInfo icon={<CalendarRange size={16} />} label="Pola hari" value={selectedDays || "Belum dipilih"} />
-        <PreviewInfo icon={<Clock3 size={16} />} label="Jam & pembayaran" value={`${sessionTime || "--:--"} · batas bayar ${paymentWindowMinutes || 0} menit`} />
-      </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <PreviewInfo icon={<CalendarRange size={16} />} label="Pendaftaran dibuka" value={fullDateTime(registrationOpens)} />
+            <PreviewInfo icon={<Clock3 size={16} />} label="Pendaftaran ditutup" value={fullDateTime(registrationDeadline)} />
+            <PreviewInfo icon={<CalendarRange size={16} />} label="Pola hari" value={selectedDays || "Belum dipilih"} />
+            <PreviewInfo icon={<Clock3 size={16} />} label="Jam & pembayaran" value={`${sessionTime || "--:--"} · batas bayar ${paymentWindowMinutes || 0} menit`} />
+          </div>
 
-      <div>
-        <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black text-slate-900">Urutan sesi</p><p className="mt-1 text-[11px] text-slate-500">Tanggal ini mengikuti perhitungan yang dikirim ke backend.</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${recurring ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{recurring ? "Berulang mingguan" : "Sekali dibuat"}</span></div>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">{sessions.map((session, index) => {
-          const endsAt = new Date(session.getTime() + durationMinutes * 60_000);
-          return <div key={`${session.toISOString()}-${index}`} className="flex gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-xs font-black text-white">{index + 1}</span><div><p className="text-xs font-black text-slate-800">{formatWibDate(session, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</p><p className="mt-1 text-[11px] text-slate-500">{formatWibTimeRange(session, endsAt)}</p></div></div>;
-        })}</div>
-      </div>
+          <div>
+            <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-black text-slate-900">Urutan sesi</p><p className="mt-1 text-[11px] text-slate-500">Tanggal ini mengikuti perhitungan yang dikirim ke backend.</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${recurring ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{recurring ? "Berulang mingguan" : "Sekali dibuat"}</span></div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">{sessions.map((session, index) => {
+              const endsAt = new Date(session.getTime() + durationMinutes * 60_000);
+              return <div key={`${session.toISOString()}-${index}`} className="flex gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-xs font-black text-white">{index + 1}</span><div><p className="text-xs font-black text-slate-800">{formatWibDate(session, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</p><p className="mt-1 text-[11px] text-slate-500">{formatWibTimeRange(session, endsAt)}</p></div></div>;
+            })}</div>
+          </div>
 
-      <div className="flex gap-3 rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-800"><CheckCircle2 className="mt-0.5 shrink-0" size={16} /><p className="font-bold">Data sudah memenuhi syarat pembuatan. Pilih Kembali untuk mengubah data atau Lanjutkan untuk membuat paket.</p></div>
-    </div>
-    <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-white p-4 sm:flex-row sm:justify-end sm:px-6">
-      <Button type="button" variant="outline" disabled={saving} onClick={onBack} className="h-11 rounded-xl px-6 font-black">Kembali</Button>
-      <Button type="button" disabled={saving} onClick={onContinue} className="h-11 rounded-xl bg-indigo-600 px-7 font-black hover:bg-indigo-700">{saving && <Loader2 className="mr-2 animate-spin" size={16} />}Lanjutkan</Button>
-    </div>
-    </section>
-  </div>;
+          <div className="flex gap-3 rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-800"><CheckCircle2 className="mt-0.5 shrink-0" size={16} /><p className="font-bold">Data sudah memenuhi syarat pembuatan. Pilih Kembali untuk mengubah data atau Lanjutkan untuk membuat paket.</p></div>
+        </div>
+        <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-white p-4 sm:flex-row sm:justify-end sm:px-6">
+          <Button type="button" variant="outline" disabled={saving} onClick={onBack} className="h-11 rounded-xl px-6 font-black">Kembali</Button>
+          <Button type="button" disabled={saving} onClick={onContinue} className="h-11 rounded-xl bg-indigo-600 px-7 font-black hover:bg-indigo-700">{saving && <Loader2 className="mr-2 animate-spin" size={16} />}Lanjutkan</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function PreviewMetric({ value, label }: { value: string; label: string }) { return <div className="rounded-xl bg-white/10 px-2 py-3 text-center backdrop-blur-sm"><p className="truncate text-sm font-black sm:text-base">{value}</p><p className="mt-1 text-[9px] font-bold uppercase tracking-wide text-indigo-200">{label}</p></div>; }

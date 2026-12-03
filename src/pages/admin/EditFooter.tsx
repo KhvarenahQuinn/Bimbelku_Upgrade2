@@ -311,20 +311,26 @@ export default function EditFooter() {
             <h2 className="flex items-center gap-2 font-black">
               <Globe size={20} /> Informasi Kontak
             </h2>
-            <label className="block text-sm font-bold">
-              Alamat
+            <div>
+              <label htmlFor="footer-address" className="block text-sm font-bold">
+                Alamat
+              </label>
               <textarea
+                id="footer-address"
                 value={form.footer_address}
                 onChange={(e) =>
                   setForm({ ...form, footer_address: e.target.value })
                 }
                 rows={4}
-                className="mt-1 w-full rounded-xl border p-3"
+                className="form-textarea mt-1"
               />
-            </label>
-            <label className="block text-sm font-bold">
-              Telepon
+            </div>
+            <div>
+              <label htmlFor="footer-phone" className="block text-sm font-bold">
+                Telepon
+              </label>
               <input
+                id="footer-phone"
                 value={form.footer_phone}
                 onChange={(e) =>
                   setForm({
@@ -332,20 +338,23 @@ export default function EditFooter() {
                     footer_phone: sanitizePhoneInput(e.target.value),
                   })
                 }
-                className="mt-1 w-full rounded-xl border p-3"
+                className="form-field mt-1"
               />
-            </label>
-            <label className="block text-sm font-bold">
-              Email
+            </div>
+            <div>
+              <label htmlFor="footer-email" className="block text-sm font-bold">
+                Email
+              </label>
               <input
+                id="footer-email"
                 type="email"
                 value={form.footer_email}
                 onChange={(e) =>
                   setForm({ ...form, footer_email: e.target.value })
                 }
-                className="mt-1 w-full rounded-xl border p-3"
+                className="form-field mt-1"
               />
-            </label>
+            </div>
             <button
               disabled={saving}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 font-bold text-white"
@@ -403,14 +412,16 @@ export default function EditFooter() {
                     {editingId === item.id && (
                       <div className="mt-3 min-w-0 space-y-2 overflow-hidden">
                         <input
+                          aria-label={`Nama platform ${item.name}`}
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
-                          className="w-full min-w-0 rounded-lg border p-2 text-sm"
+                          className="form-field min-w-0 text-sm"
                         />
                         <input
+                          aria-label={`Tautan platform ${item.name}`}
                           value={editLink}
                           onChange={(e) => setEditLink(e.target.value)}
-                          className="w-full min-w-0 rounded-lg border p-2 text-sm"
+                          className="form-field min-w-0 text-sm"
                         />
                         <IconPicker
                           value={editIcon}
@@ -438,16 +449,18 @@ export default function EditFooter() {
                       <button
                         type="button"
                         onClick={() => beginEdit(item)}
-                        className="rounded-lg border border-indigo-200 p-2 text-indigo-600"
-                        title="Edit"
+                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-indigo-200 p-2 text-indigo-600"
+                        title="Ubah"
+                        aria-label={`Ubah ${item.name}`}
                       >
                         <Pencil size={14} />
                       </button>
                       <button
                         type="button"
                         onClick={() => void toggleSocial(item)}
-                        className="rounded-lg border p-2"
-                        title="Tampilkan/sembunyikan"
+                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border p-2"
+                        title={item.is_active === false ? "Tampilkan di footer" : "Sembunyikan dari footer"}
+                        aria-label={item.is_active === false ? `Tampilkan ${item.name}` : `Sembunyikan ${item.name}`}
                       >
                         {item.is_active === false ? (
                           <Eye size={14} />
@@ -459,7 +472,9 @@ export default function EditFooter() {
                         type="button"
                         disabled={index === 0}
                         onClick={() => void moveSocial(index, -1)}
-                        className="rounded-lg border p-2 disabled:opacity-30"
+                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border p-2 disabled:opacity-30"
+                        title="Naikkan urutan"
+                        aria-label={`Naikkan urutan ${item.name}`}
                       >
                         <ArrowUp size={14} />
                       </button>
@@ -467,14 +482,18 @@ export default function EditFooter() {
                         type="button"
                         disabled={index === socials.length - 1}
                         onClick={() => void moveSocial(index, 1)}
-                        className="rounded-lg border p-2 disabled:opacity-30"
+                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border p-2 disabled:opacity-30"
+                        title="Turunkan urutan"
+                        aria-label={`Turunkan urutan ${item.name}`}
                       >
                         <ArrowDown size={14} />
                       </button>
                       <button
                         type="button"
                         onClick={() => void deleteSocial(item.id)}
-                        className="ml-auto rounded-lg border border-red-200 p-2 text-red-600"
+                        className="ml-auto inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-red-200 p-2 text-red-600"
+                        title="Hapus"
+                        aria-label={`Hapus ${item.name}`}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -489,16 +508,18 @@ export default function EditFooter() {
               </h2>
               <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
+                  aria-label="Nama platform sosial media"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Nama platform"
-                  className="min-w-0 w-full max-w-full rounded-xl bg-white/10 p-3 text-sm"
+                  className="min-h-11 min-w-0 w-full max-w-full rounded-xl border border-white/15 bg-white/10 p-3 text-sm text-white placeholder:text-slate-300 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                 />
                 <input
+                  aria-label="Tautan sosial media"
                   value={link}
                   onChange={(e) => setLink(e.target.value)}
                   placeholder="https://..."
-                  className="min-w-0 w-full max-w-full rounded-xl bg-white/10 p-3 text-sm"
+                  className="min-h-11 min-w-0 w-full max-w-full rounded-xl border border-white/15 bg-white/10 p-3 text-sm text-white placeholder:text-slate-300 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                 />
                 <div className="min-w-0 sm:col-span-2">
                   <IconPicker

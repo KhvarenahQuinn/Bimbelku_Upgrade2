@@ -91,8 +91,9 @@ export default function AdminRatings() {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18}/>
                 <input 
                     type="text" 
+                    aria-label="Cari ulasan berdasarkan nama atau komentar"
                     placeholder="Cari nama atau isi ulasan..." 
-                    className="w-full pl-12 pr-4 py-3 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 transition outline-none font-bold text-slate-700"
+                    className="w-full pl-12 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 transition outline-none font-bold text-slate-700"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                 />
@@ -108,7 +109,7 @@ export default function AdminRatings() {
                     <table className="w-full text-left">
                         <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 text-xs uppercase font-black tracking-wider">
                             <tr>
-                                <th className="p-6">Siswa (Reviewer)</th>
+                                <th className="p-6">Siswa (Pemberi Ulasan)</th>
                                 <th className="p-6">Tutor (Dinilai)</th>
                                 <th className="p-6">Rating & Ulasan</th>
                                 <th className="p-6 text-center">Aksi</th>
@@ -147,6 +148,8 @@ export default function AdminRatings() {
                                     </td>
                                     <td className="p-6 align-top text-center">
                                         <button 
+                                            type="button"
+                                            aria-label={`Hapus ulasan dari ${item.student_name}`}
                                             onClick={() => handleDelete(item.id)}
                                             disabled={isDeleting === item.id}
                                             className="p-3 bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white rounded-xl transition-all shadow-sm hover-shadow-md active:scale-95 disabled:opacity-50"

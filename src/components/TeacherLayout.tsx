@@ -2,6 +2,7 @@ import DashboardBrand from "@/components/DashboardBrand";
 import { lazy, Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import ProfileQuickMenu from "@/components/ProfileQuickMenu";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { formatWibDateTime } from "@/lib/date";
 import { scheduleNonCriticalTask } from "@/lib/schedule";
 import { usePersistentSidebarScroll } from "@/hooks/usePersistentSidebarScroll";
@@ -73,13 +74,13 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
   }, []);
 
   useEffect(() => {
-    if (!selectedNotif) return;
+    if (!showNotifDropdown) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedNotif(null);
+      if (event.key === "Escape") setShowNotifDropdown(false);
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [selectedNotif]);
+  }, [showNotifDropdown]);
 
   useEffect(() => {
     let disposed = false;
@@ -291,7 +292,7 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
 
              {/* DROPDOWN NOTIF */}
              <div className="relative">
-                 <button onClick={() => setShowNotifDropdown(!showNotifDropdown)} aria-label={`Notifikasi${unreadCount ? `, ${unreadCount} belum dibaca` : ""}`} aria-expanded={showNotifDropdown} className="relative p-2.5 rounded-full text-slate-400 hover:bg-white hover:text-indigo-600 hover-shadow-md transition-all duration-300 group">
+                 <button type="button" onClick={() => setShowNotifDropdown(!showNotifDropdown)} aria-label={`Notifikasi${unreadCount ? `, ${unreadCount} belum dibaca` : ""}`} aria-expanded={showNotifDropdown} className="relative p-2.5 rounded-full text-slate-400 hover:bg-white hover:text-indigo-600 hover-shadow-md transition-all duration-300 group">
                     <Bell size={20} />
                     {unreadCount > 0 && <span className="absolute top-2.5 right-3 w-2.5 h-2.5 bg-rose-500 rounded-full ring-2 ring-white animate-pulse"></span>}
                  </button>
@@ -335,54 +336,47 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
         )}
 
         {/* --- [FIXED] MODAL DETAIL NOTIFIKASI GURU --- */}
-        {selectedNotif && (
-            <div role="dialog" aria-modal="true" aria-label="Detail notifikasi" className="fixed inset-0 z-[var(--layer-modal)] flex items-end justify-center bg-slate-900/45 p-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] animate-in fade-in duration-300 sm:items-center sm:p-4">
-                {/* [PERBAIKAN] 
-                    1. flex flex-col: Agar children (header, content, footer) tertata vertikal
-                    2. max-h-[90dvh]: Batasi tinggi modal agar tidak melebihi layar
-                */}
-                <div className="relative flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-lg flex-col overflow-hidden rounded-[1.75rem] bg-white shadow-2xl animate-in slide-in-from-bottom-4 duration-300 sm:max-h-[90dvh] sm:rounded-[2.5rem] sm:zoom-in-95">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-100/50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
+        <Dialog open={Boolean(selectedNotif)} onOpenChange={(open) => { if (!open) setSelectedNotif(null); }}>
+          {selectedNotif && (
+            <DialogContent
+              hideCloseButton
+              overlayClassName="flex items-end justify-center bg-slate-900/45 sm:items-center"
+              className="flex max-h-[90dvh] w-full min-w-0 max-w-lg flex-col gap-0 overflow-hidden rounded-[1.75rem] bg-white p-0 shadow-2xl sm:max-h-[90dvh] sm:rounded-[2.5rem] sm:p-0"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-100/50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
 
-                    {/* Header: Fixed (Shrink-0) */}
-                    <div className="relative z-10 p-5 sm:p-8 pb-4 shrink-0 bg-white">
-                        <div className="flex justify-between items-start mb-6">
-                            <div className="w-14 h-14 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 shadow-sm border border-indigo-100">
-                                <MessageSquare size={28}/>
-                            </div>
-                            <button type="button" aria-label="Tutup notifikasi" onClick={() => setSelectedNotif(null)} className="grid h-10 w-10 shrink-0 place-items-center bg-slate-50 text-slate-400 rounded-full hover:bg-rose-50 hover:text-rose-500 transition"><X size={20}/></button>
-                        </div>
-
-                        <div>
-                            <h3 className="min-w-0 break-words text-xl font-black leading-tight text-slate-900 sm:text-2xl">{selectedNotif.title}</h3>
-                            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-slate-400 sm:text-xs sm:tracking-wider">
-                                <span>Dari Admin</span><span>•</span><span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Content: Scrollable (Overflow-y-auto) */}
-                    <div className="relative z-10 px-5 sm:px-8 overflow-y-auto custom-scrollbar">
-                        <div className="min-w-0 break-words rounded-2xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-600 whitespace-pre-wrap sm:rounded-3xl sm:p-6">
-                            {selectedNotif.message}
-                        </div>
-                    </div>
-
-                    {/* Footer: Fixed (Shrink-0) */}
-                    <div className="relative z-10 p-5 sm:p-8 pt-6 shrink-0 bg-white">
-                        <button onClick={() => setSelectedNotif(null)} className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all">Tutup Pesan</button>
-                    </div>
+              {/* Header: Fixed (Shrink-0) */}
+              <div className="relative z-10 p-5 sm:p-8 pb-4 shrink-0 bg-white">
+                <div className="flex justify-between items-start mb-6">
+                  <div className="w-14 h-14 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 shadow-sm border border-indigo-100">
+                    <MessageSquare size={28}/>
+                  </div>
+                  <button type="button" aria-label="Tutup notifikasi" onClick={() => setSelectedNotif(null)} className="grid h-10 w-10 shrink-0 place-items-center bg-slate-50 text-slate-400 rounded-full hover:bg-rose-50 hover:text-rose-500 transition"><X size={20}/></button>
                 </div>
 
-                {/* Scrollbar Style */}
-                <style>{`
-                    .custom-scrollbar::-webkit-scrollbar { width: 6px; }
-                    .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-                    .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-                    .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-                `}</style>
-            </div>
-        )}
+                <div>
+                  <DialogTitle className="min-w-0 break-words text-xl font-black leading-tight text-slate-900 sm:text-2xl">{selectedNotif.title}</DialogTitle>
+                  <DialogDescription className="sr-only">Detail pesan notifikasi tutor</DialogDescription>
+                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-slate-400 sm:text-xs sm:tracking-wider">
+                    <span>Dari Admin</span><span>•</span><span>{formatWibDateTime(selectedNotif.created_at, { dateStyle: "full", timeStyle: "short" })}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Content: Scrollable (Overflow-y-auto) */}
+              <div className="relative z-10 px-5 sm:px-8 overflow-y-auto custom-scrollbar">
+                <div className="min-w-0 break-words rounded-2xl border border-slate-100 bg-slate-50 p-4 text-sm leading-relaxed text-slate-600 whitespace-pre-wrap sm:rounded-3xl sm:p-6">
+                  {selectedNotif.message}
+                </div>
+              </div>
+
+              {/* Footer: Fixed (Shrink-0) */}
+              <div className="relative z-10 p-5 sm:p-8 pt-6 shrink-0 bg-white">
+                <button type="button" onClick={() => setSelectedNotif(null)} className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all">Tutup Pesan</button>
+              </div>
+            </DialogContent>
+          )}
+        </Dialog>
 
       </main>
     </div>

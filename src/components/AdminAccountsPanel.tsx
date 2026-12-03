@@ -3,6 +3,7 @@ import { Loader2, Plus, UserCog, X } from "lucide-react";
 
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import PasswordInput from "@/components/PasswordInput";
 import AdminAccountRow from "@/components/AdminAccountRow";
 import { isSuperAdmin, readStoredAdmin } from "@/lib/adminPermissions";
@@ -279,7 +280,21 @@ function AdminPermissionSelector({ groups, preset, permissions, onPresetChange, 
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return <div className="fixed inset-0 z-[var(--layer-modal)] grid place-items-center bg-slate-950/65 p-4"><section role="dialog" aria-modal="true" aria-label={title} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6"><div className="mb-5 flex items-start justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-wider text-orange-700">Kelola admin</p><h2 className="mt-1 text-xl font-black text-slate-900">{title}</h2></div><button type="button" onClick={onClose} aria-label="Tutup" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600"><X size={18} /></button></div>{children}</section></div>;
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent hideCloseButton className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+        <DialogHeader className="mb-3 flex flex-row items-start justify-between gap-3 space-y-0 text-left">
+          <div>
+            <p className="text-xs font-black uppercase tracking-wider text-orange-700">Kelola admin</p>
+            <DialogTitle className="mt-1 text-xl font-black text-slate-900">{title}</DialogTitle>
+            <DialogDescription className="sr-only">Formulir pengelolaan akun admin</DialogDescription>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Tutup" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600"><X size={18} /></button>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

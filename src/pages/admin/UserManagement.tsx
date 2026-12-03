@@ -230,13 +230,32 @@ export default function UserManagement() {
 
             <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6">
               {editingUser ? <div className="space-y-4">
-                <label className="block text-sm font-bold text-slate-700">Nama<input value={userDraft.name} onChange={(event) => setUserDraft((current) => ({ ...current, name: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label>
-                <label className="block text-sm font-bold text-slate-700">Email<input type="email" value={userDraft.email} onChange={(event) => setUserDraft((current) => ({ ...current, email: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3" /><span className="mt-1 block text-xs font-normal text-slate-500">Email baru harus mengikuti allowlist registrasi dan perlu diverifikasi ulang.</span></label>
-                <label className="block text-sm font-bold text-slate-700">Nomor telepon<input value={userDraft.phone} onChange={(event) => setUserDraft((current) => ({ ...current, phone: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label>
+                <div>
+                  <label htmlFor="admin-edit-user-name" className="block text-sm font-bold text-slate-700">Nama</label>
+                  <input id="admin-edit-user-name" value={userDraft.name} onChange={(event) => setUserDraft((current) => ({ ...current, name: event.target.value }))} className="form-field mt-1" />
+                </div>
+                <div>
+                  <label htmlFor="admin-edit-user-email" className="block text-sm font-bold text-slate-700">Email</label>
+                  <input id="admin-edit-user-email" type="email" value={userDraft.email} onChange={(event) => setUserDraft((current) => ({ ...current, email: event.target.value }))} className="form-field mt-1" />
+                  <span className="mt-1 block text-xs font-normal text-slate-500">Email baru harus mengikuti allowlist registrasi dan perlu diverifikasi ulang.</span>
+                </div>
+                <div>
+                  <label htmlFor="admin-edit-user-phone" className="block text-sm font-bold text-slate-700">Nomor telepon</label>
+                  <input id="admin-edit-user-phone" value={userDraft.phone} onChange={(event) => setUserDraft((current) => ({ ...current, phone: event.target.value }))} className="form-field mt-1" />
+                </div>
                 {selectedUser.role === "student" && <>
-                  <label className="block text-sm font-bold text-slate-700">Nama orang tua/wali<input value={userDraft.guardian_name} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_name: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label>
-                  <label className="block text-sm font-bold text-slate-700">Nomor telepon wali<input value={userDraft.guardian_phone} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_phone: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3" /></label>
-                  <label className="block text-sm font-bold text-slate-700">Hubungan wali<select value={userDraft.guardian_relationship} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_relationship: event.target.value }))} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3"><option value="">Tidak diubah / kosong</option><option value="orang_tua">Orang tua</option><option value="wali_keluarga">Wali keluarga</option><option value="wali_resmi">Wali resmi</option></select></label>
+                  <div>
+                    <label htmlFor="admin-edit-guardian-name" className="block text-sm font-bold text-slate-700">Nama orang tua/wali</label>
+                    <input id="admin-edit-guardian-name" value={userDraft.guardian_name} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_name: event.target.value }))} className="form-field mt-1" />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-edit-guardian-phone" className="block text-sm font-bold text-slate-700">Nomor telepon wali</label>
+                    <input id="admin-edit-guardian-phone" value={userDraft.guardian_phone} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_phone: event.target.value }))} className="form-field mt-1" />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-edit-guardian-rel" className="block text-sm font-bold text-slate-700">Hubungan wali</label>
+                    <select id="admin-edit-guardian-rel" value={userDraft.guardian_relationship} onChange={(event) => setUserDraft((current) => ({ ...current, guardian_relationship: event.target.value }))} className="form-field mt-1"><option value="">Tidak diubah / kosong</option><option value="orang_tua">Orang tua</option><option value="wali_keluarga">Wali keluarga</option><option value="wali_resmi">Wali resmi</option></select>
+                  </div>
                 </>}
                 <div className="flex gap-2"><button type="button" disabled={savingUserDetails} onClick={() => setEditingUser(false)} className="min-h-11 flex-1 rounded-xl border border-slate-200 font-bold">Batal</button><button type="button" disabled={savingUserDetails} onClick={() => void saveUserDetails()} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 font-bold text-white disabled:opacity-50">{savingUserDetails ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}Simpan</button></div>
               </div> : <>
@@ -274,28 +293,28 @@ export default function UserManagement() {
                   {selectedUser.role === "student" && (
                     <div className="grid grid-cols-1 gap-4">
                         <div className="bg-blue-50 p-4 rounded-xl border border-blue-100">
-                            <label className="text-xs text-blue-500 uppercase font-bold flex items-center gap-1 mb-1">
+                            <p className="text-xs text-blue-500 uppercase font-bold flex items-center gap-1 mb-1">
                                 <Building2 size={14} /> Asal Sekolah
-                            </label>
+                            </p>
                             <p className="font-bold text-gray-900">{selectedUser.school_name || "-"}</p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                            <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
+                            <p className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
                                 <CheckCircle size={14} /> Jenjang / Kelas
-                            </label>
+                            </p>
                             <p className="font-bold text-gray-900">{selectedUser.grade || "-"}</p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                            <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
+                            <p className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
                                 <Calendar size={14} /> Tanggal Lahir
-                            </label>
+                            </p>
                             <p className="font-bold text-gray-900">{selectedUser.student_birth_date || "Data lama belum dilengkapi"}</p>
                         </div>
                         {selectedUser.guardian && (
                           <div className="rounded-xl border border-amber-100 bg-amber-50 p-4">
-                            <label className="mb-2 flex items-center gap-1 text-xs font-bold uppercase text-amber-700">
+                            <p className="mb-2 flex items-center gap-1 text-xs font-bold uppercase text-amber-700">
                               <UserRoundCheck size={14} /> Orang Tua / Wali
-                            </label>
+                            </p>
                             <p className="font-bold text-gray-900">{selectedUser.guardian.name}</p>
                             <p className="mt-1 text-sm text-gray-600">{guardianRelationship(selectedUser.guardian.relationship)}</p>
                             <p className="mt-2 flex items-center gap-2 text-sm text-gray-700">
@@ -315,9 +334,10 @@ export default function UserManagement() {
                         <p className="mt-1 text-xs leading-5 text-slate-600">Pilih sampul yang dipakai tutor ini. Beralih ke default tidak menghapus foto pribadinya.</p>
                         {selectedUser.profile_cover_url ? <img src={selectedUser.profile_cover_url} alt={`Sampul ${selectedUser.name}`} className="mt-3 aspect-[3/1] w-full rounded-xl object-cover" /> : <div className="mt-3 grid aspect-[3/1] w-full place-items-center rounded-xl bg-gradient-to-r from-slate-950 to-indigo-900 px-3 text-center text-xs font-bold text-white">Memakai sampul default</div>}
                         <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-                          <label className="min-w-0 flex-1 text-xs font-bold text-slate-700">Unggah sampul baru (JPG, PNG, WebP; maks. 5 MB)
-                            <input type="file" accept=".jpg,.jpeg,.png,.webp" disabled={savingTeacherCover} onChange={(event) => { void updateTeacherCover(event.target.files?.[0]); event.target.value = ""; }} className="mt-2 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white p-2 text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-orange-100 file:px-2 file:py-1 file:font-bold file:text-orange-900" />
-                          </label>
+                          <div className="min-w-0 flex-1">
+                            <label htmlFor="admin-teacher-cover-upload" className="block text-xs font-bold text-slate-700">Unggah sampul baru (JPG, PNG, WebP; maks. 5 MB)</label>
+                            <input id="admin-teacher-cover-upload" type="file" accept=".jpg,.jpeg,.png,.webp" disabled={savingTeacherCover} onChange={(event) => { void updateTeacherCover(event.target.files?.[0]); event.target.value = ""; }} className="form-field mt-2 block min-h-11 w-full min-w-0 bg-white p-2 text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-orange-100 file:px-2 file:py-1 file:font-bold file:text-orange-900" />
+                          </div>
                           {selectedUser.profile_cover_url && <button type="button" disabled={savingTeacherCover} onClick={() => void resetTeacherCover()} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 disabled:opacity-50 sm:w-auto">Pakai default</button>}
                           {selectedUser.profile_cover_use_default && selectedUser.personal_profile_cover_url && <button type="button" disabled={savingTeacherCover} onClick={() => void restoreTeacherCover()} className="min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 disabled:opacity-50 sm:w-auto">Pakai foto pribadi</button>}
                         </div>
@@ -326,15 +346,15 @@ export default function UserManagement() {
                       {/* Grid Keahlian & Metode */}
                       <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-4">
                           <div className="bg-gray-50 p-3 rounded-xl border border-gray-100">
-                             <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
+                             <p className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1">
                                 <BookOpen size={14} /> Keahlian
-                             </label>
+                             </p>
                              <p className="font-bold text-gray-900 text-sm">{selectedUser.teacher_profile.expertise || "-"}</p>
                           </div>
                           <div className="bg-blue-50 p-3 rounded-xl border border-blue-100">
-                             <label className="text-xs text-blue-500 uppercase font-bold flex items-center gap-1 mb-1">
+                             <p className="text-xs text-blue-500 uppercase font-bold flex items-center gap-1 mb-1">
                                 {selectedUser.teacher_profile.teaching_method === 'Online' ? <Wifi size={14}/> : <MapPin size={14}/>} Metode
-                             </label>
+                             </p>
                              <p className="font-bold text-blue-900 text-sm capitalize">{selectedUser.teacher_profile.teaching_method || "-"}</p>
                           </div>
                       </div>
@@ -344,7 +364,7 @@ export default function UserManagement() {
                       {/* LinkedIn */}
                       {selectedUser.teacher_profile.linkedin && (
                         <div>
-                            <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1.5"><Linkedin size={14}/> LinkedIn</label>
+                            <p className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-1.5"><Linkedin size={14}/> LinkedIn</p>
                             <a href={selectedUser.teacher_profile.linkedin} target="_blank" rel="noreferrer" className="block break-all rounded-lg border border-gray-200 bg-gray-50 p-2 text-sm text-blue-600 hover:underline">
                                 {selectedUser.teacher_profile.linkedin}
                             </a>
@@ -353,9 +373,9 @@ export default function UserManagement() {
 
                       {/* Preview CV */}
                       <div>
-                        <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-2">
+                        <p className="text-xs text-gray-500 uppercase font-bold flex items-center gap-1 mb-2">
                           <FileText size={14} /> Dokumen CV
-                        </label>
+                        </p>
                         {selectedUser.teacher_profile.cv_url ? (
                              <button
                                 type="button"
@@ -415,18 +435,19 @@ export default function UserManagement() {
               {canManageAdmins && <button onClick={() => { setActiveTab("admin"); setPage(1); }} className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-all ${activeTab === "admin" ? "bg-white text-orange-600 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}><Users size={16} /> Data Admin</button>}
            </div>
 
-           {activeTab === "teacher" && <select value={subjectFilter} onChange={(e) => { setSubjectFilter(e.target.value); setPage(1); }} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm sm:w-52"><option value="">Semua mapel</option>{subjectOptions.map((subject) => <option key={subject} value={subject}>{subject}</option>)}</select>}
+           {activeTab === "teacher" && <select aria-label="Filter mata pelajaran tutor" value={subjectFilter} onChange={(e) => { setSubjectFilter(e.target.value); setPage(1); }} className="form-field w-full bg-gray-50 text-sm sm:w-52"><option value="">Semua mapel</option>{subjectOptions.map((subject) => <option key={subject} value={subject}>{subject}</option>)}</select>}
 
            {/* SEARCH BOX */}
            {activeTab !== "admin" && <div className="relative w-full sm:w-64">
              <input 
                type="text" 
+               aria-label={activeTab === 'student' ? "Cari murid" : "Cari tutor"}
                placeholder={activeTab === 'student' ? "Cari murid..." : "Cari tutor..."} 
                value={searchTerm}
                onChange={(e) => setSearchTerm(e.target.value)}
-               className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 focus:bg-white transition-all" 
+               className="form-field bg-gray-50 pl-10 pr-4 text-sm focus:bg-white" 
              />
-             <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
+             <Search className="absolute left-3 top-3.5 text-gray-400" size={16} />
            </div>}
         </div>
 

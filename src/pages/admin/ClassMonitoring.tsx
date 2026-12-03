@@ -199,11 +199,12 @@ export default function ClassMonitoring() {
 
         <section className="rounded-[1.5rem] border border-slate-100 bg-white p-3 shadow-sm sm:p-4">
           <div className="grid gap-3 xl:grid-cols-[minmax(300px,1fr)_220px_160px_160px]">
-            <label className="relative min-w-0">
+            <div className="relative min-w-0">
+              <label htmlFor="class-monitoring-search" className="sr-only">Cari mapel, bab, atau tutor</label>
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari mapel, Bab, atau tutor…" className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 pl-11 pr-10 text-sm font-semibold text-slate-700 outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-100" />
+              <input id="class-monitoring-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari mapel, Bab, atau tutor…" className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 pl-11 pr-10 text-sm font-semibold text-slate-700 outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-100" />
               {search && <button type="button" aria-label="Hapus pencarian" onClick={() => setSearch("")} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700"><X size={16} /></button>}
-            </label>
+            </div>
             <Select value={status || "all"} onValueChange={(value) => setStatus(value === "all" ? "" : value)}>
               <SelectTrigger aria-label="Filter status kelas" className="h-12 min-w-0 rounded-xl border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 focus:ring-indigo-100">
                 <SelectValue />

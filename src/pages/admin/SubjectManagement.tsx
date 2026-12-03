@@ -367,7 +367,7 @@ export default function SubjectManagement() {
               <DialogTitle>{editing ? "Ubah mata pelajaran" : "Tambah mata pelajaran"}</DialogTitle>
               <DialogDescription>Nama yang disimpan langsung tersedia pada dropdown tarif, tutor, materi, dan pemesanan.</DialogDescription>
             </DialogHeader>
-            <div><Label>Nama mapel</Label><Input required minLength={2} className="mt-2 h-11 rounded-xl" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Contoh: Antropologi" /></div>
+            <div><Label htmlFor="subject-name">Nama mapel</Label><Input id="subject-name" required minLength={2} className="mt-2 h-11 rounded-xl" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Contoh: Antropologi" /></div>
             <div>
               <Label htmlFor="subject-group-name">Kategori katalog</Label>
               <select id="subject-group-name" aria-describedby="subject-group-help" required className="mt-2 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={form.group_name} onChange={(event) => setForm((current) => ({ ...current, group_name: event.target.value }))}>
