@@ -101,6 +101,7 @@ interface OrderItem {
   payment_channel_label?: string | null;
   payment_reference?: string | null;
   receipt_eligible?: boolean;
+  refund_receipt_eligible?: boolean;
   enrollment_status?: string | null;
   cheap_class_status?: string | null;
   cheap_class_cancellation_reason?: string | null;
@@ -135,6 +136,7 @@ const statusInfo: Record<string, { label: string; className: string; icon: typeo
   cancelled: { label: "Dibatalkan", className: "bg-slate-100 text-slate-600", icon: XCircle },
   expired: { label: "Kedaluwarsa", className: "bg-slate-100 text-slate-600", icon: Clock3 },
   refund_pending: { label: "Refund diproses", className: "bg-amber-50 text-amber-700", icon: RotateCcw },
+  partially_refunded: { label: "Refund sebagian", className: "bg-violet-50 text-violet-700", icon: CheckCircle2 },
   refunded: { label: "Refund selesai", className: "bg-violet-50 text-violet-700", icon: CheckCircle2 },
 };
 
@@ -196,7 +198,13 @@ const orderKindLabel = (kind: OrderItem["order_kind"], renewalOfId?: number | nu
     : "Privat lama";
 
 const isReceiptEligible = (order: OrderItem) =>
-  order.receipt_eligible ?? ["paid", "refund_pending", "refunded"].includes(order.status);
+  order.receipt_eligible ?? ["paid", "refund_pending", "partially_refunded", "refunded"].includes(order.status);
+
+const isRefundReceiptEligible = (order: OrderItem) => {
+  if (String(order.order_id || "").startsWith("DEMO-RENEW-OLD-")) return false;
+  if (typeof order.refund_receipt_eligible === "boolean") return order.refund_receipt_eligible;
+  return ["refunded", "partially_refunded"].includes(order.status);
+};
 
 const walletAmountFor = (order: OrderItem) =>
   Number(order.wallet_applied_amount || 0) + Number(order.wallet_reserved_amount || 0);
@@ -258,7 +266,7 @@ export default function TransactionHistory() {
   const [refundSubmitting, setRefundSubmitting] = useState<number | null>(null);
   const [refundChoice, setRefundChoice] = useState<{ refund: RefundItem; method: "bimbelku_balance" | "xendit_original" } | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
-  const [downloadingReceiptId, setDownloadingReceiptId] = useState<number | null>(null);
+  const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 
   useEffect(() => {
     void load();
@@ -319,11 +327,13 @@ export default function TransactionHistory() {
 
   const handleRetry = () => { setError(null); void load(); };
 
-  const downloadReceipt = async (order: OrderItem) => {
-    if (downloadingReceiptId !== null) return;
-    setDownloadingReceiptId(order.id);
+  const downloadOrderPdf = async (order: OrderItem, kind: "receipt" | "refund-receipt") => {
+    const key = `${kind}-${order.id}`;
+    if (downloadingPdfKey !== null) return;
+    setDownloadingPdfKey(key);
+    const isRefund = kind === "refund-receipt";
     try {
-      const response = await http.get<Blob>(`/student/orders/${order.id}/receipt`, {
+      const response = await http.get<Blob>(`/student/orders/${order.id}/${kind}`, {
         responseType: "blob",
         timeout: 60_000,
       });
@@ -332,13 +342,18 @@ export default function TransactionHistory() {
           ? response.data
           : new Blob([response.data], { type: "application/pdf" });
       if (rawBlob.size <= 4 || !(await rawBlob.slice(0, 5).text()).startsWith("%PDF-")) {
-        throw new Error("Berkas kuitansi PDF tidak valid. Silakan coba lagi.");
+        throw new Error(
+          isRefund
+            ? "Berkas nota refund PDF tidak valid. Silakan coba lagi."
+            : "Berkas kuitansi PDF tidak valid. Silakan coba lagi.",
+        );
       }
       const pdfBlob =
         rawBlob.type === "application/pdf"
           ? rawBlob
           : new Blob([rawBlob], { type: "application/pdf" });
-      const fallbackName = `Kuitansi-BimbelKu-${String(order.order_id || order.id).replace(/[^A-Za-z0-9_-]/g, "")}.pdf`;
+      const prefix = isRefund ? "Nota-Refund-BimbelKu" : "Kuitansi-BimbelKu";
+      const fallbackName = `${prefix}-${String(order.order_id || order.id).replace(/[^A-Za-z0-9_-]/g, "")}.pdf`;
       const filename = parseDownloadFilename(response.headers?.["content-disposition"], fallbackName);
       const url = URL.createObjectURL(pdfBlob);
       const link = document.createElement("a");
@@ -348,15 +363,22 @@ export default function TransactionHistory() {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      notify.success("Kuitansi pembayaran (PDF) berhasil diunduh.");
+      notify.success(
+        isRefund
+          ? "Nota pengembalian dana (PDF) berhasil diunduh."
+          : "Kuitansi pembayaran (PDF) berhasil diunduh.",
+      );
     } catch (err: unknown) {
       notify.error(
-        err instanceof Error && err.message.startsWith("Berkas kuitansi")
+        err instanceof Error && err.message.startsWith("Berkas ")
           ? err.message
-          : await extractBlobErrorMessage(err, "Kuitansi PDF gagal diunduh."),
+          : await extractBlobErrorMessage(
+              err,
+              isRefund ? "Nota refund PDF gagal diunduh." : "Kuitansi PDF gagal diunduh.",
+            ),
       );
     } finally {
-      setDownloadingReceiptId(null);
+      setDownloadingPdfKey(null);
     }
   };
 
@@ -663,11 +685,24 @@ export default function TransactionHistory() {
                       variant="outline"
                       size="sm"
                       className="rounded-xl border-indigo-200 text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800"
-                      disabled={downloadingReceiptId !== null}
-                      onClick={() => void downloadReceipt(order)}
+                      disabled={downloadingPdfKey !== null}
+                      onClick={() => void downloadOrderPdf(order, "receipt")}
                     >
-                      {downloadingReceiptId === order.id ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Download size={15} className="mr-2" />}
+                      {downloadingPdfKey === `receipt-${order.id}` ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Download size={15} className="mr-2" />}
                       Unduh Kuitansi (PDF)
+                    </Button>
+                  )}
+                  {isRefundReceiptEligible(order) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-xl border-violet-200 text-violet-700 hover:bg-violet-50 hover:text-violet-800"
+                      disabled={downloadingPdfKey !== null}
+                      onClick={() => void downloadOrderPdf(order, "refund-receipt")}
+                    >
+                      {downloadingPdfKey === `refund-receipt-${order.id}` ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Download size={15} className="mr-2" />}
+                      Unduh Nota Refund (PDF)
                     </Button>
                   )}
                   {order.payment_proof_url && (
@@ -791,19 +826,31 @@ export default function TransactionHistory() {
               </div>
             )}
 
-            <div className="mt-5 flex flex-wrap flex-col gap-2 sm:flex-row">
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               {isReceiptEligible(selectedOrder) && (
                 <Button
                   type="button"
-                  className="min-h-11 flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-700"
-                  disabled={downloadingReceiptId !== null}
-                  onClick={() => void downloadReceipt(selectedOrder)}
+                  className="min-h-11 w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 sm:min-w-[11.5rem] sm:flex-1"
+                  disabled={downloadingPdfKey !== null}
+                  onClick={() => void downloadOrderPdf(selectedOrder, "receipt")}
                 >
-                  {downloadingReceiptId === selectedOrder.id ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Download size={16} className="mr-2" />}
+                  {downloadingPdfKey === `receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
                   Unduh Kuitansi (PDF)
                 </Button>
               )}
-              <Button type="button" variant="outline" className="min-h-11 flex-1 rounded-xl" onClick={() => setSelectedOrder(null)}>
+              {isRefundReceiptEligible(selectedOrder) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 w-full rounded-xl border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100 hover:text-violet-900 sm:min-w-[12.5rem] sm:flex-1"
+                  disabled={downloadingPdfKey !== null}
+                  onClick={() => void downloadOrderPdf(selectedOrder, "refund-receipt")}
+                >
+                  {downloadingPdfKey === `refund-receipt-${selectedOrder.id}` ? <Loader2 size={16} className="mr-2 shrink-0 animate-spin" /> : <Download size={16} className="mr-2 shrink-0" />}
+                  Unduh Nota Refund (PDF)
+                </Button>
+              )}
+              <Button type="button" variant="outline" className="min-h-11 w-full rounded-xl sm:min-w-[6rem] sm:flex-1" onClick={() => setSelectedOrder(null)}>
                 Tutup
               </Button>
             </div>

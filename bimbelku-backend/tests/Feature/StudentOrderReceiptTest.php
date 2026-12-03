@@ -6,6 +6,7 @@ use App\Models\LearningPackage;
 use App\Models\Order;
 use App\Models\PackagePlan;
 use App\Models\PaymentGatewayEvent;
+use App\Models\Refund;
 use App\Models\User;
 use App\Services\GatewayPaymentSettlementService;
 use App\Support\XenditPaymentChannel;
@@ -756,6 +757,278 @@ class StudentOrderReceiptTest extends TestCase
 
         $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $order->id);
         $this->assertSame($expectedLabel, $row['payment_channel_label']);
+    }
+
+    public function test_student_can_download_refund_receipt_pdf_for_full_refunded_order(): void
+    {
+        $student = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'name' => 'Siti Aisyah',
+            'email' => 'siti@example.com',
+        ]);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-REF-FULL-001',
+            'amount' => 150000,
+            'subtotal_amount' => 150000,
+            'discount_amount' => 0,
+            'status' => 'refunded',
+            'payment_provider' => 'xendit',
+            'gateway_channel_code' => 'QRIS',
+            'external_received_amount' => 150000,
+            'class_details_snapshot' => [
+                'subject' => '<script>alert(1)</script>Kimia Organik',
+                'method' => 'online',
+                'teacher_name' => 'Tutor Rina',
+                'duration_hours' => 2,
+            ],
+        ]);
+        $refund = $this->createOrderRefund($order, $student, [
+            'amount' => 150000,
+            'wallet_refund_amount' => 0,
+            'external_refund_amount' => 150000,
+            'destination_method' => 'xendit_original',
+            'reason' => '<img src=x onerror=alert(1)>Tutor berhalangan',
+            'status' => 'paid',
+            'gateway_status' => 'SUCCEEDED',
+            'gateway_refund_id' => 'rf-xendit-full-001',
+            'gateway_processed_at' => '2026-12-01 15:30:00',
+        ]);
+
+        Sanctum::actingAs($student);
+
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $order->id);
+        $this->assertNotNull($row);
+        $this->assertTrue((bool) $row['refund_receipt_eligible']);
+
+        $pdf = $this->get("/api/student/orders/{$order->id}/refund-receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('x-content-type-options', 'nosniff')
+            ->assertHeader('content-security-policy');
+        $this->assertStringContainsString("default-src 'none'", (string) $pdf->headers->get('Content-Security-Policy'));
+
+        $disposition = (string) $pdf->headers->get('Content-Disposition');
+        $this->assertStringContainsString('attachment;', $disposition);
+        $this->assertStringContainsString('Nota-Refund-BimbelKu-ORD-REF-FULL-001.pdf', $disposition);
+        $this->assertStringContainsString('no-store', (string) $pdf->headers->get('Cache-Control'));
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+
+        $presentation = $this->invokeRefundPresentation($order->fresh(['learningPackage.plan', 'cheapClassEnrollment.cheapClass']), collect([$refund]), 'QRIS');
+        $html = view('reports.refund-receipt', [
+            'order' => $order,
+            'student' => $student,
+            'receipt' => $presentation,
+            'generatedAt' => now()->timezone('Asia/Jakarta'),
+        ])->render();
+
+        $this->assertStringContainsString('Nota Pengembalian Dana', $html);
+        $this->assertStringContainsString('Bukti Refund Internal (Bukan Faktur Pajak)', $html);
+        $this->assertStringContainsString('DI-REFUND', $html);
+        $this->assertStringContainsString('ORD-REF-FULL-001', $html);
+        $this->assertStringContainsString('Siti Aisyah', $html);
+        $this->assertStringContainsString('siti@example.com', $html);
+        $this->assertStringContainsString('Metode pembayaran asal (Xendit (QRIS))', $html);
+        $this->assertStringContainsString('rf-xendit-full-001', $html);
+        $this->assertStringContainsString('01 Dec 2026, 15:30 WIB', $html);
+        $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
+        $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;Kimia Organik', $html);
+        $this->assertStringNotContainsString('<img src=x onerror=alert(1)>', $html);
+    }
+
+    public function test_student_can_download_refund_receipt_pdf_for_partially_refunded_order_with_masked_bank_account(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-REF-PARTIAL-002',
+            'amount' => 200000,
+            'subtotal_amount' => 200000,
+            'discount_amount' => 0,
+            'status' => 'partially_refunded',
+            'payment_provider' => 'wallet_plus_manual_transfer',
+            'wallet_applied_amount' => 50000,
+            'external_received_amount' => 150000,
+        ]);
+
+        // Failed attempt must be ignored completely by the refund receipt.
+        $this->createOrderRefund($order, $student, [
+            'amount' => 50000,
+            'wallet_refund_amount' => 0,
+            'external_refund_amount' => 50000,
+            'destination_method' => 'xendit_original',
+            'reason' => 'Percobaan gagal',
+            'status' => 'failed',
+            'gateway_status' => 'FAILED',
+            'gateway_refund_id' => 'rf-failed-ignore',
+        ]);
+
+        $walletRefund = $this->createOrderRefund($order, $student, [
+            'amount' => 40000,
+            'wallet_refund_amount' => 40000,
+            'external_refund_amount' => 0,
+            'destination_method' => 'bimbelku_balance',
+            'reason' => 'Sesi 1 dibatalkan',
+            'status' => 'paid',
+            'processed_at' => '2026-12-01 05:00:00',
+        ]);
+
+        $bankRefund = $this->createOrderRefund($order, $student, [
+            'amount' => 60000,
+            'wallet_refund_amount' => 0,
+            'external_refund_amount' => 60000,
+            'destination_method' => 'bank_transfer',
+            'destination_bank_name' => 'BCA',
+            'destination_account_name' => 'Siti Aisyah',
+            'destination_account_number' => '1234567890',
+            'reason' => 'Sesi 2 dibatalkan',
+            'status' => 'paid',
+            'gateway_refund_id' => 'TRF-MANUAL-8899',
+            'processed_at' => '2026-12-02 16:15:00',
+        ]);
+
+        Sanctum::actingAs($student);
+
+        $pdf = $this->get("/api/student/orders/{$order->id}/refund-receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('content-security-policy');
+        $this->assertStringContainsString("default-src 'none'", (string) $pdf->headers->get('Content-Security-Policy'));
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+
+        $paidRefunds = collect([$walletRefund->fresh(), $bankRefund->fresh()]);
+        $presentation = $this->invokeRefundPresentation($order->fresh(['learningPackage.plan', 'cheapClassEnrollment.cheapClass']), $paidRefunds);
+
+        $this->assertSame('REFUND SEBAGIAN', $presentation['refund_status_label']);
+        $this->assertSame(100000.0, $presentation['total_refunded_amount']);
+        $this->assertSame(40000.0, $presentation['total_wallet_refunded_amount']);
+        $this->assertSame(60000.0, $presentation['total_external_refunded_amount']);
+        $this->assertSame(100000.0, $presentation['net_paid_amount']);
+        $this->assertCount(2, $presentation['refund_items']);
+
+        $html = view('reports.refund-receipt', [
+            'order' => $order,
+            'student' => $student,
+            'receipt' => $presentation,
+            'generatedAt' => now()->timezone('Asia/Jakarta'),
+        ])->render();
+
+        $this->assertStringContainsString('REFUND SEBAGIAN', $html);
+        $this->assertStringContainsString('Saldo BimbelKu', $html);
+        $this->assertStringContainsString('Transfer Bank BCA (****7890)', $html);
+        $this->assertStringNotContainsString('1234567890', $html);
+        $this->assertStringNotContainsString('rf-failed-ignore', $html);
+        $this->assertStringContainsString('TRF-MANUAL-8899', $html);
+        $this->assertStringContainsString('02 Dec 2026, 16:15 WIB', $html);
+        $this->assertStringContainsString('Sisa nilai transaksi aktif', $html);
+    }
+
+    public function test_refund_receipt_returns_uniform_404_for_ineligible_demo_foreign_and_non_numeric_orders(): void
+    {
+        $owner = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $attacker = User::factory()->create(['role' => 'student', 'status' => 'active']);
+
+        $paidOrder = $this->createPackageOrder($attacker, ['order_id' => 'ORD-PAID-ONLY', 'status' => 'paid']);
+        $refundPendingOrder = $this->createPackageOrder($attacker, ['order_id' => 'ORD-REFPEND-ONLY', 'status' => 'refund_pending']);
+        $this->createOrderRefund($refundPendingOrder, $attacker, [
+            'amount' => 90000,
+            'status' => 'pending',
+        ]);
+
+        $refundedWithoutPaidRow = $this->createPackageOrder($attacker, ['order_id' => 'ORD-NO-PAID-REFUND', 'status' => 'refunded']);
+        $this->createOrderRefund($refundedWithoutPaidRow, $attacker, [
+            'amount' => 90000,
+            'status' => 'failed',
+        ]);
+
+        $demoOrder = $this->createPackageOrder($attacker, ['order_id' => 'DEMO-RENEW-OLD-002', 'status' => 'refunded']);
+        $this->createOrderRefund($demoOrder, $attacker, ['amount' => 90000, 'status' => 'paid']);
+
+        $foreignRefunded = $this->createPackageOrder($owner, ['order_id' => 'ORD-FOREIGN-REF', 'status' => 'refunded']);
+        $this->createOrderRefund($foreignRefunded, $owner, ['amount' => 90000, 'status' => 'paid']);
+
+        Sanctum::actingAs($attacker);
+
+        foreach ([
+            "/api/student/orders/{$paidOrder->id}/refund-receipt",
+            "/api/student/orders/{$refundPendingOrder->id}/refund-receipt",
+            "/api/student/orders/{$refundedWithoutPaidRow->id}/refund-receipt",
+            "/api/student/orders/{$demoOrder->id}/refund-receipt",
+            "/api/student/orders/{$foreignRefunded->id}/refund-receipt",
+            '/api/student/orders/999999/refund-receipt',
+        ] as $uri) {
+            $this->getJson($uri)
+                ->assertNotFound()
+                ->assertExactJson(['message' => 'Data tidak ditemukan.']);
+        }
+        $this->getJson('/api/student/orders/abc/refund-receipt')->assertNotFound();
+    }
+
+    public function test_refund_receipt_returns_401_for_guest_and_403_for_teacher_and_admin(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $teacher = User::factory()->create(['role' => 'teacher', 'status' => 'active']);
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+
+        $order = $this->createPackageOrder($student, ['status' => 'refunded']);
+        $this->createOrderRefund($order, $student, ['amount' => 90000, 'status' => 'paid']);
+
+        $this->getJson("/api/student/orders/{$order->id}/refund-receipt")->assertUnauthorized();
+
+        Sanctum::actingAs($teacher);
+        $this->getJson("/api/student/orders/{$order->id}/refund-receipt")->assertForbidden();
+
+        Sanctum::actingAs($admin);
+        $this->getJson("/api/student/orders/{$order->id}/refund-receipt")->assertForbidden();
+    }
+
+    public function test_concurrent_refund_receipt_generation_returns_429(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->createPackageOrder($student, ['status' => 'refunded']);
+        $this->createOrderRefund($order, $student, ['amount' => 90000, 'status' => 'paid']);
+
+        Sanctum::actingAs($student);
+
+        $lock = Cache::lock('student-refund-receipt:'.$student->id, 15);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->getJson("/api/student/orders/{$order->id}/refund-receipt")
+                ->assertStatus(429)
+                ->assertJsonPath('error_code', 'student_refund_receipt_in_progress');
+        } finally {
+            $lock->release();
+        }
+
+        $this->get("/api/student/orders/{$order->id}/refund-receipt")->assertOk();
+    }
+
+    private function createOrderRefund(Order $order, User $student, array $overrides = []): Refund
+    {
+        $refund = new Refund;
+        $refund->forceFill(array_merge([
+            'order_id' => $order->id,
+            'user_id' => $student->id,
+            'amount' => $order->amount,
+            'wallet_refund_amount' => 0,
+            'external_refund_amount' => $order->amount,
+            'destination_method' => 'bimbelku_balance',
+            'reason' => 'Pengembalian dana uji',
+            'status' => 'paid',
+            'processed_at' => now(),
+        ], $overrides));
+        $refund->save();
+
+        return $refund;
+    }
+
+    private function invokeRefundPresentation(Order $order, \Illuminate\Support\Collection $paidRefunds, ?string $channelCode = null): array
+    {
+        $controller = app(\App\Http\Controllers\Api\OrderController::class);
+        $method = new \ReflectionMethod($controller, 'buildRefundReceiptPresentation');
+        $method->setAccessible(true);
+
+        return $method->invoke($controller, $order, $paidRefunds, $channelCode);
     }
 
     private function createPackageOrder(User $student, array $overrides = []): Order

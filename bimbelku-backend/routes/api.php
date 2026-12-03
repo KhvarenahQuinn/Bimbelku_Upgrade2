@@ -206,6 +206,9 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::get('/student/orders/{order}/receipt', [OrderController::class, 'receipt'])
             ->whereNumber('order')
             ->middleware('throttle:student-order-receipt');
+        Route::get('/student/orders/{order}/refund-receipt', [OrderController::class, 'refundReceipt'])
+            ->whereNumber('order')
+            ->middleware('throttle:student-order-refund-receipt');
         Route::get('/student/classes', [StudentController::class, 'getMyClasses']);
         Route::get('/student/class-joins', [PrivateClassJoinController::class, 'mine']);
         Route::post('/student/class-joins', [PrivateClassJoinController::class, 'requestJoin'])->middleware('throttle:student-class-join-request');

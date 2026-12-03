@@ -11,6 +11,7 @@ use App\Models\PackageRenewal;
 use App\Models\PackageSession;
 use App\Models\PaymentGatewayEvent;
 use App\Models\PaymentSetting;
+use App\Models\Refund;
 use App\Models\User;
 use App\Services\CheapClassService;
 use App\Services\CustomerWalletService;
@@ -36,7 +37,9 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class OrderController extends Controller
 {
-    private const RECEIPT_ELIGIBLE_STATUSES = ['paid', 'refund_pending', 'refunded'];
+    private const RECEIPT_ELIGIBLE_STATUSES = ['paid', 'refund_pending', 'partially_refunded', 'refunded'];
+
+    private const REFUND_RECEIPT_ELIGIBLE_STATUSES = ['refunded', 'partially_refunded'];
     public function pay(
         Request $request,
         int $id,
@@ -350,7 +353,12 @@ class OrderController extends Controller
                 $query->whereNull('order_id')
                     ->orWhere('order_id', 'not like', 'DEMO-RENEW-OLD-%');
             })
-            ->with(['refund', 'learningPackage.plan', 'cheapClassEnrollment.cheapClass'])
+            ->with([
+                'refund',
+                'refunds' => fn ($query) => $query->where('status', 'paid')->orderBy('id'),
+                'learningPackage.plan',
+                'cheapClassEnrollment.cheapClass',
+            ])
             ->latest()
             ->paginate(20);
 
@@ -414,6 +422,8 @@ class OrderController extends Controller
                 'payment_channel_label' => $presentation['payment_channel_label'],
                 'payment_reference' => $presentation['payment_reference'],
                 'receipt_eligible' => $presentation['receipt_eligible'],
+                'refund_receipt_eligible' => in_array((string) $order->status, self::REFUND_RECEIPT_ELIGIBLE_STATUSES, true)
+                    && $order->refunds->contains(fn (Refund $refund) => (string) $refund->status === 'paid'),
                 'gateway_status' => $order->gateway_status,
                 'gateway_session_id' => $order->gateway_session_id,
                 'gateway_expires_at' => $order->gateway_expires_at,
@@ -486,6 +496,81 @@ class OrderController extends Controller
                 'Content-Disposition' => 'attachment; filename="'.$filename.'"',
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',
+            ]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function refundReceipt(Request $request, int $order)
+    {
+        $record = Order::query()
+            ->whereKey($order)
+            ->where('user_id', $request->user()->id)
+            ->where(function ($query) {
+                $query->whereNull('order_id')
+                    ->orWhere('order_id', 'not like', 'DEMO-RENEW-OLD-%');
+            })
+            ->whereIn('status', self::REFUND_RECEIPT_ELIGIBLE_STATUSES)
+            ->with([
+                'user:id,name,email',
+                'learningPackage.plan',
+                'cheapClassEnrollment.cheapClass',
+                'refunds' => fn ($query) => $query
+                    ->where('status', 'paid')
+                    ->with('walletTransaction')
+                    ->orderBy('id'),
+            ])
+            ->first();
+
+        if (! $record || $record->refunds->isEmpty()) {
+            return response()->json([
+                'message' => 'Data tidak ditemukan.',
+            ], 404);
+        }
+
+        $lock = Cache::lock('student-refund-receipt:'.$request->user()->id, 15);
+        if (! $lock->get()) {
+            return response()->json([
+                'message' => 'Pembuatan nota pengembalian dana PDF sebelumnya masih berjalan. Tunggu beberapa detik lalu coba lagi.',
+                'error_code' => 'student_refund_receipt_in_progress',
+            ], 429);
+        }
+
+        try {
+            $refundReceipt = $this->buildRefundReceiptPresentation(
+                $record,
+                $record->refunds,
+                $this->resolveXenditChannelCodes(collect([$record]))[$record->id] ?? null
+            );
+            $generatedAt = now()->timezone('Asia/Jakarta');
+
+            $options = new Options;
+            $options->set('isRemoteEnabled', false);
+            $options->set('isPhpEnabled', false);
+            $options->set('isHtml5ParserEnabled', true);
+            $dompdf = new Dompdf($options);
+            $dompdf->setPaper('A4', 'portrait');
+            $dompdf->loadHtml(view('reports.refund-receipt', [
+                'order' => $record,
+                'student' => $record->user,
+                'receipt' => $refundReceipt,
+                'generatedAt' => $generatedAt,
+            ])->render());
+            $dompdf->render();
+
+            $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '', (string) $refundReceipt['order_code']);
+            if (! is_string($safeCode) || $safeCode === '') {
+                $safeCode = 'order-'.$record->id;
+            }
+            $filename = 'Nota-Refund-BimbelKu-'.$safeCode.'.pdf';
+
+            return response($dompdf->output(), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+                'Cache-Control' => 'private, no-store, max-age=0',
+                'X-Content-Type-Options' => 'nosniff',
+                'Content-Security-Policy' => "default-src 'none'",
             ]);
         } finally {
             $lock->release();
@@ -599,6 +684,7 @@ class OrderController extends Controller
         $statusStamp = match ((string) $order->status) {
             'paid' => ['label' => 'LUNAS', 'tone' => 'paid'],
             'refund_pending' => ['label' => 'PROSES REFUND', 'tone' => 'refund_pending'],
+            'partially_refunded' => ['label' => 'REFUND SEBAGIAN', 'tone' => 'refunded'],
             'refunded' => ['label' => 'DANA DIKEMBALIKAN', 'tone' => 'refunded'],
             default => ['label' => strtoupper((string) $order->status), 'tone' => 'other'],
         };
@@ -629,6 +715,131 @@ class OrderController extends Controller
             'total_learning_hours' => (int) ($details['total_learning_hours'] ?? 0),
             'schedule' => $details['start_at'] ?? null,
         ];
+    }
+
+    /**
+     * Satu sumber kebenaran untuk Nota Pengembalian Dana (terkonsolidasi atas semua refund berstatus paid).
+     *
+     * @param  Collection<int, Refund>  $paidRefunds
+     */
+    private function buildRefundReceiptPresentation(Order $order, Collection $paidRefunds, ?string $xenditChannelCode = null): array
+    {
+        $base = $this->buildReceiptPresentation($order, $xenditChannelCode);
+        $originalExternalLabel = in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true)
+            ? XenditPaymentChannel::label($xenditChannelCode)
+            : $base['payment_channel_label'];
+
+        $totalRefunded = 0.0;
+        $totalWalletRefunded = 0.0;
+        $totalExternalRefunded = 0.0;
+        $latestCompletedAt = null;
+        $items = [];
+        $destinations = [];
+        $references = [];
+        $reasons = [];
+
+        foreach ($paidRefunds as $refund) {
+            $breakdown = $refund->tenderBreakdown();
+            $amount = round((float) $breakdown['total_amount'], 2);
+            $walletPart = round((float) $breakdown['wallet_funded_amount'], 2);
+            $externalPart = round((float) $breakdown['external_funded_amount'], 2);
+
+            $totalRefunded = round($totalRefunded + $amount, 2);
+            $totalWalletRefunded = round($totalWalletRefunded + $walletPart, 2);
+            $totalExternalRefunded = round($totalExternalRefunded + $externalPart, 2);
+
+            $destinationLabel = $this->formatRefundDestinationLabel(
+                $refund,
+                $walletPart,
+                $externalPart,
+                $originalExternalLabel
+            );
+            $destinations[] = $destinationLabel;
+
+            $reference = $refund->gateway_refund_id
+                ?: ($refund->refund_code
+                    ?: ($refund->walletTransaction
+                        ? 'WLT-'.$refund->walletTransaction->id
+                        : 'RFD-'.$refund->id));
+            $references[] = (string) $reference;
+
+            $reasonText = trim((string) $refund->reason);
+            if ($reasonText !== '') {
+                $reasons[] = $reasonText;
+            }
+
+            $completedRaw = $refund->gateway_processed_at ?? $refund->processed_at ?? $refund->updated_at;
+            $completedWib = $completedRaw ? Carbon::parse($completedRaw)->timezone('Asia/Jakarta') : null;
+            if ($completedWib && (! $latestCompletedAt || $completedWib->greaterThan($latestCompletedAt))) {
+                $latestCompletedAt = $completedWib;
+            }
+
+            $items[] = [
+                'refund_code' => $refund->refund_code ?: 'RFD-'.$refund->id,
+                'reference' => (string) $reference,
+                'destination_label' => $destinationLabel,
+                'completed_at_wib_label' => $completedWib ? $completedWib->format('d M Y, H:i').' WIB' : '-',
+                'amount' => $amount,
+                'wallet_funded_amount' => $walletPart,
+                'external_funded_amount' => $externalPart,
+                'reason' => $reasonText !== '' ? $reasonText : 'Pengembalian dana transaksi',
+            ];
+        }
+
+        $isPartial = (string) $order->status === 'partially_refunded';
+        $originalAmount = round((float) $base['amount'], 2);
+        $netPaidAmount = round(max(0, $originalAmount - $totalRefunded), 2);
+
+        $uniqueDestinations = array_values(array_unique($destinations));
+        $uniqueReferences = array_values(array_unique($references));
+        $uniqueReasons = array_values(array_unique($reasons));
+
+        return array_merge($base, [
+            'refund_status_label' => $isPartial ? 'REFUND SEBAGIAN' : 'DI-REFUND',
+            'refund_status_tone' => $isPartial ? 'partial' : 'full',
+            'original_amount' => $originalAmount,
+            'total_refunded_amount' => $totalRefunded,
+            'total_wallet_refunded_amount' => $totalWalletRefunded,
+            'total_external_refunded_amount' => $totalExternalRefunded,
+            'net_paid_amount' => $netPaidAmount,
+            'destination_label' => $uniqueDestinations !== [] ? implode('; ', $uniqueDestinations) : 'Saldo BimbelKu',
+            'refund_reference' => $uniqueReferences !== [] ? implode(', ', $uniqueReferences) : '-',
+            'refund_reason' => $uniqueReasons !== [] ? implode('; ', $uniqueReasons) : 'Pengembalian dana transaksi',
+            'completed_at_wib_label' => $latestCompletedAt ? $latestCompletedAt->format('d M Y, H:i').' WIB' : '-',
+            'refund_items' => $items,
+        ]);
+    }
+
+    private function formatRefundDestinationLabel(
+        Refund $refund,
+        float $walletPart,
+        float $externalPart,
+        string $originalExternalLabel
+    ): string {
+        $method = (string) $refund->destination_method;
+
+        if ($method === 'bimbelku_balance' || ($externalPart <= 0.009 && $walletPart > 0.009)) {
+            return 'Saldo BimbelKu';
+        }
+
+        if ($method === 'bank_transfer') {
+            $rawAccount = preg_replace('/\s+/', '', (string) $refund->destination_account_number);
+            $maskedAccount = '';
+            if (is_string($rawAccount) && $rawAccount !== '') {
+                $maskedAccount = strlen($rawAccount) > 4
+                    ? '****'.substr($rawAccount, -4)
+                    : '****';
+            }
+            $bankName = trim((string) $refund->destination_bank_name);
+            $bankLabel = 'Transfer Bank '.($bankName !== '' ? $bankName : 'Rekening Tujuan')
+                .($maskedAccount !== '' ? ' ('.$maskedAccount.')' : '');
+
+            return $walletPart > 0.009 ? 'Saldo BimbelKu + '.$bankLabel : $bankLabel;
+        }
+
+        $originLabel = 'Metode pembayaran asal ('.$originalExternalLabel.')';
+
+        return $walletPart > 0.009 ? 'Saldo BimbelKu + '.$originLabel : $originLabel;
     }
 
     private function payCheapClass(Request $request, Order $order, array $validated, CheapClassService $cheapClassService, PaymentReconciliationService $reconciliation, UploadSecurityService $uploads)
