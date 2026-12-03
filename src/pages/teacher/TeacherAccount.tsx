@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Bell, ChevronRight, CircleHelp, FileText, Landmark, Loader2, ShieldCheck, UserRound } from "lucide-react";
 import TeacherLayout from "@/components/TeacherLayout";
 import LogoutButton from "@/components/LogoutButton";
+import { formatWibDateTime } from "@/lib/date";
 import { getCached } from "@/lib/http";
 
 type ProfileData = {
@@ -30,6 +31,8 @@ export default function TeacherAccount() {
       .catch(() => notify.error("Data akun tutor gagal dimuat."))
       .finally(() => setLoading(false));
   }, []);
+
+  const hasBankAccount = Boolean(data?.profile?.bank_name && data?.profile?.account_number);
 
   return (
     <TeacherLayout title="Saya">
@@ -67,17 +70,17 @@ export default function TeacherAccount() {
                 <div className="min-w-0">
                   <p className="text-sm font-black text-slate-900">Rekening pencairan</p>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
-                    {data?.profile?.bank_name && data?.profile?.account_number
-                      ? `${data.profile.bank_name} · ••••${String(data.profile.account_number).replace(/\D+/g, "").slice(-4)}`
+                    {hasBankAccount
+                      ? `${data?.profile?.bank_name} · ••••${String(data?.profile?.account_number).replace(/\D+/g, "").slice(-4)}`
                       : "Rekening belum lengkap. Rekening disimpan saat pertama kali mencairkan dana."}
                   </p>
                   {data?.profile?.payout_hold_until && new Date(data.profile.payout_hold_until).getTime() > Date.now() && (
-                    <p className="mt-1 text-xs font-bold text-amber-700">Pencairan ditahan sampai {new Date(data.profile.payout_hold_until).toLocaleString("id-ID")}.</p>
+                    <p className="mt-1 text-xs font-bold text-amber-700">Pencairan ditahan sampai {formatWibDateTime(data.profile.payout_hold_until)}.</p>
                   )}
                 </div>
               </div>
-              <Link to="/guru/pencairan/rekening" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-black text-white transition hover:bg-slate-800">
-                {data?.profile?.bank_name && data?.profile?.account_number ? "Periksa saat pencairan" : "Lengkapi rekening"}
+              <Link to={hasBankAccount ? "/guru/pencairan/rekening" : "/guru/dompet"} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-black text-white transition hover:bg-slate-800">
+                {hasBankAccount ? "Periksa saat pencairan" : "Atur saat pencairan"}
                 <ChevronRight size={16} />
               </Link>
             </div>

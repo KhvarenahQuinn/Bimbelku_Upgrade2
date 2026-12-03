@@ -270,7 +270,7 @@ export default function CheapClassSchedule() {
             ? <PackageList scope={scope} items={packages} expandedId={expandedId} deletingId={deletingId} cancellingId={cancellingId} onToggle={(id) => setExpandedId((current) => current === id ? null : id)} onDelete={deletePackage} onCancel={cancelPackage} />
             : <SessionList scope={scope} items={sessions} onChanged={load} />}
 
-        {!loading && meta.total > 0 && <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-5">
+        {!loading && meta.total > 0 && <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-5">
           <Button type="button" variant="outline" disabled={meta.page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))} className="rounded-xl"><ChevronLeft size={16} className="mr-1" /> Sebelumnya</Button>
           <span className="text-xs font-bold text-slate-500">Halaman {meta.page} dari {meta.last_page}</span>
           <Button type="button" variant="outline" disabled={meta.page >= meta.last_page} onClick={() => setPage((current) => current + 1)} className="rounded-xl">Berikutnya <ChevronRight size={16} className="ml-1" /></Button>

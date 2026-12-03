@@ -168,6 +168,11 @@ const navigation: NavigationSection[] = [
 
 export default function AdminLayout({ children, title, subtitle = "Pusat operasional BimbelKu", lockContentScroll = false }: AdminLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1280px)").matches
+      : false
+  ));
   const [attentionNotifications, setAttentionNotifications] = useState<AttentionNotification[]>([]);
   const [operationalCounts, setOperationalCounts] = useState<OperationalAttentionCounts>(emptyOperationalCounts);
   const attentionRequestsRef = useRef(new Set<AbortController>());
@@ -267,6 +272,23 @@ export default function AdminLayout({ children, title, subtitle = "Pusat operasi
     setSidebarOpen(false);
   }, [location.pathname, location.search]);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia("(min-width: 1280px)");
+    const syncViewport = () => setIsDesktopViewport(mediaQuery.matches);
+    syncViewport();
+    mediaQuery.addEventListener("change", syncViewport);
+    return () => mediaQuery.removeEventListener("change", syncViewport);
+  }, []);
+
+  const isMobileDrawerHidden = !sidebarOpen && !isDesktopViewport;
+
+  useEffect(() => {
+    const drawer = drawerRef.current as (HTMLElement & { inert: boolean }) | null;
+    if (!drawer) return;
+    drawer.inert = isMobileDrawerHidden;
+  }, [isMobileDrawerHidden]);
+
   useDrawerFocusTrap(sidebarOpen, drawerRef, menuButtonRef, () => setSidebarOpen(false));
 
   useEffect(() => {
@@ -341,11 +363,12 @@ export default function AdminLayout({ children, title, subtitle = "Pusat operasi
         ref={drawerRef}
         id="admin-mobile-navigation"
         tabIndex={-1}
+        aria-hidden={isMobileDrawerHidden ? true : undefined}
         role={sidebarOpen ? "dialog" : undefined}
         aria-modal={sidebarOpen ? true : undefined}
         aria-label={sidebarOpen ? "Navigasi admin" : undefined}
-        className={`fixed inset-y-0 left-0 z-50 flex w-[min(19rem,90vw)] flex-col border-r border-slate-200 bg-white shadow-2xl transition-transform duration-300 xl:static xl:translate-x-0 xl:shadow-none ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        className={`fixed inset-y-0 left-0 z-50 flex w-[min(19rem,90vw)] flex-col border-r border-slate-200 bg-white shadow-2xl transition-[transform,visibility] duration-300 xl:static xl:visible xl:translate-x-0 xl:shadow-none ${
+          sidebarOpen ? "visible translate-x-0" : "invisible -translate-x-full"
         }`}
       >
         <div className="flex h-20 items-center gap-3 border-b border-slate-100 px-5 sm:px-6">
@@ -542,7 +565,7 @@ function AdminMobileBottomNav({
       aria-label="Navigasi utama admin"
       className="fixed inset-x-3 bottom-[max(env(safe-area-inset-bottom),0.5rem)] z-40 rounded-[1.4rem] border border-slate-200/80 bg-white/95 p-1.5 shadow-[0_14px_40px_rgba(15,23,42,0.18)] backdrop-blur-xl xl:hidden"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+      <div className="mx-auto flex max-w-lg items-stretch gap-1">
         {items.map((item) => {
           const active = isActive(item);
           const Icon = item.icon;
@@ -565,7 +588,7 @@ function AdminMobileBottomNav({
               title={financeLabel || undefined}
               aria-current={active ? "page" : undefined}
               aria-label={financeLabel ? `${item.label}: ${financeLabel}` : item.label}
-              className={`flex min-h-[3.45rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[1rem] px-1 text-[10px] font-bold transition ${
+              className={`flex min-h-[3.45rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-[1rem] px-1 text-[10px] font-bold transition ${
                 active
                   ? "bg-orange-50 text-orange-600"
                   : "text-slate-400 hover:bg-slate-50 hover:text-slate-600"
@@ -584,7 +607,7 @@ function AdminMobileBottomNav({
           onClick={onOpenMenu}
           aria-label="Buka semua menu admin"
           aria-pressed={menuActive}
-          className={`flex min-h-[3.45rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[1rem] px-1 text-[10px] font-bold transition ${
+          className={`flex min-h-[3.45rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-[1rem] px-1 text-[10px] font-bold transition ${
             menuActive
               ? "bg-orange-50 text-orange-600"
               : "text-slate-400 hover:bg-slate-50 hover:text-slate-600"

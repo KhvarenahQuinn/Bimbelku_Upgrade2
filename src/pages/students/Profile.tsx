@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import StudentLayout from "../../components/StudentLayout";
 import { 
   AlertCircle, User, Mail, Save, Loader2, Camera, ShieldCheck, ImagePlus, CalendarDays, UserRoundCheck, RefreshCw, WifiOff,
-  MapPin, FileText, HelpCircle, MessageCircle, Shield, ExternalLink, LocateFixed, ArrowLeft,
+  MapPin, FileText, HelpCircle, MessageCircle, Shield, ChevronRight, LocateFixed, ArrowLeft,
 } from "lucide-react";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import MapLocationPicker from "@/components/MapLocationPicker";
@@ -722,7 +722,7 @@ export default function Profile() {
                     <FileText size={18} className="text-indigo-500" />
                     <span className="font-bold text-slate-800 text-sm">Syarat & Ketentuan Layanan</span>
                   </div>
-                  <ExternalLink size={16} className="text-slate-400" />
+                  <ChevronRight size={16} className="text-slate-400" />
                 </Link>
                 <Link
                   to="/privacy"
@@ -733,7 +733,7 @@ export default function Profile() {
                     <Shield size={18} className="text-emerald-500" />
                     <span className="font-bold text-slate-800 text-sm">Kebijakan Privasi</span>
                   </div>
-                  <ExternalLink size={16} className="text-slate-400" />
+                  <ChevronRight size={16} className="text-slate-400" />
                 </Link>
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">
                   <ShieldCheck size={16} />
@@ -749,41 +749,41 @@ export default function Profile() {
                   <HelpCircle size={24}/>
                 </div>
                 <div>
-                  <h3 className="text-lg font-black text-slate-800">Bantuan & Support</h3>
+                  <h3 className="text-lg font-black text-slate-800">Pusat Bantuan</h3>
                   <p className="text-xs text-slate-400 font-medium">Panduan dan kontak jika kamu butuh bantuan</p>
                 </div>
               </div>
               <div className="space-y-3">
-                <a
-                  href="/student/help"
+                <Link
+                  to="/student/help"
                   className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 transition hover:bg-slate-100 sm:px-5 sm:py-4"
                 >
                   <div className="flex items-center gap-3">
                     <HelpCircle size={18} className="text-amber-500" />
                     <span className="font-bold text-slate-800 text-sm">Pusat Bantuan</span>
                   </div>
-                  <ExternalLink size={16} className="text-slate-400" />
-                </a>
-                <a
-                  href="/student/help"
+                  <ChevronRight size={16} className="text-slate-400" />
+                </Link>
+                <Link
+                  to="/student/help"
                   className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 transition hover:bg-slate-100 sm:px-5 sm:py-4"
                 >
                   <div className="flex items-center gap-3">
                     <MessageCircle size={18} className="text-blue-500" />
                     <span className="font-bold text-slate-800 text-sm">Kirim Pengaduan</span>
                   </div>
-                  <ExternalLink size={16} className="text-slate-400" />
-                </a>
-                <a
-                  href="/student/help"
+                  <ChevronRight size={16} className="text-slate-400" />
+                </Link>
+                <Link
+                  to="/student/help"
                   className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 transition hover:bg-slate-100 sm:px-5 sm:py-4"
                 >
                   <div className="flex items-center gap-3">
                     <MessageCircle size={18} className="text-emerald-500" />
                     <span className="font-bold text-slate-800 text-sm">Hubungi Admin</span>
                   </div>
-                  <ExternalLink size={16} className="text-slate-400" />
-                </a>
+                  <ChevronRight size={16} className="text-slate-400" />
+                </Link>
               </div>
             </div>
 
@@ -856,10 +856,10 @@ function ProfileErrorState({ error, onRetry }: { error: string; onRetry: () => v
         <div>
           <AlertCircle className="mx-auto text-orange-500" size={48} />
           <h2 className="mt-4 text-xl font-black text-slate-800">Sesi Berakhir</h2>
-          <p className="mt-2 text-sm text-slate-500">Sesi Anda telah berakhir. Silakan login kembali.</p>
-          <a href="/login" className="mt-5 inline-flex rounded-2xl bg-blue-600 px-5 py-3 text-sm font-black text-white hover:bg-blue-700 transition-colors">
-            Login Kembali
-          </a>
+          <p className="mt-2 text-sm text-slate-500">Sesi Anda telah berakhir. Silakan masuk kembali.</p>
+          <Link to="/login" className="mt-5 inline-flex rounded-2xl bg-blue-600 px-5 py-3 text-sm font-black text-white hover:bg-blue-700 transition-colors">
+            Masuk Kembali
+          </Link>
         </div>
       </div>
     );

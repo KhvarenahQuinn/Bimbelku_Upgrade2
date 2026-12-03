@@ -151,11 +151,11 @@ function TutorGroup({ tutors, duplicate = false }: { tutors: TutorCardData[]; du
   return (
     <div className={`flex shrink-0 gap-4 px-2 ${duplicate ? "tutor-ticker-clone" : ""}`} aria-hidden={duplicate || undefined}>
       {tutors.map((tutor, index) => (
-        <article key={`${duplicate ? "copy" : "original"}-${tutor.id}`} tabIndex={duplicate ? -1 : 0} className="group hover-scale-110 relative aspect-[4/5] w-52 shrink-0 overflow-hidden rounded-3xl border border-white/10 bg-slate-800 shadow-2xl transition-transform duration-300 sm:w-56 lg:w-60">
+        <article key={`${duplicate ? "copy" : "original"}-${tutor.id}`} className="group hover-scale-110 relative aspect-[4/5] w-52 shrink-0 overflow-hidden rounded-3xl border border-white/10 bg-slate-800 shadow-2xl transition-transform duration-300 sm:w-56 lg:w-60">
           {tutor.imageUrl ? (
             <img src={tutor.imageUrl} alt={duplicate ? "" : tutor.title} loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
           ) : (
-            <div className={`absolute inset-0 grid place-items-center ${placeholderTones[index]}`}>
+            <div className={`absolute inset-0 grid place-items-center ${placeholderTones[index % placeholderTones.length]}`}>
               <div className="px-4 text-center">
                 <UserRound size={48} className="mx-auto text-white/70" />
                 <p className="mt-3 text-[11px] font-extrabold">Foto belum tersedia</p>

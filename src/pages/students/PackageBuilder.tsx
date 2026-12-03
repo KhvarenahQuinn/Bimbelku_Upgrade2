@@ -1620,12 +1620,39 @@ export default function PackageBuilder() {
             ) : (
               <p className="mt-5 text-sm leading-6 text-slate-300">Lengkapi alokasi sesi untuk melihat harga akhir.</p>
             )}
+            {planMissingItems.length > 0 && (
+              <div role="status" className="mt-4 rounded-2xl border border-amber-300/30 bg-amber-400/15 p-3 text-xs text-amber-100">
+                <p className="font-black uppercase tracking-wider text-amber-200">Yang masih perlu diisi ({planMissingItems.length})</p>
+                <ul className="mt-1.5 space-y-1 font-semibold leading-5">
+                  {planMissingItems.slice(0, 5).map((item) => (
+                    <li key={item} className="flex gap-2">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <button data-tour="package-review-order" type="button" disabled={!draftValid || !quote || submitting} onClick={() => setSummaryOpen(true)} className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white font-black text-slate-950 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40">
               <FileCheck2 size={18} />
               Periksa Pesanan
             </button>
           </aside>
         </section>
+
+        {step < 3 && planMissingItems.length > 0 && (
+          <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 lg:hidden">
+            <p className="text-xs font-black uppercase tracking-wider text-amber-800">Yang masih perlu diisi ({planMissingItems.length})</p>
+            <ul className="mt-2 space-y-1.5 text-xs font-semibold leading-5 text-amber-900">
+              {planMissingItems.slice(0, 5).map((item) => (
+                <li key={item} className="flex gap-2">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-500" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm min-[420px]:grid-cols-2">
           {step > 0 ? <button type="button" onClick={() => moveStep(step - 1)} className="min-h-12 min-w-0 rounded-xl border border-slate-200 px-4 text-sm font-black text-slate-700">Kembali</button> : <p className="flex min-h-12 min-w-0 items-center break-words text-sm leading-5 text-slate-500">Lengkapi tahap pertama untuk melanjutkan.</p>}
