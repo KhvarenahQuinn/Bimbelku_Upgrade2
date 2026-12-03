@@ -39,7 +39,7 @@ bimbelku-backend/bimbelku_db
 
 # — do not commit
 .mylarp/
-
+.kilocode/
 # IYKYK
 AGENTS.md
 
@@ -54,6 +54,8 @@ mytemuan.md
 # Playwright artifacts
 test-results/
 playwright-report/
+
+
 
 
 

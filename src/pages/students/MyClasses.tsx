@@ -923,7 +923,7 @@ export default function MyClasses() {
             {selected.class_kind !== "group" && selected.viewer_only && <p className="rounded-xl bg-indigo-50 p-3 text-xs font-bold leading-5 text-indigo-800">Kamu dapat mengikuti jadwal ini. Absen dan konfirmasi sesi dilakukan oleh akun pemesan.</p>}
             {selected.class_kind !== "group" && !selected.viewer_only && selected.order?.status === "paid" && <Button variant="outline" className="rounded-xl border-indigo-200 text-indigo-700" onClick={() => { setHubReturnClass(selected); setHubBookingId(selected.id); setSelected(null); }}><MessageCircle size={16} className="mr-2" />Buka ruang belajar</Button>}
             {selected.can_report_teacher_absence && <Button variant="outline" className="rounded-xl border-rose-200 text-rose-700" onClick={() => setAbsenceReport(selected)}><ShieldAlert size={16} className="mr-2" />Tutor belum hadir setelah 15 menit</Button>}
-            {selected.can_appeal_lapsed_session && <Button variant="outline" className="rounded-xl border-amber-200 text-amber-800" onClick={() => setAppeal(selected)}><MessageSquareWarning size={16} className="mr-2" />Sesi tidak terlaksana</Button>}
+            {selected.can_appeal_lapsed_session && <Button variant="outline" className="rounded-xl border-amber-200 text-amber-800" onClick={() => setAppeal(selected)}><MessageSquareWarning size={16} className="mr-2" />Kendala sesi / tidak terlaksana</Button>}
             {selected.completion_notes && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4"><div className="flex items-center gap-2 font-black text-emerald-900"><FileCheck2 size={18} />Hasil belajar dari tutor</div><div className="mt-3 flex flex-wrap gap-2"><span className="rounded-full bg-white px-3 py-1.5 text-xs font-black text-emerald-800">Durasi aktual {selected.actual_duration_minutes ?? "-"} menit</span>{selected.scheduled_duration_minutes ? <span className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-slate-600">Jadwal {selected.scheduled_duration_minutes} menit</span> : null}</div><p className="mt-3 text-sm leading-6 text-emerald-800">{selected.completion_notes}</p>{selected.objection_deadline && <p className="mt-2 text-xs font-bold text-emerald-700">Batas keputusan: {dateTime(selected.objection_deadline)}</p>}</div>}
             {selected.dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800"><MessageSquareWarning className="shrink-0" /><div><p className="font-black">Keberatan {selected.dispute.status}</p><p className="mt-1 leading-6">{selected.dispute.reason}</p></div></div>}
             {selected.refund && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800"><ShieldAlert className="shrink-0" /><div><p className="font-black">Refund {selected.refund.status} · {rupiah(selected.refund.amount)}</p><p className="mt-1">{selected.refund.reason}</p></div></div>}
@@ -969,13 +969,13 @@ export default function MyClasses() {
       }}>
         <DialogContent className="rounded-[2rem] sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Sesi tidak terlaksana</DialogTitle>
-            <DialogDescription>Ceritakan kronologi. Admin akan memeriksa bukti kehadiran kedua pihak sebelum memutus refund.</DialogDescription>
+            <DialogTitle>Kendala sesi / tidak terlaksana</DialogTitle>
+            <DialogDescription>Khusus jika sesi terhenti atau batal karena gangguan jaringan, kendala teknis, atau kesepakatan bersama. Admin akan memeriksa bukti kedua pihak sebelum memutus refund.</DialogDescription>
           </DialogHeader>
           <form onSubmit={submitAppeal} className="space-y-4">
-            <div><Label>Kronologi</Label><Textarea required minLength={30} maxLength={3000} className="mt-2 min-h-32 rounded-xl" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} placeholder="Contoh: saya menunggu di ruang kelas 20 menit, tetapi tutor tidak pernah masuk dan tidak mengirim pesan." /></div>
+            <div><Label>Kronologi</Label><Textarea required minLength={30} maxLength={3000} className="mt-2 min-h-32 rounded-xl" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} placeholder="Contoh: koneksi internet terputus di tengah sesi atau ruang belajar mengalami kendala teknis sehingga pembelajaran tidak dapat dilanjutkan." /></div>
             <div><Label>Bukti tambahan <span className="font-normal text-slate-400">(opsional)</span></Label><Input className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => setAppealEvidence(event.target.files?.[0] || null)} /></div>
-            <Button className="w-full rounded-xl bg-amber-600 hover:bg-amber-700" disabled={processing === appeal?.id || appealReason.trim().length < 30}>Kirim banding</Button>
+            <Button className="w-full rounded-xl bg-amber-600 hover:bg-amber-700" disabled={processing === appeal?.id || appealReason.trim().length < 30}>Kirim laporan</Button>
           </form>
         </DialogContent>
       </Dialog>
@@ -986,7 +986,7 @@ export default function MyClasses() {
 
       <Dialog open={Boolean(absenceReport)} onOpenChange={(open) => !open && setAbsenceReport(null)}>
         <DialogContent className="rounded-[2rem] sm:max-w-lg">
-          <DialogHeader><DialogTitle>Laporkan tutor tidak hadir</DialogTitle><DialogDescription>Laporan tersedia setelah tutor terlambat lebih dari 15 menit. Admin akan memeriksa bukti sebelum refund penuh dan sanksi diputuskan.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Laporkan tutor tidak hadir</DialogTitle><DialogDescription>Khusus jika tutor tidak masuk ruang belajar/lokasi lebih dari 15 menit setelah jadwal mulai. Admin akan memeriksa bukti sebelum refund penuh dan sanksi diputuskan.</DialogDescription></DialogHeader>
           <form onSubmit={submitTeacherAbsence} className="space-y-4">
             <Textarea required minLength={30} maxLength={2500} className="min-h-36 rounded-xl" value={absenceReason} onChange={(event) => setAbsenceReason(event.target.value)} placeholder="Jelaskan waktu menunggu, upaya menghubungi tutor, dan keadaan di lokasi/ruang online" />
             <div><Label>Bukti yang dapat diperiksa</Label><Input required className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectAbsenceEvidence(event.target.files?.[0])} /></div>

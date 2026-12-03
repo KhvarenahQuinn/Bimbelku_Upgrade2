@@ -294,7 +294,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                       <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-800">{item.cost_bearer === "platform" ? "Ditanggung platform" : "Potong hak tutor"}</span>
                       {item.decided_by === "admin" && <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">Diputuskan admin</span>}
                       {item.source_type === "tutor_exit" && <span className="rounded-full bg-sky-50 px-2 py-1 text-sky-700">Sisa paket · tutor berhenti</span>}
-                      {item.source_type === "lapsed_session" && <span className="rounded-full bg-indigo-50 px-2 py-1 text-indigo-700">Banding sesi tidak terlaksana</span>}
+                      {item.source_type === "lapsed_session" && <span className="rounded-full bg-indigo-50 px-2 py-1 text-indigo-700">Kendala sesi tidak terlaksana</span>}
                     </div>
                     {item.decision_notes && <p className="mt-1 text-[11px] leading-5 text-slate-400">Catatan keputusan: {item.decision_notes}</p>}
                   </div>
