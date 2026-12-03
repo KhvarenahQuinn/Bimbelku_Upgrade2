@@ -131,9 +131,26 @@ export default function PackageReschedule() {
     return next;
   }));
 
+  const getSessionDateErrors = (draft: Draft) => {
+    const minDate = earliest(draft.time, bookingLeadHours);
+    const counts = new Map<string, number>();
+    draft.schedules.forEach((schedule) => {
+      const datePart = schedule.slice(0, 10);
+      if (datePart) counts.set(datePart, (counts.get(datePart) || 0) + 1);
+    });
+    return draft.schedules.map((schedule) => {
+      const datePart = schedule.slice(0, 10);
+      if (!datePart) return "Tanggal sesi wajib diisi.";
+      if (datePart < minDate) return `Tanggal paling cepat ${minDate}.`;
+      if ((counts.get(datePart) || 0) > 1) return "Tanggal sesi tidak boleh duplikat.";
+      return null;
+    });
+  };
+
   const submit = async () => {
-    if (!drafts.length || drafts.some((draft) => !draft.startDate || !draft.time || draft.schedules.length !== draft.count)) {
-      notify.error("Lengkapi tanggal, jam, dan hari belajar sesuai jumlah sesi sebelum menyimpan.");
+    const hasInvalidDate = drafts.some((draft) => getSessionDateErrors(draft).some(Boolean));
+    if (!drafts.length || drafts.some((draft) => !draft.startDate || !draft.time || draft.schedules.length !== draft.count) || hasInvalidDate) {
+      notify.error("Periksa dan lengkapi seluruh tanggal, jam, serta hari belajar sebelum menyimpan.");
       return;
     }
     setSaving(true);
@@ -157,19 +174,27 @@ export default function PackageReschedule() {
         <div className="rounded-3xl border border-rose-200 bg-rose-50 p-6 text-center"><AlertCircle className="mx-auto text-rose-500"/><p className="mt-3 font-bold text-rose-800">{error}</p><button onClick={() => void load()} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 font-black text-rose-700"><RefreshCw size={16}/>Coba lagi</button></div>
       ) : <>
         <div className="space-y-4">
-          {drafts.map((draft) => <section key={draft.id} className="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm sm:p-6">
+          {drafts.map((draft) => {
+            const sessionErrors = getSessionDateErrors(draft);
+            return <section key={draft.id} className="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-black text-slate-900">{draft.name}</h2><p className="mt-1 text-xs font-semibold text-slate-500">{draft.count} sesi · {duration} jam/pertemuan</p></div><span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-black text-indigo-700">Cari ulang setelah disimpan</span></div>
             <div className="mt-5 grid gap-4 md:grid-cols-2">
-              <label><span className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">Mulai belajar</span><input type="date" min={earliest(draft.time, bookingLeadHours)} value={draft.startDate} onChange={(e) => update(draft.id,{startDate:e.target.value})} className="form-field"/></label>
-              <label className="min-w-0"><span className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">Jam belajar</span><ResponsiveSelect value={draft.time} onValueChange={(time)=>update(draft.id,{time})} ariaLabel={`Pilih jam belajar ${draft.name}`} tone="emerald" className="border-emerald-300 bg-emerald-50 text-emerald-800" options={compatibleSlots.map((slot)=>({ value: slot.start_time.slice(0,5), label: slot.label || `${slot.start_time.slice(0,5).replace(":", ".")} WIB` }))}/></label>
+              <div>
+                <label htmlFor={`reschedule-start-${draft.id}`} className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">Mulai belajar</label>
+                <input id={`reschedule-start-${draft.id}`} type="date" min={earliest(draft.time, bookingLeadHours)} value={draft.startDate} onChange={(e) => update(draft.id,{startDate:e.target.value})} className="form-field"/>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor={`reschedule-time-${draft.id}`} className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">Jam belajar</label>
+                <ResponsiveSelect id={`reschedule-time-${draft.id}`} value={draft.time} onValueChange={(time)=>update(draft.id,{time})} ariaLabel={`Pilih jam belajar ${draft.name}`} tone="emerald" className="border-emerald-300 bg-emerald-50 text-emerald-800" options={compatibleSlots.map((slot)=>({ value: slot.start_time.slice(0,5), label: slot.label || `${slot.start_time.slice(0,5).replace(":", ".")} WIB` }))}/>
+              </div>
             </div>
             {draft.count === 1 ? (
               <p className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs font-semibold leading-5 text-indigo-800">Mapel ini hanya memiliki satu sesi. Tanggal dan jam di atas adalah jadwal yang akan dicari ulang—tidak perlu memilih pola hari berulang.</p>
             ) : (
               <div className="mt-4"><p className="mb-2 text-xs font-black uppercase tracking-wider text-slate-500">Hari belajar · pilih paling banyak {Math.min(4, draft.count)}</p><div className="grid grid-cols-4 gap-2 sm:grid-cols-7">{WEEKDAYS.map((day)=>{const active=draft.weekdays.includes(day.value); const disabled=!active&&draft.weekdays.length>=Math.min(4,draft.count); return <button key={day.value} type="button" disabled={disabled} aria-pressed={active} onClick={()=>{const days=active?draft.weekdays.filter(v=>v!==day.value):[...draft.weekdays,day.value].sort((a,b)=>a-b); update(draft.id,{weekdays:days});}} className={`min-h-11 rounded-xl border text-xs font-black ${active?"border-indigo-600 bg-indigo-600 text-white":"border-slate-200 bg-white text-slate-600 disabled:opacity-30"}`}>{day.short}</button>})}</div><p className="mt-2 text-xs text-slate-500">Ketuk hari aktif untuk membatalkannya, lalu pilih hari lain.</p></div>
             )}
-            <div className="mt-5 rounded-2xl bg-slate-50 p-4"><p className="flex items-center gap-2 text-sm font-black text-slate-800"><CalendarClock size={17}/>Tanggal pertemuan</p><ol className="mt-3 grid gap-2 sm:grid-cols-2">{draft.schedules.map((schedule,index)=><li key={`${draft.id}-${index}`} className="rounded-xl bg-white p-3 text-xs font-bold text-slate-600"><span>{index+1}. {formatWibDate(schedule,{weekday:"short",day:"numeric",month:"short"})} · {draft.time.replace(":", ".")} WIB</span>{draft.count > 1 && <input type="date" min={earliest(draft.time, bookingLeadHours)} value={schedule.slice(0,10)} onChange={(e)=>setDrafts(current=>current.map(item=>{if(item.id!==draft.id)return item; const schedules=[...item.schedules]; schedules[index]=`${e.target.value}T${item.time}`; schedules.sort((a,b)=>(parseJakartaDateTime(a)?.getTime()??0)-(parseJakartaDateTime(b)?.getTime()??0)); return {...item,schedules};}))} className="mt-2 min-h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-2"/>}</li>)}</ol>{draft.schedules.length !== draft.count && <p className="mt-3 text-xs font-bold text-amber-700">Pilih setidaknya satu hari belajar agar {draft.count} tanggal sesi dapat disusun.</p>}</div>
-          </section>)}
+            <div className="mt-5 rounded-2xl bg-slate-50 p-4"><p className="flex items-center gap-2 text-sm font-black text-slate-800"><CalendarClock size={17}/>Tanggal pertemuan</p><ol className="mt-3 grid gap-2 sm:grid-cols-2">{draft.schedules.map((schedule,index)=>{ const dateErr = sessionErrors[index]; return <li key={`${draft.id}-${index}`} className="rounded-xl bg-white p-3 text-xs font-bold text-slate-600"><span>{index+1}. {formatWibDate(schedule,{weekday:"short",day:"numeric",month:"short"})} · {draft.time.replace(":", ".")} WIB</span>{draft.count > 1 && <><input type="date" aria-label={`Tanggal sesi ${index + 1}`} aria-invalid={Boolean(dateErr)} min={earliest(draft.time, bookingLeadHours)} value={schedule.slice(0,10)} onChange={(e)=>setDrafts(current=>current.map(item=>{if(item.id!==draft.id)return item; const schedules=[...item.schedules]; schedules[index]=`${e.target.value}T${item.time}`; schedules.sort((a,b)=>(parseJakartaDateTime(a)?.getTime()??0)-(parseJakartaDateTime(b)?.getTime()??0)); return {...item,schedules};}))} className={`form-field mt-2 ${dateErr ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : ""}`}/>{dateErr && <p className="mt-1 text-xs font-semibold text-rose-600">{dateErr}</p>}</>}</li>; })}</ol>{draft.schedules.length !== draft.count && <p className="mt-3 text-xs font-bold text-amber-700">Pilih setidaknya satu hari belajar agar {draft.count} tanggal sesi dapat disusun.</p>}</div>
+          </section>; })}
         </div>
         <div className="sticky bottom-20 z-20 rounded-2xl border border-indigo-100 bg-white/95 p-3 shadow-xl backdrop-blur sm:bottom-4"><button onClick={submit} disabled={saving||!drafts.length} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-black text-white disabled:opacity-50">{saving?<Loader2 className="animate-spin" size={18}/>:<CheckCircle2 size={18}/>} {saving?"Menyimpan & mencari tutor…":"Simpan Jadwal & Cari Tutor Lagi"}</button></div>
       </>}

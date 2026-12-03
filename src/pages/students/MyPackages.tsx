@@ -1,5 +1,5 @@
 import { notify } from "@/lib/notify";
-import { formatWibDate, formatWibDateTime } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, toJakartaDateTimeInput } from "@/lib/date";
 import { formatSearchAge } from "@/lib/duration";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -475,12 +475,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
 
   const openReplacementReschedule = (replacement: NonNullable<NonNullable<PackageData["subjects"]>[number]["teacher_replacement"]>) => {
     setRescheduleTarget(replacement);
-    setReplacementSchedules(replacement.sessions.map((session) => {
-      const date = validDate(session.start_at);
-      if (!date) return "";
-      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-      return local.toISOString().slice(0, 16);
-    }));
+    setReplacementSchedules(replacement.sessions.map((session) => toJakartaDateTimeInput(validDate(session.start_at))));
   };
 
   const submitReplacementReschedule = async (event: FormEvent) => {
@@ -941,8 +936,9 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
             </DialogHeader>
             <form onSubmit={submitReplacement} className="min-w-0 space-y-4">
               <div className="rounded-2xl bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">Admin akan memeriksa pengajuan. Jika disetujui, hanya sesi mendatang yang dibekukan; progress dan sesi selesai tetap utuh.</div>
-              <label className="block min-w-0 text-sm font-black text-slate-700">Alasan
-                <select value={replacementReason} onChange={(event) => setReplacementReason(event.target.value)} className="mt-2 block h-12 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3">
+              <div className="min-w-0">
+                <label htmlFor="replacement-reason" className="block text-sm font-black text-slate-700">Alasan</label>
+                <select id="replacement-reason" value={replacementReason} onChange={(event) => setReplacementReason(event.target.value)} className="form-field mt-2">
                   <option value="communication">Masalah komunikasi</option>
                   <option value="schedule">Masalah jadwal</option>
                   <option value="learning_fit">Metode belajar kurang cocok</option>
@@ -950,13 +946,18 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                   <option value="conduct">Sikap atau perilaku</option>
                   <option value="other">Lainnya</option>
                 </select>
-              </label>
-              <label className="block min-w-0 text-sm font-black text-slate-700">Penjelasan
-                <textarea required minLength={20} maxLength={2000} value={replacementDetail} onChange={(event) => setReplacementDetail(event.target.value)} className="mt-2 block min-h-32 w-full min-w-0 max-w-full resize-y rounded-xl border border-slate-200 p-3 font-normal" placeholder="Jelaskan masalah dan dampaknya pada proses belajar." />
-              </label>
-              <label className="block min-w-0 text-sm font-black text-slate-700">Bukti opsional
-                <input type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectReplacementEvidence(event.target.files?.[0] || null)} className="mt-2 block w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 p-3 text-xs font-normal file:mr-2 file:max-w-[8rem] file:truncate" />
-              </label>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="replacement-detail" className="block text-sm font-black text-slate-700">Penjelasan</label>
+                <textarea id="replacement-detail" required minLength={20} maxLength={2000} value={replacementDetail} onChange={(event) => setReplacementDetail(event.target.value)} className="form-textarea mt-2 min-h-32 resize-y" placeholder="Jelaskan masalah dan dampaknya pada proses belajar." />
+                <p className={`mt-1 text-xs font-semibold ${replacementDetail.trim().length >= 20 ? "text-emerald-600" : "text-slate-500"}`}>
+                  {replacementDetail.trim().length}/20 karakter minimal
+                </p>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="replacement-evidence" className="block text-sm font-black text-slate-700">Bukti opsional</label>
+                <input id="replacement-evidence" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectReplacementEvidence(event.target.files?.[0] || null)} className="form-field mt-2 overflow-hidden p-3 text-xs font-normal file:mr-2 file:max-w-[8rem] file:truncate" />
+              </div>
               <div className="grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => setReplacementTarget(null)} className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-black">Kembali</button><button disabled={processing !== null || replacementDetail.trim().length < 20} className="min-h-11 w-full rounded-xl bg-indigo-600 px-3 text-sm font-black text-white disabled:opacity-50">{processing !== null ? "Mengirim..." : "Kirim pengajuan"}</button></div>
             </form>
           </DialogContent>
@@ -966,7 +967,12 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
           <DialogContent className="max-h-[92dvh] overflow-x-hidden overflow-y-auto rounded-[1.5rem] sm:max-w-lg sm:rounded-[2rem]">
             <DialogHeader><DialogTitle>Ubah jadwal sesi tersisa</DialogTitle><DialogDescription>Semua jadwal paling cepat 24 jam dari sekarang dan menggunakan menit 00.</DialogDescription></DialogHeader>
             <form onSubmit={submitReplacementReschedule} className="min-w-0 space-y-3">
-              {replacementSchedules.map((value, index) => <label key={index} className="block min-w-0 text-sm font-black text-slate-700">Sesi {index + 1}<input required type="datetime-local" step={3600} value={value} onChange={(event) => setReplacementSchedules((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} className="mt-2 block h-12 w-full min-w-0 max-w-full rounded-xl border border-slate-200 px-3 text-sm font-normal" /></label>)}
+              {replacementSchedules.map((value, index) => (
+                <div key={index} className="min-w-0">
+                  <label htmlFor={`reschedule-session-${index}`} className="block text-sm font-black text-slate-700">Sesi {index + 1}</label>
+                  <input id={`reschedule-session-${index}`} required type="datetime-local" min={toJakartaDateTimeInput(new Date(Date.now() + 24 * 60 * 60 * 1000))} step={3600} value={value} onChange={(event) => setReplacementSchedules((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} className="form-field mt-2 text-sm font-normal" />
+                </div>
+              ))}
               <div className="grid gap-2 pt-2 sm:grid-cols-2"><button type="button" onClick={() => setRescheduleTarget(null)} className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-black">Kembali</button><button disabled={processing !== null || replacementSchedules.some((value) => !value)} className="min-h-11 w-full rounded-xl bg-indigo-600 px-3 text-sm font-black text-white disabled:opacity-50">{processing !== null ? "Menyimpan..." : "Simpan jadwal"}</button></div>
             </form>
           </DialogContent>

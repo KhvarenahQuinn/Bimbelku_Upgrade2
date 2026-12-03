@@ -75,6 +75,13 @@ export default function Profile() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    name?: string;
+    phone?: string;
+    address?: string;
+    coordinates?: string;
+    locationConsent?: string;
+  }>({});
 
   // 1. FETCH DATA USER
   useEffect(() => {
@@ -256,28 +263,32 @@ export default function Profile() {
   // 3. HANDLER SIMPAN PERUBAHAN
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const nextErrors: typeof fieldErrors = {};
     if (!isValidPersonName(user.name)) {
-      notify.error("Nama lengkap harus berisi huruf dan tidak boleh memuat angka.");
-      return;
+      nextErrors.name = "Nama lengkap harus berisi huruf dan tidak boleh memuat angka.";
     }
     if (!isValidPhone(user.phone)) {
-      notify.error("Nomor WhatsApp/telepon harus berisi 8–15 angka.");
-      return;
+      nextErrors.phone = "Nomor WhatsApp/telepon harus berisi 8–15 angka.";
     }
     if (locationSetupRequested) {
       if (!user.address.trim()) {
-        notify.error("Alamat lengkap wajib diisi untuk kelas offline.");
-        addressInputRef.current?.focus();
-        return;
+        nextErrors.address = "Alamat lengkap wajib diisi untuk kelas offline.";
       }
       if (!user.latitude.trim() || !user.longitude.trim() || !Number.isFinite(Number(user.latitude)) || !Number.isFinite(Number(user.longitude))) {
-        notify.error("Tandai titik lokasi di peta atau tekan Gunakan lokasi saat ini terlebih dahulu.");
-        return;
+        nextErrors.coordinates = "Tandai titik lokasi di peta atau tekan Gunakan lokasi saat ini terlebih dahulu.";
       }
       if (!user.location_consent_at) {
-        notify.error("Centang persetujuan penggunaan lokasi terlebih dahulu.");
-        return;
+        nextErrors.locationConsent = "Centang persetujuan penggunaan lokasi terlebih dahulu.";
       }
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      const firstMessage = nextErrors.name || nextErrors.phone || nextErrors.address || nextErrors.coordinates || nextErrors.locationConsent;
+      if (firstMessage) notify.error(firstMessage);
+      if (nextErrors.address && !nextErrors.name && !nextErrors.phone) {
+        addressInputRef.current?.focus();
+      }
+      return;
     }
 
     setIsSaving(true);
@@ -512,10 +523,15 @@ export default function Profile() {
                                 id="student-profile-name"
                                 type="text" 
                                 value={user.name}
-                                onChange={(e) => setUser({...user, name: sanitizePersonName(e.target.value)})}
-                                className="w-full p-4 bg-slate-50 rounded-2xl font-bold text-slate-700 outline-none focus:bg-white focus:ring-4 focus:ring-blue-50 border border-transparent focus:border-blue-200 transition-all placeholder:text-slate-300"
+                                aria-invalid={Boolean(fieldErrors.name)}
+                                onChange={(e) => {
+                                  setUser({...user, name: sanitizePersonName(e.target.value)});
+                                  setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                                }}
+                                className={`w-full p-4 bg-slate-50 rounded-2xl font-bold text-slate-700 outline-none focus:bg-white focus:ring-4 transition-all placeholder:text-slate-300 border ${fieldErrors.name ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-transparent focus:border-blue-200 focus:ring-blue-50"}`}
                                 placeholder="Masukkan nama lengkap"
                             />
+                            {fieldErrors.name && <p className="text-xs font-bold text-rose-600">{fieldErrors.name}</p>}
                         </div>
 
                         <div className="space-y-2">
@@ -527,10 +543,15 @@ export default function Profile() {
                                 autoComplete="tel"
                                 maxLength={16}
                                 value={user.phone}
-                                onChange={(e) => setUser({...user, phone: sanitizePhoneInput(e.target.value)})}
-                                className="w-full p-4 bg-slate-50 rounded-2xl font-bold text-slate-700 outline-none focus:bg-white focus:ring-4 focus:ring-blue-50 border border-transparent focus:border-blue-200 transition-all placeholder:text-slate-300"
+                                aria-invalid={Boolean(fieldErrors.phone)}
+                                onChange={(e) => {
+                                  setUser({...user, phone: sanitizePhoneInput(e.target.value)});
+                                  setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                                }}
+                                className={`w-full p-4 bg-slate-50 rounded-2xl font-bold text-slate-700 outline-none focus:bg-white focus:ring-4 transition-all placeholder:text-slate-300 border ${fieldErrors.phone ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-transparent focus:border-blue-200 focus:ring-blue-50"}`}
                                 placeholder="Nomor yang dapat dihubungi saat kelas offline"
                             />
+                            {fieldErrors.phone && <p className="text-xs font-bold text-rose-600">{fieldErrors.phone}</p>}
                         </div>
 
                         <div className="grid gap-4 sm:grid-cols-2">
@@ -638,7 +659,8 @@ export default function Profile() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2 md:col-span-2">
                   <label htmlFor="student-profile-address" className="text-xs font-black uppercase tracking-widest text-slate-400">Alamat lengkap</label>
-                  <textarea id="student-profile-address" ref={addressInputRef} value={user.address} onChange={(event) => setUser({ ...user, address: event.target.value })} rows={3} className="w-full resize-y rounded-2xl border border-transparent bg-slate-50 p-4 font-medium text-slate-700 outline-none transition focus:border-emerald-200 focus:bg-white focus:ring-4 focus:ring-emerald-50" placeholder="Alamat belajar untuk kelas offline" />
+                  <textarea id="student-profile-address" ref={addressInputRef} value={user.address} aria-invalid={Boolean(fieldErrors.address)} onChange={(event) => { setUser({ ...user, address: event.target.value }); setFieldErrors((prev) => ({ ...prev, address: undefined })); }} rows={3} className={`w-full resize-y rounded-2xl border bg-slate-50 p-4 font-medium text-slate-700 outline-none transition focus:bg-white focus:ring-4 ${fieldErrors.address ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-transparent focus:border-emerald-200 focus:ring-emerald-50"}`} placeholder="Alamat belajar untuk kelas offline" />
+                  {fieldErrors.address && <p className="text-xs font-bold text-rose-600">{fieldErrors.address}</p>}
                 </div>
                 <div className="md:col-span-2">
                   <MapLocationPicker
@@ -655,11 +677,14 @@ export default function Profile() {
                         maps_link: mapsLink,
                         location_consent_at: current.location_consent_at || new Date().toISOString(),
                       }));
+                      setFieldErrors((prev) => ({ ...prev, coordinates: undefined, locationConsent: undefined }));
                     }}
                     onApplySuggestedAddress={(suggestedAddress) => {
                       setUser((current) => ({ ...current, address: suggestedAddress }));
+                      setFieldErrors((prev) => ({ ...prev, address: undefined }));
                     }}
                   />
+                  {fieldErrors.coordinates && <p className="mt-2 text-xs font-bold text-rose-600">{fieldErrors.coordinates}</p>}
                 </div>
                 <div className="md:col-span-2">
                   <div className={`flex items-start gap-3 rounded-2xl border p-4 ${user.latitude && user.longitude ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
@@ -675,10 +700,11 @@ export default function Profile() {
                   </div>
                 </div>
               </div>
-              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm font-semibold leading-6 text-emerald-900">
-                <input type="checkbox" checked={Boolean(user.location_consent_at)} onChange={(event) => setUser({ ...user, location_consent_at: event.target.checked ? new Date().toISOString() : null })} className="mt-1 h-5 w-5 rounded border-emerald-300 text-emerald-600" />
+              <label className={`mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-sm font-semibold leading-6 ${fieldErrors.locationConsent ? "border-rose-300 bg-rose-50 text-rose-900" : "border-emerald-100 bg-emerald-50 text-emerald-900"}`}>
+                <input type="checkbox" aria-invalid={Boolean(fieldErrors.locationConsent)} checked={Boolean(user.location_consent_at)} onChange={(event) => { setUser({ ...user, location_consent_at: event.target.checked ? new Date().toISOString() : null }); setFieldErrors((prev) => ({ ...prev, locationConsent: undefined })); }} className="mt-1 h-5 w-5 rounded border-emerald-300 text-emerald-600" />
                 Saya mengizinkan lokasi ini dipakai untuk pencocokan tutor dan pelaksanaan kelas offline.
               </label>
+              {fieldErrors.locationConsent && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.locationConsent}</p>}
               <div className="mt-4 space-y-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 sm:p-5">
                 <p className="text-sm leading-6 text-slate-600">
                   Lokasi dipakai sistem untuk mencocokkan tutor offline terdekat. Kamu cukup memilih titik di peta atau mengatur lokasi dari perangkat; data teknisnya disimpan otomatis.

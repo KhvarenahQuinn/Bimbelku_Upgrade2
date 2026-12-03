@@ -934,7 +934,7 @@ export default function MyClasses() {
           setDisputeEvidence(null);
         }
       }}>
-        <DialogContent className="rounded-[2rem] sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-[2rem] sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Ada masalah dengan sesi?</DialogTitle>
             <DialogDescription>Pilih masalah yang paling sesuai. Admin akan memeriksa sesi dan hak tutor ditahan sementara.</DialogDescription>
@@ -946,9 +946,15 @@ export default function MyClasses() {
                   <button type="button" key={option} onClick={() => setDisputeCategory(option)} className={`rounded-xl border px-4 py-3 text-left text-sm font-bold transition ${disputeCategory === option ? "border-rose-300 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"}`}>{option}</button>
                 ))}
               </div>
-              <div><Label>Ceritakan sedikit lagi <span className="font-normal text-slate-400">(opsional)</span></Label><Textarea maxLength={2500} className="mt-2 min-h-24 rounded-xl" value={disputeReason} onChange={(event) => setDisputeReason(event.target.value)} placeholder="Contoh: sesi berhenti setelah sekitar 20 menit." /></div>
+              <div>
+                <Label htmlFor="dispute-reason">Ceritakan sedikit lagi <span className="font-normal text-slate-400">(opsional)</span></Label>
+                <Textarea id="dispute-reason" maxLength={2500} className="mt-2 min-h-24 rounded-xl" value={disputeReason} onChange={(event) => setDisputeReason(event.target.value)} placeholder="Contoh: sesi berhenti setelah sekitar 20 menit." />
+              </div>
             </>
-            <div><Label>Bukti tambahan (opsional)</Label><Input className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectDisputeEvidence(event.target.files?.[0])} /></div>
+            <div>
+              <Label htmlFor="dispute-evidence">Bukti tambahan (opsional)</Label>
+              <Input id="dispute-evidence" className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectDisputeEvidence(event.target.files?.[0])} />
+            </div>
             <Button className="w-full rounded-xl bg-rose-600 hover:bg-rose-700" disabled={processing === dispute?.id || !disputeCategory}>Kirim ke Admin</Button>
           </form>
         </DialogContent>
@@ -961,30 +967,72 @@ export default function MyClasses() {
           setAppealEvidence(null);
         }
       }}>
-        <DialogContent className="rounded-[2rem] sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-[2rem] sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Kendala sesi / tidak terlaksana</DialogTitle>
             <DialogDescription>Khusus jika sesi terhenti atau batal karena gangguan jaringan, kendala teknis, atau kesepakatan bersama. Admin akan memeriksa bukti kedua pihak sebelum memutus refund.</DialogDescription>
           </DialogHeader>
           <form onSubmit={submitAppeal} className="space-y-4">
-            <div><Label>Kronologi</Label><Textarea required minLength={30} maxLength={3000} className="mt-2 min-h-32 rounded-xl" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} placeholder="Contoh: koneksi internet terputus di tengah sesi atau ruang belajar mengalami kendala teknis sehingga pembelajaran tidak dapat dilanjutkan." /></div>
-            <div><Label>Bukti tambahan <span className="font-normal text-slate-400">(opsional)</span></Label><Input className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => setAppealEvidence(event.target.files?.[0] || null)} /></div>
+            <div>
+              <Label htmlFor="appeal-reason">Kronologi</Label>
+              <Textarea id="appeal-reason" required minLength={30} maxLength={3000} className="mt-2 min-h-32 rounded-xl" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} placeholder="Contoh: koneksi internet terputus di tengah sesi atau ruang belajar mengalami kendala teknis sehingga pembelajaran tidak dapat dilanjutkan." />
+              <p className={`mt-1 text-xs font-semibold ${appealReason.trim().length >= 30 ? "text-emerald-600" : "text-slate-500"}`}>
+                {appealReason.trim().length}/30 karakter minimal
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="appeal-evidence">Bukti tambahan <span className="font-normal text-slate-400">(opsional)</span></Label>
+              <Input id="appeal-evidence" className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => setAppealEvidence(event.target.files?.[0] || null)} />
+            </div>
             <Button className="w-full rounded-xl bg-amber-600 hover:bg-amber-700" disabled={processing === appeal?.id || appealReason.trim().length < 30}>Kirim laporan</Button>
           </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={Boolean(ratingClass)} onOpenChange={(open) => !open && setRatingClass(null)}>
-        <DialogContent className="rounded-[2rem] sm:max-w-md"><DialogHeader><DialogTitle>Nilai sesi tutor</DialogTitle><DialogDescription>Penilaian hanya dapat dikirim satu kali.</DialogDescription></DialogHeader><div className="flex justify-center gap-2 py-3">{[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} onClick={() => setRating(value)} className={value <= rating ? "text-amber-400" : "text-slate-200"}><Star size={34} className="fill-current" /></button>)}</div><Textarea className="min-h-28 rounded-xl" value={review} onChange={(event) => setReview(event.target.value)} placeholder="Ceritakan pengalaman belajar, opsional" /><Button onClick={submitRating} disabled={processing === ratingClass?.id} className="w-full rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-600">Kirim {rating} bintang</Button></DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-[2rem] sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Nilai sesi tutor</DialogTitle>
+            <DialogDescription>Penilaian hanya dapat dikirim satu kali.</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-center gap-2 py-3" role="group" aria-label="Pilih jumlah bintang">
+            {[1, 2, 3, 4, 5].map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-label={`Beri ${value} bintang`}
+                aria-pressed={value === rating}
+                onClick={() => setRating(value)}
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl transition ${value <= rating ? "text-amber-400" : "text-slate-200"}`}
+              >
+                <Star size={34} className="fill-current" />
+              </button>
+            ))}
+          </div>
+          <div>
+            <Label htmlFor="rating-review">Ulasan belajar <span className="font-normal text-slate-400">(opsional)</span></Label>
+            <Textarea id="rating-review" className="mt-2 min-h-28 rounded-xl" value={review} onChange={(event) => setReview(event.target.value)} placeholder="Ceritakan pengalaman belajar, opsional" />
+          </div>
+          <Button onClick={submitRating} disabled={processing === ratingClass?.id} className="w-full rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-600">Kirim {rating} bintang</Button>
+        </DialogContent>
       </Dialog>
 
       <Dialog open={Boolean(absenceReport)} onOpenChange={(open) => !open && setAbsenceReport(null)}>
-        <DialogContent className="rounded-[2rem] sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-[2rem] sm:max-w-lg">
           <DialogHeader><DialogTitle>Laporkan tutor tidak hadir</DialogTitle><DialogDescription>Khusus jika tutor tidak masuk ruang belajar/lokasi lebih dari 15 menit setelah jadwal mulai. Admin akan memeriksa bukti sebelum refund penuh dan sanksi diputuskan.</DialogDescription></DialogHeader>
           <form onSubmit={submitTeacherAbsence} className="space-y-4">
-            <Textarea required minLength={30} maxLength={2500} className="min-h-36 rounded-xl" value={absenceReason} onChange={(event) => setAbsenceReason(event.target.value)} placeholder="Jelaskan waktu menunggu, upaya menghubungi tutor, dan keadaan di lokasi/ruang online" />
-            <div><Label>Bukti yang dapat diperiksa</Label><Input required className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectAbsenceEvidence(event.target.files?.[0])} /></div>
-            <Button disabled={processing === absenceReport?.id} className="w-full rounded-xl bg-rose-600 hover:bg-rose-700">Kirim laporan</Button>
+            <div>
+              <Label htmlFor="absence-reason">Kronologi ketidakhadiran</Label>
+              <Textarea id="absence-reason" required minLength={30} maxLength={2500} className="mt-2 min-h-36 rounded-xl" value={absenceReason} onChange={(event) => setAbsenceReason(event.target.value)} placeholder="Jelaskan waktu menunggu, upaya menghubungi tutor, dan keadaan di lokasi/ruang online" />
+              <p className={`mt-1 text-xs font-semibold ${absenceReason.trim().length >= 30 ? "text-emerald-600" : "text-slate-500"}`}>
+                {absenceReason.trim().length}/30 karakter minimal
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="absence-evidence">Bukti yang dapat diperiksa</Label>
+              <Input id="absence-evidence" required className="mt-2" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(event) => selectAbsenceEvidence(event.target.files?.[0])} />
+            </div>
+            <Button disabled={processing === absenceReport?.id || absenceReason.trim().length < 30} className="w-full rounded-xl bg-rose-600 hover:bg-rose-700">Kirim laporan</Button>
           </form>
         </DialogContent>
       </Dialog>

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import PackageBuilderShell from "@/components/PackageBuilderShell";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import GuestOrderIdentity, { type GuestLocation } from "@/components/GuestOrderIdentity";
 import PrivateParticipantsPicker from "@/components/PrivateParticipantsPicker";
 import { emptyParticipantDetail, type PrivateParticipantDetail } from "@/lib/privateParticipants";
@@ -701,20 +702,6 @@ export default function PackageBuilder() {
   }, [hasMultiSubjectPackage, loading, plan, step, tutorialStatusLoaded]);
 
   useEffect(() => {
-    if (!summaryOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) setSummaryOpen(false);
-    };
-    window.addEventListener("keydown", onEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onEscape);
-    };
-  }, [submitting, summaryOpen]);
-
-  useEffect(() => {
     if (!draftValid) {
       quoteRequestIdRef.current += 1;
       setQuote(null);
@@ -1266,8 +1253,9 @@ export default function PackageBuilder() {
         <section className={step === 0 ? "render-auto rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm sm:p-7" : "hidden"}>
           <h2 className="text-lg font-black text-slate-900">Jenjang dan metode</h2>
           <div className="mt-4 grid gap-4 md:grid-cols-3">
-            <Field label="Jenjang">
+            <Field label="Jenjang" htmlFor="builder-education-level">
               <ResponsiveSelect
+                id="builder-education-level"
                 value={level}
                 ariaLabel="Pilih jenjang"
                 placeholder="Pilih jenjang"
@@ -1278,8 +1266,9 @@ export default function PackageBuilder() {
                 onValueChange={(next) => { setLevel(next); setGrade(""); setLearningProgram(null); setSubjects(learningPath === "program" ? [createSubject(plan?.session_count || 0)] : subjects.map((item) => ({ ...item, curriculum_chapter_ids: [], chapter: "" }))); setQuote(null); }}
               />
             </Field>
-            <Field label={level === "Umum" ? "Tingkat" : "Kelas"}>
+            <Field label={level === "Umum" ? "Tingkat" : "Kelas"} htmlFor="builder-grade">
               <ResponsiveSelect
+                id="builder-grade"
                 value={grade}
                 ariaLabel={level === "Umum" ? "Pilih tingkat" : "Pilih kelas"}
                 placeholder={level ? (level === "Umum" ? "Pilih tingkat" : "Pilih kelas") : "Pilih jenjang dulu"}
@@ -1290,8 +1279,9 @@ export default function PackageBuilder() {
                 onValueChange={(next) => { setGrade(next); if (learningProgram?.grade && learningProgram.grade !== next) setLearningProgram(null); setSubjects(learningPath === "program" ? [createSubject(plan?.session_count || 0)] : subjects.map((item) => ({ ...item, curriculum_chapter_ids: [], chapter: "" }))); setQuote(null); }}
               />
             </Field>
-            <Field label="Metode belajar">
+            <Field label="Metode belajar" htmlFor="builder-learning-mode">
               <ResponsiveSelect
+                id="builder-learning-mode"
                 value={mode}
                 ariaLabel="Pilih metode belajar"
                 placeholder="Pilih metode belajar"
@@ -1370,8 +1360,9 @@ export default function PackageBuilder() {
                   )}
                 </div>
                 <div className="mt-4 grid gap-4 md:grid-cols-[1fr_220px]">
-                  <Field label="Mata pelajaran">
+                  <Field label="Mata pelajaran" htmlFor={`builder-subject-${item.key}`}>
                     <SubjectCombobox
+                      id={`builder-subject-${item.key}`}
                       options={subjectsForPicker(item)}
                       value={item.subject_name}
                       educationLevel={level}
@@ -1412,8 +1403,8 @@ export default function PackageBuilder() {
                     Jadwal pertama dapat dimulai minimal {bookingLeadHours} jam dari sekarang. Setelah pembayaran terkonfirmasi, pencarian tutor berlangsung maksimal {bookingRules.maximum_search_hours} jam dan dihentikan {bookingRules.matching_cutoff_hours} jam sebelum kelas.
                   </p>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <Field label="Mulai belajar">
-                      <input type="date" min={earliestScheduleDate(item.schedule_time || defaultSlotTime, bookingLeadHours)} value={item.schedule_start_date} onChange={(event) => updateSubject(item.key, { schedule_start_date: event.target.value })} className="form-field" />
+                    <Field label="Mulai belajar" htmlFor={`builder-start-date-${item.key}`}>
+                      <input id={`builder-start-date-${item.key}`} type="date" min={earliestScheduleDate(item.schedule_time || defaultSlotTime, bookingLeadHours)} value={item.schedule_start_date} onChange={(event) => updateSubject(item.key, { schedule_start_date: event.target.value })} className="form-field" />
                     </Field>
                     <div>
                       <span className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">Jam belajar</span>
@@ -1568,8 +1559,9 @@ export default function PackageBuilder() {
             <h2 className="break-words text-lg font-black text-slate-900">Voucher atau kode promo</h2>
             <p className="mt-1 text-sm text-slate-500">{isGuest ? "Voucher dan kode promo dapat diperiksa setelah masuk. Harga draf belum memakai promo." : "Satu transaksi hanya memakai satu voucher atau kode."}</p>
             <div className={isGuest ? "hidden" : "mt-4 grid gap-4 md:grid-cols-2"}>
-              <Field label="Voucher Saya">
+              <Field label="Voucher Saya" htmlFor="builder-voucher-select">
                 <ResponsiveSelect
+                  id="builder-voucher-select"
                   value={voucherId}
                   ariaLabel="Pilih voucher"
                   placeholder="Tanpa voucher"
@@ -1580,10 +1572,10 @@ export default function PackageBuilder() {
                   onValueChange={(next) => { setVoucherId(Number(next) || ""); setPromoCode(""); setPromoError(null); }}
                 />
               </Field>
-              <Field label="Masukkan kode promo">
+              <Field label="Masukkan kode promo" htmlFor="builder-promo-code">
                 <div className="relative">
                   <Tag className="absolute left-3 top-3.5 text-slate-500" size={17} />
-                  <input value={promoCode} disabled={Boolean(voucherId)} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoError(null); }} className="form-field pl-10 uppercase disabled:bg-slate-100" placeholder="BELAJAR20" />
+                  <input id="builder-promo-code" value={promoCode} disabled={Boolean(voucherId)} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoError(null); }} className="form-field pl-10 uppercase disabled:bg-slate-100" placeholder="BELAJAR20" />
                 </div>
               </Field>
             </div>
@@ -1702,17 +1694,22 @@ export default function PackageBuilder() {
           )}
         </div>
 
-        {summaryOpen && quote && plan && (
-          <div className="fixed inset-0 z-[var(--layer-modal)] flex items-end justify-center bg-slate-950/70 p-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) setSummaryOpen(false); }}>
-            <section role="dialog" aria-modal="true" aria-labelledby="order-summary-title" className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl sm:max-h-[94dvh]">
-              <header className="flex min-w-0 shrink-0 items-start justify-between gap-4 border-b border-slate-100 p-5 sm:p-7">
+        <Dialog open={Boolean(summaryOpen && quote && plan)} onOpenChange={(open) => { if (!open && !submitting) setSummaryOpen(false); }}>
+          {quote && plan && (
+            <DialogContent
+              hideCloseButton
+              onEscapeKeyDown={(event) => { if (submitting) event.preventDefault(); }}
+              onPointerDownOutside={(event) => { if (submitting) event.preventDefault(); }}
+              className="flex max-h-[90dvh] w-full max-w-3xl flex-col gap-0 overflow-y-auto rounded-[2rem] bg-white p-0 shadow-2xl sm:max-h-[90dvh] sm:rounded-[2rem] sm:p-0"
+            >
+              <DialogHeader className="flex min-w-0 shrink-0 flex-row items-start justify-between gap-4 space-y-0 border-b border-slate-100 p-5 text-left sm:p-7">
                 <div className="min-w-0">
                   <p className="break-words text-xs font-black uppercase tracking-[.18em] text-indigo-600">Langkah terakhir sebelum pembayaran</p>
-                  <h2 id="order-summary-title" className="mt-2 text-2xl font-black text-slate-900">Periksa rincian bimbel</h2>
-                  <p className="mt-1 text-sm text-slate-500">Pastikan paket, mapel, dan seluruh tanggal sudah tepat.</p>
+                  <DialogTitle className="mt-2 text-2xl font-black text-slate-900">Periksa rincian bimbel</DialogTitle>
+                  <DialogDescription className="mt-1 text-sm text-slate-500">Pastikan paket, mapel, dan seluruh tanggal sudah tepat.</DialogDescription>
                 </div>
                 <button type="button" disabled={submitting} aria-label="Tutup ringkasan" onClick={() => setSummaryOpen(false)} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"><X size={20} /></button>
-              </header>
+              </DialogHeader>
 
               <div className="min-h-0 space-y-5 overflow-y-auto p-5 sm:p-7">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1763,17 +1760,26 @@ export default function PackageBuilder() {
                 <button type="button" disabled={submitting} onClick={() => setSummaryOpen(false)} className="min-h-12 rounded-2xl border border-slate-200 px-5 text-sm font-black text-slate-700 hover:bg-slate-50">Kembali & Ubah</button>
                 <button type="button" disabled={submitting} onClick={submit} className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-sm font-black text-white hover:bg-indigo-700 disabled:opacity-60">{submitting ? <Loader2 className="animate-spin" size={18} /> : <FileCheck2 size={18} />}{submitting ? (isGuest ? "Menyimpan draf…" : "Membuat tagihan…") : (isGuest ? "Simpan pesanan" : "Konfirmasi & Bayar")}</button>
               </footer>
-            </section>
-          </div>
-        )}
+            </DialogContent>
+          )}
+        </Dialog>
         </>}
       </div>
     </PackageBuilderShell>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block min-w-0 max-w-full"><span className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">{label}</span>{children}</label>;
+function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: React.ReactNode }) {
+  return (
+    <div className="block min-w-0 max-w-full">
+      {htmlFor ? (
+        <label htmlFor={htmlFor} className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">{label}</label>
+      ) : (
+        <span className="mb-2 block text-xs font-black uppercase tracking-wider text-slate-500">{label}</span>
+      )}
+      {children}
+    </div>
+  );
 }
 
 function timeSlotLabel(slot: TimeSlot) {

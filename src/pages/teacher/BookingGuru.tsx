@@ -20,6 +20,7 @@ import TeacherLayout from "@/components/TeacherLayout";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatWibDate, formatWibDateTime } from "@/lib/date";
@@ -288,17 +289,23 @@ export default function BookingGuru() {
             <DialogDescription>Alasan disimpan agar pemindahan kepada tutor berikutnya dapat diproses.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 pt-2">
-            <Select value={reason} onValueChange={setReason}>
-              <SelectTrigger className="h-12 rounded-xl"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="too_far">Jarak terlalu berat</SelectItem>
-                <SelectItem value="schedule">Jadwal tidak memungkinkan</SelectItem>
-                <SelectItem value="material">Materi tidak dikuasai</SelectItem>
-                <SelectItem value="personal">Kendala pribadi</SelectItem>
-                <SelectItem value="other">Alasan lain</SelectItem>
-              </SelectContent>
-            </Select>
-            <Textarea value={note} onChange={(event) => setNote(event.target.value)} className="min-h-28 rounded-xl" placeholder="Catatan tambahan, opsional" />
+            <div>
+              <Label htmlFor="reject-reason" className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Alasan penolakan</Label>
+              <Select value={reason} onValueChange={setReason}>
+                <SelectTrigger id="reject-reason" className="h-12 rounded-xl"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="too_far">Jarak terlalu berat</SelectItem>
+                  <SelectItem value="schedule">Jadwal tidak memungkinkan</SelectItem>
+                  <SelectItem value="material">Materi tidak dikuasai</SelectItem>
+                  <SelectItem value="personal">Kendala pribadi</SelectItem>
+                  <SelectItem value="other">Alasan lain</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="reject-note" className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-600">Catatan tambahan (opsional)</Label>
+              <Textarea id="reject-note" value={note} onChange={(event) => setNote(event.target.value)} className="min-h-28 rounded-xl" placeholder="Catatan tambahan, opsional" />
+            </div>
             {reason === "too_far" && (
               <div className="flex gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-sm leading-6 text-emerald-800">
                 <AlertTriangle size={18} className="mt-0.5 shrink-0" /> Penolakan karena jarak tidak menurunkan rating tutor.

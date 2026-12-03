@@ -115,6 +115,13 @@ export default function TeacherProfile() {
   const [savingCover, setSavingCover] = useState(false);
   const [savingSubject, setSavingSubject] = useState(false);
   const [subjectOptions, setSubjectOptions] = useState<SubjectOption[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<{
+    name?: string;
+    whatsapp_number?: string;
+    location?: string;
+    address?: string;
+    max_travel_km?: string;
+  }>({});
   const photoPreviewUrlRef = useRef<string | null>(null);
   const coverPreviewUrlRef = useRef<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -259,25 +266,32 @@ export default function TeacherProfile() {
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
+    const nextErrors: typeof fieldErrors = {};
     if (!isValidPersonName(profile.name)) {
-      notify.error("Nama lengkap harus berisi huruf dan tidak boleh memuat angka.");
-      return;
+      nextErrors.name = "Nama lengkap harus berisi huruf dan tidak boleh memuat angka.";
     }
     if (!isValidPhone(profile.whatsapp_number)) {
-      notify.error("Nomor WhatsApp/telepon harus berisi 8–15 angka.");
-      return;
+      nextErrors.whatsapp_number = "Nomor WhatsApp/telepon harus berisi 8–15 angka.";
     }
     if (!isValidRegionName(profile.location)) {
-      notify.error("Kota atau wilayah wajib mengandung huruf dan tidak boleh hanya berisi angka atau simbol.");
-      return;
+      nextErrors.location = "Kota atau wilayah wajib mengandung huruf dan tidak boleh hanya berisi angka atau simbol.";
     }
     if (profile.address.trim().length > 500) {
-      notify.error("Alamat lengkap maksimal 500 karakter.");
-      return;
+      nextErrors.address = "Alamat lengkap maksimal 500 karakter.";
     }
     const maxTravelKm = Number(profile.max_travel_km);
     if (!Number.isFinite(maxTravelKm) || maxTravelKm < 1 || maxTravelKm > 12) {
-      notify.error("Batas perjalanan offline harus antara 1 sampai 12 km.");
+      nextErrors.max_travel_km = "Batas perjalanan offline harus antara 1 sampai 12 km.";
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      const firstMessage =
+        nextErrors.name ||
+        nextErrors.whatsapp_number ||
+        nextErrors.location ||
+        nextErrors.address ||
+        nextErrors.max_travel_km;
+      if (firstMessage) notify.error(firstMessage);
       return;
     }
     setSavingProfile(true);
@@ -455,10 +469,10 @@ export default function TeacherProfile() {
           </button>
           <input ref={coverInputRef} type="file" accept=".jpg,.jpeg,.png,.webp" disabled={savingCover} className="sr-only" onChange={(event) => { void handleCover(event.target.files?.[0]); event.target.value = ""; }} />
           <div className="relative flex flex-col gap-6 md:flex-row md:items-end">
-            <label className="group relative h-28 w-28 shrink-0 cursor-pointer overflow-hidden rounded-[2rem] border-4 border-white/15 bg-white/10 shadow-xl">
-              {profile.photo ? <img src={profile.photo} alt={profile.name} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <div className="h-full w-full flex items-center justify-center"><User size={38} className="text-indigo-200" /></div>}
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 opacity-0 transition group-hover:opacity-100"><Camera size={24} /></div>
-              <input type="file" accept=".jpg,.jpeg,.png,.webp" className="hidden" onChange={(event) => handlePhoto(event.target.files?.[0])} />
+            <label htmlFor="teacher-photo-upload" className="group relative h-28 w-28 shrink-0 cursor-pointer overflow-hidden rounded-[2rem] border-4 border-white/15 bg-white/10 shadow-xl focus-within:ring-2 focus-within:ring-indigo-300 focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
+              {profile.photo ? <img src={profile.photo} alt={profile.name} loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center"><User size={38} className="text-indigo-200" /></span>}
+              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/60 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100"><Camera size={24} /></span>
+              <input id="teacher-photo-upload" type="file" aria-label="Ubah foto profil" accept=".jpg,.jpeg,.png,.webp" className="sr-only" onChange={(event) => handlePhoto(event.target.files?.[0])} />
             </label>
             <div className="min-w-0 flex-1 md:translate-y-3">
               <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-indigo-100"><Sparkles size={14} /> Profil pencocokan</div>
@@ -476,24 +490,26 @@ export default function TeacherProfile() {
             <div className="flex items-start justify-between gap-4"><div><h2 className="text-2xl font-black text-slate-900">Identitas dan wilayah</h2><p className="mt-1 text-sm text-slate-500">Alamat lengkap murid hanya muncul setelah pembayaran dikonfirmasi.</p></div><div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><User size={20} /></div></div>
 
             <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
-              <Field label="Nama lengkap" htmlFor="teacher-name"><Input id="teacher-name" value={profile.name} onChange={(event) => setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) }))} className="h-12 rounded-xl" required /></Field>
+              <Field label="Nama lengkap" htmlFor="teacher-name"><Input id="teacher-name" value={profile.name} aria-invalid={Boolean(fieldErrors.name)} onChange={(event) => { setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) })); setFieldErrors((prev) => ({ ...prev, name: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.name ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} required />{fieldErrors.name && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.name}</p>}</Field>
               <Field label="Email" htmlFor="teacher-email"><Input id="teacher-email" value={profile.email} className="h-12 rounded-xl bg-slate-50" disabled /></Field>
               <Field label="Judul profil" htmlFor="teacher-title"><Input id="teacher-title" value={profile.title} onChange={(event) => setProfile((current) => ({ ...current, title: event.target.value }))} className="h-12 rounded-xl" placeholder="Contoh: Tutor Matematika" /></Field>
               <Field label="Gelar atau pendidikan terakhir" htmlFor="teacher-degree"><Input id="teacher-degree" value={profile.public_degree} onChange={(event) => setProfile((current) => ({ ...current, public_degree: event.target.value }))} maxLength={120} className="h-12 rounded-xl" placeholder="Contoh: S.Pd. / Mahasiswa S1 Pendidikan Matematika" /></Field>
               <Field label="Pengalaman" htmlFor="teacher-experience"><Input id="teacher-experience" value={profile.experience} onChange={(event) => setProfile((current) => ({ ...current, experience: event.target.value }))} className="h-12 rounded-xl" placeholder="Contoh: 4 tahun" /></Field>
-              <div className="md:col-span-2"><Field label="Nomor WhatsApp/telepon" htmlFor="teacher-whatsapp"><Input id="teacher-whatsapp" required inputMode="tel" autoComplete="tel" maxLength={16} value={profile.whatsapp_number} onChange={(event) => setProfile((current) => ({ ...current, whatsapp_number: sanitizePhoneInput(event.target.value) }))} className="h-12 rounded-xl" placeholder="Contoh: 0812 3456 7890" /></Field></div>
-              <div className="md:col-span-2"><Field label="Kota atau wilayah tinggal" htmlFor="teacher-location"><Input id="teacher-location" value={profile.location} onChange={(event) => setProfile((current) => ({ ...current, location: event.target.value }))} className="h-12 rounded-xl" placeholder="Contoh: Jakarta Selatan" /></Field></div>
+              <div className="md:col-span-2"><Field label="Nomor WhatsApp/telepon" htmlFor="teacher-whatsapp"><Input id="teacher-whatsapp" required inputMode="tel" autoComplete="tel" maxLength={16} value={profile.whatsapp_number} aria-invalid={Boolean(fieldErrors.whatsapp_number)} onChange={(event) => { setProfile((current) => ({ ...current, whatsapp_number: sanitizePhoneInput(event.target.value) })); setFieldErrors((prev) => ({ ...prev, whatsapp_number: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.whatsapp_number ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} placeholder="Contoh: 0812 3456 7890" />{fieldErrors.whatsapp_number && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.whatsapp_number}</p>}</Field></div>
+              <div className="md:col-span-2"><Field label="Kota atau wilayah tinggal" htmlFor="teacher-location"><Input id="teacher-location" value={profile.location} aria-invalid={Boolean(fieldErrors.location)} onChange={(event) => { setProfile((current) => ({ ...current, location: event.target.value })); setFieldErrors((prev) => ({ ...prev, location: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.location ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} placeholder="Contoh: Jakarta Selatan" />{fieldErrors.location && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.location}</p>}</Field></div>
               <div className="md:col-span-2">
                 <Field label="Alamat lengkap (sesuai KTP)" htmlFor="teacher-address">
-                  <textarea
+                  <Textarea
                     id="teacher-address"
                     value={profile.address}
-                    onChange={(event) => setProfile((current) => ({ ...current, address: event.target.value }))}
+                    aria-invalid={Boolean(fieldErrors.address)}
+                    onChange={(event) => { setProfile((current) => ({ ...current, address: event.target.value })); setFieldErrors((prev) => ({ ...prev, address: undefined })); }}
                     maxLength={500}
                     rows={3}
-                    className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                    className={`min-h-24 resize-y rounded-xl ${fieldErrors.address ? "border-rose-400 focus-visible:ring-rose-200" : ""}`}
                     placeholder="Contoh: Jl. Melati No. 12, RT 03/RW 05, Kel. Sukamaju, Kec. Cilandak"
                   />
+                  {fieldErrors.address && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.address}</p>}
                 </Field>
                 <p className="mt-1.5 text-[11px] leading-4 text-slate-500">Dipakai untuk transfer pencairan saldo. Tidak ditampilkan di profil publik.</p>
               </div>
@@ -532,7 +548,7 @@ export default function TeacherProfile() {
                   }}
                 />
               </div>
-              <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} onChange={(event) => setProfile((current) => ({ ...current, max_travel_km: event.target.value }))} className="h-12 rounded-xl" /></Field>
+              <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} aria-invalid={Boolean(fieldErrors.max_travel_km)} onChange={(event) => { setProfile((current) => ({ ...current, max_travel_km: event.target.value })); setFieldErrors((prev) => ({ ...prev, max_travel_km: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.max_travel_km ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} />{fieldErrors.max_travel_km && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.max_travel_km}</p>}</Field>
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4 flex items-center justify-between gap-4"><div><Label htmlFor="teacher-accepting-requests" className="cursor-pointer font-bold text-slate-800">Terima permintaan baru</Label><p className="mt-1 text-xs text-slate-500">Matikan saat sedang tidak tersedia.</p></div><Switch id="teacher-accepting-requests" aria-label="Terima permintaan baru" checked={profile.is_accepting_requests} onCheckedChange={(checked) => setProfile((current) => ({ ...current, is_accepting_requests: checked }))} /></div>
             </div>
 
@@ -587,7 +603,9 @@ export default function TeacherProfile() {
                   </div>
 
                   <div className="mt-4">
+                    <Label htmlFor={`teacher-subject-${index}`} className="mb-2 block font-bold text-slate-700">Mata pelajaran</Label>
                     <SubjectCombobox
+                      id={`teacher-subject-${index}`}
                       options={subjectOptions.filter((option) => option.name === subject.name || !profile.teachingSubjects.some((item, itemIndex) => itemIndex !== index && item.name === option.name))}
                       value={subject.name}
                       onChange={(value) => updateTeachingSubject(index, { name: value, levels: [] })}
@@ -600,7 +618,7 @@ export default function TeacherProfile() {
                     <div className="grid grid-cols-2 gap-2">
                       {levels.map((level) => {
                         const active = subject.levels.includes(level);
-                        return <button type="button" key={level} onClick={() => toggleSubjectLevel(index, level)} className={`h-11 rounded-xl border text-sm font-bold transition ${active ? "border-indigo-500 bg-indigo-50 text-indigo-700 shadow-sm" : "border-slate-200 bg-white text-slate-500 hover:border-indigo-200"}`}>{active && <Check size={14} className="mr-1.5 inline" />}{level}</button>;
+                        return <button type="button" key={level} onClick={() => toggleSubjectLevel(index, level)} className={`min-h-11 rounded-xl border px-3 py-2 text-sm font-bold transition ${active ? "border-indigo-500 bg-indigo-50 text-indigo-700 shadow-sm" : "border-slate-200 bg-white text-slate-500 hover:border-indigo-200"}`}>{active && <Check size={14} className="mr-1.5 inline" />}{level}</button>;
                       })}
                     </div>
                   </div>
@@ -642,6 +660,7 @@ function ModeRow({ icon: Icon, title, description, checked, onChange }: { icon: 
 }
 
 function DocumentInput({ label, icon: Icon, current, accept, capture, onChange }: { label: string; icon: typeof IdCard; current?: string; accept: string; capture?: "user" | "environment"; onChange: (file: File | null) => void }) {
+  const inputId = useId();
   return (
     <div className="rounded-xl border border-dashed border-slate-200 bg-white p-3">
       <div className="flex items-center gap-3">
@@ -661,10 +680,10 @@ function DocumentInput({ label, icon: Icon, current, accept, capture, onChange }
             <ScanSearch size={14} className="mr-1.5" />Lihat
           </button>
         ) : null}
-        <label className={`inline-flex h-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:border-indigo-200 hover:text-indigo-700 ${current ? "" : "col-span-2"}`}>
+        <label htmlFor={inputId} className={`inline-flex h-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:border-indigo-200 hover:text-indigo-700 focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-indigo-500 ${current ? "" : "col-span-2"}`}>
           {current ? "Ganti" : "Pilih"}
           <span className="sr-only"> berkas {label}</span>
-          <Input type="file" aria-label={`${current ? "Ganti" : "Pilih"} berkas ${label}`} accept={accept} capture={capture} className="hidden" onChange={(event) => onChange(event.target.files?.[0] || null)} />
+          <input id={inputId} type="file" aria-label={`${current ? "Ganti" : "Pilih"} berkas ${label}`} accept={accept} capture={capture} className="sr-only" onChange={(event) => onChange(event.target.files?.[0] || null)} />
         </label>
       </div>
     </div>

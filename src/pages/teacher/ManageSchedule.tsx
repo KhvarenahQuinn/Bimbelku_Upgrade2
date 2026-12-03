@@ -230,7 +230,7 @@ export default function ManageSchedule() {
                           <p className={`text-xl font-black ${item.is_active ? "text-slate-900" : "text-slate-400"}`}>{item.day}</p>
                           <p className={`mt-1 text-[10px] font-bold uppercase tracking-widest ${item.is_active ? "text-indigo-600" : "text-slate-400"}`}>{item.is_active ? `${item.ranges.length} rentang` : "Libur"}</p>
                         </div>
-                        <Switch checked={item.is_active} onCheckedChange={(checked) => toggleDay(dayIndex, checked)} />
+                        <Switch aria-label={`Aktifkan jadwal hari ${item.day}`} checked={item.is_active} onCheckedChange={(checked) => toggleDay(dayIndex, checked)} />
                       </div>
 
                       {item.is_active ? (
