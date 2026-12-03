@@ -7,6 +7,7 @@ import {
   MapPin, FileText, HelpCircle, MessageCircle, Shield, ExternalLink, LocateFixed, ArrowLeft,
 } from "lucide-react";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
+import MapLocationPicker from "@/components/MapLocationPicker";
 import { formatDateOnly } from "@/lib/date";
 import http, { getCached } from "@/lib/http";
 import {
@@ -30,7 +31,6 @@ export default function Profile() {
   const [searchParams] = useSearchParams();
   const locationSectionRef = useRef<HTMLDivElement>(null);
   const addressInputRef = useRef<HTMLTextAreaElement>(null);
-  const [isLocating, setIsLocating] = useState(false);
   const locationSetupRequested = searchParams.get("section") === "location";
   const requestedReturnTo = searchParams.get("returnTo");
   const returnTo = requestedReturnTo?.startsWith("/") && !requestedReturnTo.startsWith("//")
@@ -207,41 +207,6 @@ export default function Profile() {
     return () => window.cancelAnimationFrame(frame);
   }, [isLoading, locationSetupRequested]);
 
-  const useCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      notify.error("Perangkat atau browser ini tidak mendukung pengambilan lokasi.");
-      return;
-    }
-
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        const latitude = coords.latitude.toFixed(7);
-        const longitude = coords.longitude.toFixed(7);
-        setUser((current) => ({
-          ...current,
-          latitude,
-          longitude,
-          maps_link: `https://www.google.com/maps?q=${latitude},${longitude}`,
-          location_consent_at: current.location_consent_at || new Date().toISOString(),
-        }));
-        setIsLocating(false);
-        notify.success("Titik lokasi berhasil diambil. Lengkapi alamat sebelum menyimpan.");
-        window.setTimeout(() => addressInputRef.current?.focus(), 100);
-      },
-      (locationError) => {
-        setIsLocating(false);
-        const message = locationError.code === locationError.PERMISSION_DENIED
-          ? "Izin lokasi ditolak. Aktifkan izin lokasi browser, lalu coba lagi."
-          : locationError.code === locationError.TIMEOUT
-            ? "Pengambilan lokasi terlalu lama. Pastikan GPS atau lokasi perangkat aktif."
-            : "Lokasi belum berhasil diambil. Pastikan GPS/lokasi perangkat aktif lalu coba lagi.";
-        notify.error(message);
-      },
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
-    );
-  };
-
   // 2. HANDLER GANTI FOTO (PREVIEW)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -306,7 +271,7 @@ export default function Profile() {
         return;
       }
       if (!user.latitude.trim() || !user.longitude.trim() || !Number.isFinite(Number(user.latitude)) || !Number.isFinite(Number(user.longitude))) {
-        notify.error("Tekan tombol Atur Lokasi agar titik lokasi perangkat tersimpan.");
+        notify.error("Tandai titik lokasi di peta atau tekan Gunakan lokasi saat ini terlebih dahulu.");
         return;
       }
       if (!user.location_consent_at) {
@@ -652,7 +617,7 @@ export default function Profile() {
                   <MapPin className="mt-0.5 shrink-0" size={19} />
                   <div className="min-w-0 flex-1">
                     <p className="font-black">Lengkapi lokasi untuk melanjutkan pesanan offline</p>
-                    <p className="mt-1 text-sm leading-6 text-blue-700">Isi alamat lengkap, tekan Atur Lokasi, centang persetujuan, lalu simpan.</p>
+                    <p className="mt-1 text-sm leading-6 text-blue-700">Isi alamat lengkap, tandai titik lokasi pada peta (atau tekan Gunakan lokasi saat ini), centang persetujuan, lalu simpan.</p>
                   </div>
                   {returnTo && (
                     <button type="button" onClick={() => navigate(returnTo)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-blue-700" aria-label="Kembali ke pemesanan">
@@ -666,18 +631,9 @@ export default function Profile() {
                   <MapPin size={24}/>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-lg font-black text-slate-800">Lokasi</h3>
+                  <h3 className="text-lg font-black text-slate-800">Atur Lokasi Belajar</h3>
                   <p className="text-xs text-slate-400 font-medium">Digunakan untuk sesi belajar offline</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={useCurrentLocation}
-                  disabled={isLocating}
-                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-black text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-                >
-                  {isLocating ? <Loader2 className="animate-spin" size={17} /> : <LocateFixed size={17} />}
-                  {isLocating ? "Mengatur lokasi…" : user.latitude && user.longitude ? "Atur Ulang Lokasi" : "Atur Lokasi"}
-                </button>
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2 md:col-span-2">
@@ -685,14 +641,35 @@ export default function Profile() {
                   <textarea id="student-profile-address" ref={addressInputRef} value={user.address} onChange={(event) => setUser({ ...user, address: event.target.value })} rows={3} className="w-full resize-y rounded-2xl border border-transparent bg-slate-50 p-4 font-medium text-slate-700 outline-none transition focus:border-emerald-200 focus:bg-white focus:ring-4 focus:ring-emerald-50" placeholder="Alamat belajar untuk kelas offline" />
                 </div>
                 <div className="md:col-span-2">
+                  <MapLocationPicker
+                    latitude={user.latitude}
+                    longitude={user.longitude}
+                    accent="emerald"
+                    testIdPrefix="student-map"
+                    helperText="Khusus pengguna komputer/laptop: klik langsung di peta atau geser pin bila lokasi otomatis browser kurang tepat."
+                    onChange={({ latitude, longitude, mapsLink }) => {
+                      setUser((current) => ({
+                        ...current,
+                        latitude: latitude.toFixed(7),
+                        longitude: longitude.toFixed(7),
+                        maps_link: mapsLink,
+                        location_consent_at: current.location_consent_at || new Date().toISOString(),
+                      }));
+                    }}
+                    onApplySuggestedAddress={(suggestedAddress) => {
+                      setUser((current) => ({ ...current, address: suggestedAddress }));
+                    }}
+                  />
+                </div>
+                <div className="md:col-span-2">
                   <div className={`flex items-start gap-3 rounded-2xl border p-4 ${user.latitude && user.longitude ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
                     <LocateFixed className={`mt-0.5 shrink-0 ${user.latitude && user.longitude ? "text-emerald-600" : "text-amber-600"}`} size={18} />
                     <div className="min-w-0">
                       <p className={`text-sm font-black ${user.latitude && user.longitude ? "text-emerald-800" : "text-amber-800"}`}>
-                        {user.latitude && user.longitude ? "Lokasi perangkat sudah diatur" : "Lokasi perangkat belum diatur"}
+                        {user.latitude && user.longitude ? "Titik lokasi belajar sudah diatur" : "Titik lokasi belajar belum diatur"}
                       </p>
                       <p className={`mt-1 text-xs leading-5 ${user.latitude && user.longitude ? "text-emerald-700" : "text-amber-700"}`}>
-                        Koordinat disimpan otomatis oleh sistem dan tidak perlu kamu isi atau pahami.
+                        Koordinat disimpan otomatis dari pin peta saat profil disimpan.
                       </p>
                     </div>
                   </div>
@@ -704,7 +681,7 @@ export default function Profile() {
               </label>
               <div className="mt-4 space-y-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 sm:p-5">
                 <p className="text-sm leading-6 text-slate-600">
-                  Lokasi dipakai sistem untuk mencocokkan tutor offline terdekat. Kamu cukup mengatur lokasi dari perangkat; data teknisnya disimpan otomatis.
+                  Lokasi dipakai sistem untuk mencocokkan tutor offline terdekat. Kamu cukup memilih titik di peta atau mengatur lokasi dari perangkat; data teknisnya disimpan otomatis.
                 </p>
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">
                   <Shield size={16} />
@@ -715,7 +692,7 @@ export default function Profile() {
               {locationSetupRequested && (
                 <button
                   type="submit"
-                  disabled={isSaving || isLocating}
+                  disabled={isSaving}
                   className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 px-5 font-black text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                 >
                   {isSaving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}

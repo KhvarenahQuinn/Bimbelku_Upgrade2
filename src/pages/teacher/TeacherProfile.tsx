@@ -8,7 +8,6 @@ import {
   Check,
   GraduationCap,
   Loader2,
-  LocateFixed,
   MapPin,
   Monitor,
   Plus,
@@ -26,6 +25,7 @@ import {
 import TeacherLayout from "@/components/TeacherLayout";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import CameraCapture from "@/components/CameraCapture";
+import MapLocationPicker from "@/components/MapLocationPicker";
 import { openProtectedFile } from "@/components/ProtectedImage";
 import SubjectCombobox, { SubjectOption } from "@/components/SubjectCombobox";
 import { Button } from "@/components/ui/button";
@@ -114,7 +114,6 @@ export default function TeacherProfile() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingCover, setSavingCover] = useState(false);
   const [savingSubject, setSavingSubject] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [subjectOptions, setSubjectOptions] = useState<SubjectOption[]>([]);
   const photoPreviewUrlRef = useRef<string | null>(null);
   const coverPreviewUrlRef = useRef<string | null>(null);
@@ -432,31 +431,6 @@ export default function TeacherProfile() {
     });
   };
 
-  const detectLocation = () => {
-    if (!navigator.geolocation) {
-      notify.error("Perangkat ini tidak mendukung deteksi lokasi.");
-      return;
-    }
-
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setProfile((current) => ({
-          ...current,
-          latitude: position.coords.latitude.toFixed(7),
-          longitude: position.coords.longitude.toFixed(7),
-        }));
-        setLocating(false);
-        notify.success("Titik lokasi tutor berhasil diisi.");
-      },
-      () => {
-        setLocating(false);
-        notify.error("Lokasi tidak dapat dibaca. Aktifkan izin lokasi pada browser.");
-      },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
-    );
-  };
-
   if (loading) {
     return (
       <TeacherLayout title="Profil Tutor">
@@ -523,26 +497,40 @@ export default function TeacherProfile() {
                 </Field>
                 <p className="mt-1.5 text-[11px] leading-4 text-slate-500">Dipakai untuk transfer pencairan saldo. Tidak ditampilkan di profil publik.</p>
               </div>
-              <div className="md:col-span-2 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:p-5">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${profile.latitude && profile.longitude ? "bg-emerald-100 text-emerald-700" : "bg-white text-indigo-600"}`}>
-                      <MapPin size={19} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-black text-slate-900">Lokasi untuk kelas offline</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-600">
-                        {profile.latitude && profile.longitude
-                          ? "Titik lokasi perangkat sudah tersimpan. Data teknis tidak perlu diisi manual."
-                          : "Atur lokasi dari perangkat agar sistem dapat menghitung jarak kelas offline."}
-                      </p>
-                    </div>
+              <div className="md:col-span-2 space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:p-5">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${profile.latitude && profile.longitude ? "bg-emerald-100 text-emerald-700" : "bg-white text-indigo-600"}`}>
+                    <MapPin size={19} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-black text-slate-900">Lokasi untuk kelas offline</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                      {profile.latitude && profile.longitude
+                        ? "Titik lokasi tutor sudah terpasang. Geser pin atau klik peta untuk memperbarui titik asal perjalanan."
+                        : "Klik peta, cari alamat, atau gunakan lokasi saat ini agar sistem dapat menghitung jarak kelas offline dengan akurat."}
+                    </p>
                   </div>
-                  <Button type="button" variant="outline" onClick={detectLocation} disabled={locating} className="h-11 shrink-0 rounded-xl border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100 hover:text-indigo-800">
-                    {locating ? <Loader2 size={17} className="mr-2 animate-spin" /> : <LocateFixed size={17} className="mr-2" />}
-                    {profile.latitude && profile.longitude ? "Atur ulang lokasi" : "Atur lokasi"}
-                  </Button>
                 </div>
+                <MapLocationPicker
+                  latitude={profile.latitude}
+                  longitude={profile.longitude}
+                  accent="indigo"
+                  testIdPrefix="teacher-map"
+                  helperText="Khusus pengguna komputer/laptop: klik peta atau geser pin bila lokasi browser kurang tepat."
+                  onChange={({ latitude, longitude }) => {
+                    setProfile((current) => ({
+                      ...current,
+                      latitude: latitude.toFixed(7),
+                      longitude: longitude.toFixed(7),
+                    }));
+                  }}
+                  onApplySuggestedAddress={(suggestedAddress) => {
+                    setProfile((current) => ({
+                      ...current,
+                      address: suggestedAddress.slice(0, 500),
+                    }));
+                  }}
+                />
               </div>
               <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} onChange={(event) => setProfile((current) => ({ ...current, max_travel_km: event.target.value }))} className="h-12 rounded-xl" /></Field>
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4 flex items-center justify-between gap-4"><div><Label htmlFor="teacher-accepting-requests" className="cursor-pointer font-bold text-slate-800">Terima permintaan baru</Label><p className="mt-1 text-xs text-slate-500">Matikan saat sedang tidak tersedia.</p></div><Switch id="teacher-accepting-requests" aria-label="Terima permintaan baru" checked={profile.is_accepting_requests} onCheckedChange={(checked) => setProfile((current) => ({ ...current, is_accepting_requests: checked }))} /></div>
