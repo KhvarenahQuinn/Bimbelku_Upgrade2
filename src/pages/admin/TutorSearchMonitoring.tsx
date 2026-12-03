@@ -205,12 +205,149 @@ const historyStatusOptions: { value: StatusFilter; label: string }[] = [
   { value: "expired", label: "Pencarian berakhir" },
 ];
 
-const formatDateTime = (value?: string | null) => {
+const formatDateTime = (value?: string | null, withZone = false) => {
   if (!value) return "Belum tersedia";
-  return new Intl.DateTimeFormat("id-ID", {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "Belum tersedia";
+  const formatted = new Intl.DateTimeFormat("id-ID", {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(value));
+    timeZone: "Asia/Jakarta",
+  }).format(parsed);
+  return withZone ? `${formatted} WIB` : formatted;
+};
+
+const resolveOperationTutorName = (operation: OperationHistory, offers: OfferHistory[]): string | null => {
+  const metadataName = operation.metadata?.teacher_name;
+  if (typeof metadataName === "string" && metadataName.trim()) {
+    return metadataName.trim();
+  }
+  const offerId = Number(operation.metadata?.offer_id);
+  if (Number.isFinite(offerId) && offerId > 0) {
+    const matchedByOffer = offers.find((offer) => offer.id === offerId);
+    if (matchedByOffer?.teacher?.name) return matchedByOffer.teacher.name;
+  }
+  const teacherId = Number(operation.metadata?.teacher_id);
+  if (Number.isFinite(teacherId) && teacherId > 0) {
+    const matchedByTeacher = offers.find((offer) => offer.teacher?.id === teacherId);
+    if (matchedByTeacher?.teacher?.name) return matchedByTeacher.teacher.name;
+  }
+  return null;
+};
+
+const wibMinuteStamp = (value?: string | null): string | null => {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Jakarta",
+  }).format(parsed);
+};
+
+interface OperationDisplayItem extends OperationHistory {
+  display_label: string;
+}
+
+const groupOperationHistory = (operations: OperationHistory[], offers: OfferHistory[]): OperationDisplayItem[] => {
+  const result: OperationDisplayItem[] = [];
+  let index = 0;
+
+  while (index < operations.length) {
+    const current = operations[index];
+    if (current.action !== "offer_expired") {
+      result.push({
+        ...current,
+        display_label: current.action_label,
+      });
+      index += 1;
+      continue;
+    }
+
+    const batch: OperationHistory[] = [current];
+    const baseMs = current.created_at ? new Date(current.created_at).getTime() : Number.NaN;
+    const baseMinute = wibMinuteStamp(current.created_at);
+
+    while (index + 1 < operations.length && operations[index + 1].action === "offer_expired") {
+      const next = operations[index + 1];
+      const nextMs = next.created_at ? new Date(next.created_at).getTime() : Number.NaN;
+      const nextMinute = wibMinuteStamp(next.created_at);
+      const sameMinute = baseMinute !== null && nextMinute !== null && baseMinute === nextMinute;
+      const withinSixtySeconds = !Number.isNaN(baseMs) && !Number.isNaN(nextMs) && Math.abs(baseMs - nextMs) <= 60_000;
+      const bothMissingTimestamp = !current.created_at && !next.created_at;
+
+      if (!sameMinute && !withinSixtySeconds && !bothMissingTimestamp) {
+        break;
+      }
+
+      batch.push(next);
+      index += 1;
+    }
+
+    const tutorNames = Array.from(
+      new Set(
+        batch
+          .map((item) => resolveOperationTutorName(item, offers))
+          .filter((name): name is string => Boolean(name)),
+      ),
+    );
+
+    const displayLabel = batch.length === 1
+      ? (tutorNames[0] ? `${current.action_label} · ${tutorNames[0]}` : current.action_label)
+      : (tutorNames.length > 0
+        ? `${current.action_label} · ${tutorNames.join(", ")}`
+        : `${current.action_label} (${batch.length} penawaran)`);
+
+    result.push({
+      ...current,
+      reason: batch.find((item) => item.reason)?.reason ?? current.reason,
+      display_label: displayLabel,
+    });
+    index += 1;
+  }
+
+  return result;
+};
+
+const resolveTeacherResponseDeadline = (detail: SearchDetail): string | null => {
+  if (detail.teacher_response_deadline) return detail.teacher_response_deadline;
+  const candidates = [
+    detail.active_offer?.expires_at,
+    ...(detail.active_offers ?? []).map((offer) => offer.expires_at),
+    ...detail.offer_history.map((offer) => offer.expires_at),
+  ];
+
+  let latestIso: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const ms = new Date(candidate).getTime();
+    if (!Number.isNaN(ms) && ms > latestMs) {
+      latestMs = ms;
+      latestIso = candidate;
+    }
+  }
+  return latestIso;
+};
+
+const resolveAttentionReason = (item: SearchItem, offers?: OfferHistory[]): string | null => {
+  if (!item.attention_reason) return null;
+  const hasExpiredOffers = item.offer_totals.expired > 0 || Boolean(offers?.some((offer) => offer.status === "expired"));
+  if (
+    item.status === "no_teacher"
+    && item.offer_totals.total > 0
+    && hasExpiredOffers
+    && item.offer_totals.accepted === 0
+  ) {
+    const count = item.offer_totals.expired || item.offer_totals.total;
+    return `Penawaran ke ${count} tutor tidak dijawab hingga batas waktu berakhir. Admin dapat menetapkan tutor secara manual (jika jadwal belum lewat) atau membatalkan pencarian setelah jadwal terlewat.`;
+  }
+  return item.attention_reason;
 };
 
 const formatBoundedSearchAge = (
@@ -512,7 +649,7 @@ export default function TutorSearchMonitoring() {
           </div>
           <p className="mt-3 text-xs text-slate-300">Angka ringkasan mencakup semua pencarian. Klik Perhatian untuk membuka seluruh item yang perlu tindakan, termasuk jawaban tutor yang terlambat.</p>
           <div className={`mt-4 rounded-2xl border px-4 py-3 text-xs font-bold ${result.system_health.scheduler_healthy ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-100" : "border-rose-400/30 bg-rose-400/10 text-rose-100"}`}>
-            Scheduler pencarian: {result.system_health.scheduler_healthy ? "aktif" : "belum terdeteksi"} · heartbeat terakhir {formatDateTime(result.system_health.last_heartbeat_at)}
+            Scheduler pencarian: {result.system_health.scheduler_healthy ? "aktif" : "belum terdeteksi"} · heartbeat terakhir {formatDateTime(result.system_health.last_heartbeat_at, true)}
           </div>
         </section>
 
@@ -663,18 +800,21 @@ export default function TutorSearchMonitoring() {
                   </div>
                 </div>
 
-                {detail.attention_reason && (
-                  <div className="flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-800">
-                    <AlertTriangle className="mt-0.5 shrink-0" size={20} />
-                    <div>
-                      <p className="font-black">Perlu perhatian admin</p>
-                      <p className="mt-1 text-sm leading-5">{detail.attention_reason}</p>
+                {(() => {
+                  const attentionMessage = resolveAttentionReason(detail, detail.offer_history);
+                  return attentionMessage ? (
+                    <div className="flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-800">
+                      <AlertTriangle className="mt-0.5 shrink-0" size={20} />
+                      <div>
+                        <p className="font-black">Perlu perhatian admin</p>
+                        <p className="mt-1 text-sm leading-5">{attentionMessage}</p>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ) : null;
+                })()}
 
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <InfoBox icon={CalendarClock} label="Jadwal" value={formatDateTime(detail.scheduled_at)} />
+                  <InfoBox icon={CalendarClock} label="Jadwal" value={formatDateTime(detail.scheduled_at, true)} />
                   <InfoBox icon={detail.learning_mode === "online" ? Wifi : MapPin} label="Mode" value={detail.learning_mode === "online" ? "Online" : `Offline · ${detail.search_radius_km} km`} />
                   <InfoBox icon={UserRound} label="Jenis" value="Privat" />
                   <InfoBox icon={Clock3} label="Lama pencarian" value={formatBoundedSearchAge(detail.search_age_seconds, detail.search_age_minutes, detail.search_window_minutes ?? 60)} />
@@ -685,9 +825,9 @@ export default function TutorSearchMonitoring() {
                     <DetailRow label="Status" value={detail.status_label} />
                     {detail.learning_mode === "offline" && <DetailRow label="Radius saat ini" value={`${detail.search_radius_km ?? 3} km`} />}
                     <DetailRow label="Jumlah percobaan" value={String(detail.matching_attempts)} />
-                    <DetailRow label="Mulai mencari" value={formatDateTime(detail.search_started_at)} />
-                    <DetailRow label="Batas pencarian" value={formatDateTime(detail.search_expires_at)} />
-                    <DetailRow label="Batas jawaban tutor" value={formatDateTime(detail.teacher_response_deadline)} />
+                    <DetailRow label="Mulai mencari" value={formatDateTime(detail.search_started_at, true)} />
+                    <DetailRow label="Batas pencarian" value={formatDateTime(detail.search_expires_at, true)} />
+                    <DetailRow label="Batas jawaban tutor" value={formatDateTime(resolveTeacherResponseDeadline(detail), true)} />
                   </DetailPanel>
 
                   <DetailPanel title="Permintaan belajar">
@@ -695,7 +835,16 @@ export default function TutorSearchMonitoring() {
                     <DetailRow label="Jenjang" value={`${detail.education_level}${detail.grade ? ` · ${detail.grade}` : ""}`} />
                     <DetailRow label="Bab" value={detail.request_details.chapter || "Tidak diisi"} />
                     <DetailRow label="Sumber" value={sourceLabel(detail)} />
-                    <DetailRow label="Lokasi lengkap" value={detail.request_details.address_available && detail.request_details.coordinates_available ? "Tersedia dan terlindungi" : "Belum lengkap"} />
+                    <DetailRow
+                      label="Lokasi lengkap"
+                      value={
+                        detail.learning_mode === "online"
+                          ? "Tidak diperlukan (kelas online)"
+                          : detail.request_details.address_available && detail.request_details.coordinates_available
+                            ? "Tersedia dan terlindungi"
+                            : "Belum lengkap"
+                      }
+                    />
                   </DetailPanel>
                 </div>
 
@@ -713,7 +862,7 @@ export default function TutorSearchMonitoring() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {detail.operation_history.map((operation) => (
+                      {groupOperationHistory(detail.operation_history, detail.offer_history).map((operation) => (
                         <div key={operation.id} className="rounded-2xl border border-slate-200 p-4">
                           <div className="flex items-start gap-3">
                             <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${operation.action === "teacher_assigned_manually" ? "bg-emerald-50 text-emerald-700" : "bg-orange-50 text-orange-700"}`}>
@@ -721,8 +870,8 @@ export default function TutorSearchMonitoring() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                                <p className="font-black text-slate-900">{operation.action_label}</p>
-                                <p className="text-xs text-slate-400">{formatDateTime(operation.created_at)}</p>
+                                <p className="font-black text-slate-900">{operation.display_label}</p>
+                                <p className="text-xs text-slate-400">{formatDateTime(operation.created_at, true)}</p>
                               </div>
                               <p className="mt-1 text-xs font-bold text-slate-500">
                                 Oleh {operation.actor?.name || "Sistem"}
@@ -742,13 +891,13 @@ export default function TutorSearchMonitoring() {
                                 <p className="mt-2 text-xs font-black text-indigo-700">
                                   {String(operation.metadata?.offer_count ?? 0)} tutor menerima penawaran
                                   {operation.metadata?.offer_expires_at
-                                    ? ` · jawab sebelum ${formatDateTime(String(operation.metadata.offer_expires_at))}`
+                                    ? ` · jawab sebelum ${formatDateTime(String(operation.metadata.offer_expires_at), true)}`
                                     : ""}
                                 </p>
                               )}
-                              {operation.action === "offer_expired" && (
+                              {operation.action === "offer_expired" && !operation.reason && (
                                 <p className="mt-2 text-xs font-black text-amber-700">
-                                  Penawaran tutor ditutup karena batas waktu.
+                                  Penawaran tutor tidak dijawab sebelum batas waktu.
                                 </p>
                               )}
                             </div>
@@ -793,7 +942,10 @@ export default function TutorSearchMonitoring() {
                             </div>
                             <div className="sm:text-right">
                               <OfferBadge status={offer.status} overdue={offer.is_overdue} label={offer.status_label} />
-                              <p className="mt-2 text-xs text-slate-400">Dikirim {formatDateTime(offer.offered_at)}</p>
+                              <p className="mt-2 text-xs text-slate-400">Dikirim {formatDateTime(offer.offered_at, true)}</p>
+                              {offer.expires_at && (
+                                <p className="mt-1 text-xs text-slate-400">Batas jawab {formatDateTime(offer.expires_at, true)}</p>
+                              )}
                             </div>
                           </div>
                           {offer.rejection_reason && (
@@ -813,7 +965,9 @@ export default function TutorSearchMonitoring() {
                     <div>
                       <p className="font-black text-slate-950">Kontrol operasional</p>
                       <p className="mt-1 text-xs leading-5 text-slate-500">
-                        Perluasan radius hanya tersedia setelah kandidat pada radius saat ini habis. Penetapan manual mewajibkan admin memastikan tutor sudah bersedia dan backend akan memeriksa seluruh syarat kembali.
+                        {detail.learning_mode === "online"
+                          ? "Perluasan radius hanya berlaku untuk kelas offline (tatap muka). Penetapan manual mewajibkan admin memastikan tutor sudah bersedia dan backend akan memeriksa seluruh syarat kembali."
+                          : "Perluasan radius hanya berlaku untuk kelas offline (tatap muka) dan tersedia setelah kandidat pada radius saat ini habis. Penetapan manual mewajibkan admin memastikan tutor sudah bersedia dan backend akan memeriksa seluruh syarat kembali."}
                       </p>
                     </div>
                   </div>
@@ -834,7 +988,11 @@ export default function TutorSearchMonitoring() {
                       className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-black text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Radar size={17} />
-                      {detail.next_radius_km ? `Perluas ke ${detail.next_radius_km} km` : "Radius maksimum"}
+                      {detail.learning_mode === "online"
+                        ? "Khusus kelas offline"
+                        : detail.next_radius_km
+                          ? `Perluas ke ${detail.next_radius_km} km`
+                          : "Radius maksimum"}
                     </button>
                     <button
                       type="button"
@@ -1048,6 +1206,8 @@ export default function TutorSearchMonitoring() {
 }
 
 function SearchCard({ item, onOpen }: { item: SearchItem; onOpen: () => void }) {
+  const attentionMessage = resolveAttentionReason(item);
+  const responseDeadline = item.teacher_response_deadline || item.active_offer?.expires_at || null;
   return (
     <article className={`rounded-3xl border bg-white p-4 shadow-sm sm:p-5 ${item.needs_attention ? "border-rose-200" : "border-slate-200"}`}>
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
@@ -1066,15 +1226,15 @@ function SearchCard({ item, onOpen }: { item: SearchItem; onOpen: () => void }) 
             {item.student.name} · {item.education_level}{item.grade ? ` · ${item.grade}` : ""}
           </p>
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-slate-500">
-            <span className="inline-flex items-center gap-1.5"><CalendarClock size={14} /> {formatDateTime(item.scheduled_at)}</span>
+            <span className="inline-flex items-center gap-1.5"><CalendarClock size={14} /> {formatDateTime(item.scheduled_at, true)}</span>
             <span className="inline-flex items-center gap-1.5">{item.learning_mode === "online" ? <Wifi size={14} /> : <MapPin size={14} />} {item.learning_mode === "online" ? "Online" : `Offline · ${item.search_radius_km} km`}</span>
             <span className="inline-flex items-center gap-1.5"><CircleDot size={14} /> {item.matching_attempts} penawaran dicoba</span>
           </div>
-          {item.attention_reason && <p className="mt-3 text-sm font-bold text-rose-700">{item.attention_reason}</p>}
+          {attentionMessage && <p className="mt-3 text-sm font-bold text-rose-700">{attentionMessage}</p>}
         </div>
         <div className="grid gap-2 sm:grid-cols-3 xl:w-[27rem]">
           <MiniStat label="Penawaran aktif" value={item.active_offer_count ? `${item.active_offer_count} tutor dihubungi` : "Belum ada"} />
-          <MiniStat label="Batas jawaban" value={formatDateTime(item.teacher_response_deadline)} />
+          <MiniStat label="Batas jawaban" value={formatDateTime(responseDeadline, true)} />
           <MiniStat label="Lama mencari" value={formatBoundedSearchAge(item.search_age_seconds, item.search_age_minutes, item.search_window_minutes ?? 60)} />
         </div>
         <button

@@ -333,13 +333,13 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
 
   // Keep the Turnstile host stable so Cloudflare's challenge state is not remounted.
   return (
-    <div className="cf-turnstile" data-sitekey={siteKey}>
+    <div className="cf-turnstile flex flex-col items-center" data-sitekey={siteKey}>
       {status === "bypassed" && (
         <p className="text-xs text-slate-500 text-center">Mode pengembangan: verifikasi dilewati</p>
       )}
       <div
         ref={containerRef}
-        className={`cf-turnstile ${status === "ready" || status === "verified" ? "" : "hidden"}`}
+        className={`cf-turnstile ${status === "ready" || status === "verified" ? "flex justify-center" : "hidden"}`}
         data-sitekey={siteKey}
       />
       {status === "loading" && (

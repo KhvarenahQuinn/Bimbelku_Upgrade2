@@ -515,7 +515,19 @@ export default function TransactionHistory() {
                     )}
 
                     {order.refund.timeline?.length ? (
-                      <RefundTimeline steps={order.refund.timeline} />
+                      <RefundTimeline
+                        steps={order.refund.timeline.map((step, index) => (
+                          index === 0
+                          && (order.status === "refund_pending" || order.refund?.status === "pending")
+                          && !order.refund?.destination_method
+                          && !order.refund?.destination_selected_at
+                            ? {
+                                ...step,
+                                description: "Tiket refund dibuat · Menunggu pilihan tujuan pengembalian dana dari murid",
+                              }
+                            : step
+                        ))}
+                      />
                     ) : (
                       <dl className="mt-3 grid gap-2 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs sm:grid-cols-3">
                         <div><dt className="font-bold text-slate-400">Diajukan</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.created_at)}</dd></div>
@@ -779,7 +791,7 @@ export default function TransactionHistory() {
               </div>
             )}
 
-            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+            <div className="mt-5 flex flex-wrap flex-col gap-2 sm:flex-row">
               {isReceiptEligible(selectedOrder) && (
                 <Button
                   type="button"

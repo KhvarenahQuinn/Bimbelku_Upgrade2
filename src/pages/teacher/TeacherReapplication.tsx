@@ -9,6 +9,8 @@ import {
   ArrowRight,
   Check,
   Clock,
+  Eye,
+  EyeOff,
   FileBadge,
   FileCheck2,
   Loader2,
@@ -109,6 +111,7 @@ export default function TeacherReapplication() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [email, setEmail] = useState(searchParams.get("email") || "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitPassword, setSubmitPassword] = useState("");
   const [confirmation, setConfirmation] = useState(false);
   const [token, setToken] = useState("");
@@ -343,9 +346,11 @@ export default function TeacherReapplication() {
         </p>
 
         {step === 1 && submitted === null && (
-          <form onSubmit={startReapplication} noValidate className="mt-6 space-y-5">
-            <label htmlFor="reapply-email" className="block text-sm font-bold text-slate-700">
-              Email akun tutor
+          <form onSubmit={startReapplication} noValidate className="auth-login-form mt-6 space-y-5">
+            <div>
+              <label htmlFor="reapply-email" className="block text-sm font-bold text-slate-700">
+                Email akun tutor
+              </label>
               <div className="auth-control mt-2" data-invalid={Boolean(errors.email)}>
                 <span className="auth-control-icon" aria-hidden="true"><Mail size={19} /></span>
                 <input
@@ -362,16 +367,18 @@ export default function TeacherReapplication() {
                 />
               </div>
               {errors.email && <span id="reapply-email-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.email}</span>}
-            </label>
+            </div>
 
-            <label htmlFor="reapply-password" className="block text-sm font-bold text-slate-700">
-              Kata sandi akun
+            <div>
+              <label htmlFor="reapply-password" className="block text-sm font-bold text-slate-700">
+                Kata sandi akun
+              </label>
               <div className="auth-control mt-2" data-invalid={Boolean(errors.password)}>
                 <span className="auth-control-icon" aria-hidden="true"><Lock size={19} /></span>
                 <input
                   id="reapply-password"
                   name="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
                   aria-invalid={Boolean(errors.password)}
@@ -380,9 +387,18 @@ export default function TeacherReapplication() {
                   onChange={(event) => { setPassword(event.target.value); setErrors((current) => ({ ...current, password: "" })); }}
                   placeholder="Kata sandi akun tutor"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="auth-control-action"
+                  aria-controls="reapply-password"
+                  aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
               </div>
               {errors.password && <span id="reapply-password-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.password}</span>}
-            </label>
+            </div>
 
             <TurnstileWidget onTokenChange={setTurnstileToken} onStatusChange={setTurnstileStatus} retryTrigger={turnstileRetry} action="teacher_reapply" />
             {turnstileEnabled && turnstileFailed && (

@@ -514,6 +514,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
               const subjects = Array.isArray(item.subjects) ? item.subjects : [];
               const sessionUsage = Math.round((Number(item.used_sessions || 0) / Math.max(1, Number(item.total_sessions || 0))) * 100);
               const displayStatus = packageDisplayStatus(item);
+              const isPackageStopped = ["refund_pending", "refunded", "cancelled"].includes(displayStatus);
               const canViewProgress = ["matching", "teacher_pending", "no_teacher", "active", "completed", "refunded"].includes(displayStatus);
               const needsPayment = ["awaiting_payment", "payment_rejected", "partially_paid"].includes(item.status) && item.latest_order;
               const rejectionReason = item.latest_order?.payment_rejection_reason?.trim() || null;
@@ -800,49 +801,61 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                     </div>
                     <div className="mt-5 grid gap-3 lg:grid-cols-2">
                       {subjects.map((subject) => {
-                        const sessions = Array.isArray(subject.sessions) ? subject.sessions : [];
-                        const next = sessions.find((session) => {
-                          const date = validDate(session.start_at);
-                          return date ? date.getTime() >= Date.now() : false;
-                        });
-                        const nextLabel = formatSessionDate(next?.start_at);
-                        return (
-                          <div key={subject.id} className="rounded-3xl border border-slate-100 bg-slate-50 p-4">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <h3 className="font-black text-slate-900">{subject.name}</h3>
-                                <p className="mt-1 text-xs text-slate-500">{subject.allocated_sessions} sesi · {labels[subject.status] || subject.status}</p>
-                              </div>
-                              <div className="grid h-10 w-10 place-items-center overflow-hidden rounded-full bg-white text-indigo-600 shadow-sm">
-                                {subject.teacher?.avatar_url ? <img src={subject.teacher.avatar_url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <UserRound size={19} />}
-                              </div>
-                            </div>
-                            <p className="mt-3 text-sm font-bold text-slate-700">{subject.teacher ? `Tutor ${subject.teacher.name}` : "Tutor sedang dicari"}</p>
-                            {(subject.status === "matching" || subject.status === "teacher_pending") && !subject.teacher && subject.matching?.search_age_seconds != null && (
-                              <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-                                <Clock3 size={13} /> Lama mencari {formatSearchAge(subject.matching.search_age_seconds, subject.matching.search_age_minutes)}
-                              </p>
-                            )}
-                            {Boolean(subject.matching?.active_offer_count) && (
-                              <div className="mt-3 rounded-2xl border border-blue-200 bg-blue-50 p-3 text-xs font-semibold leading-5 text-blue-900">
-                                <div className="flex items-start gap-2"><Search size={15} className="mt-0.5 shrink-0"/><span>{subject.matching?.active_offer_count} guru sedang dihubungi. Batas jawaban terdekat {formatSessionDate(subject.matching?.teacher_response_deadline) || "sedang dihitung"}.</span></div>
-                              </div>
-                            )}
-                            {subject.matching?.search_state === "matching" && (
-                              <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold leading-5 text-sky-900">
-                                <div className="flex items-start gap-2"><Search size={15} className="mt-0.5 shrink-0"/><span>Pencarian tutor aktif. Sistem menyiapkan gelombang penawaran berikutnya{subject.matching.search_expires_at ? ` · batas pencarian ${formatSessionDate(subject.matching.search_expires_at)}` : ""}.</span></div>
-                              </div>
-                            )}
-                            {subject.matching?.search_state === "retry_scheduled" && (
-                              <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold leading-5 text-sky-900">
-                                <div className="flex items-start gap-2"><RefreshCw size={15} className="mt-0.5 shrink-0"/><span>Belum ada kandidat saat ini. Sistem memeriksa kembali otomatis pada {formatSessionDate(subject.matching.next_matching_at) || "jadwal berikutnya"}.</span></div>
-                              </div>
-                            )}
-                            {subject.matching?.search_state === "action_required" && subject.matching?.message && (
-                              <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
-                                <div className="flex items-start gap-2"><AlertCircle size={15} className="mt-0.5 shrink-0"/><span>{subject.matching.message}</span></div>
-                              </div>
-                            )}
+                            const sessions = Array.isArray(subject.sessions) ? subject.sessions : [];
+                            const next = sessions.find((session) => {
+                              const date = validDate(session.start_at);
+                              return date ? date.getTime() >= Date.now() : false;
+                            });
+                            const nextLabel = formatSessionDate(next?.start_at);
+                            return (
+                              <div key={subject.id} className="rounded-3xl border border-slate-100 bg-slate-50 p-4">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <h3 className="font-black text-slate-900">{subject.name}</h3>
+                                    <p className="mt-1 text-xs text-slate-500">{subject.allocated_sessions} sesi · {labels[subject.status] || subject.status}</p>
+                                  </div>
+                                  <div className="grid h-10 w-10 place-items-center overflow-hidden rounded-full bg-white text-indigo-600 shadow-sm">
+                                    {subject.teacher?.avatar_url ? <img src={subject.teacher.avatar_url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <UserRound size={19} />}
+                                  </div>
+                                </div>
+                                <p className="mt-3 text-sm font-bold text-slate-700">
+                                  {subject.teacher
+                                    ? `Tutor ${subject.teacher.name}`
+                                    : isPackageStopped
+                                      ? (displayStatus === "refunded"
+                                        ? "Pencarian dihentikan · Pengembalian dana selesai"
+                                        : "Pencarian dihentikan · Pengembalian dana sedang diproses")
+                                      : "Tutor sedang dicari"}
+                                </p>
+                                {!isPackageStopped && (
+                                  <>
+                                    {(subject.status === "matching" || subject.status === "teacher_pending") && !subject.teacher && subject.matching?.search_age_seconds != null && (
+                                      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                                        <Clock3 size={13} /> Lama mencari {formatSearchAge(subject.matching.search_age_seconds, subject.matching.search_age_minutes)}
+                                      </p>
+                                    )}
+                                    {Boolean(subject.matching?.active_offer_count) && (
+                                      <div className="mt-3 rounded-2xl border border-blue-200 bg-blue-50 p-3 text-xs font-semibold leading-5 text-blue-900">
+                                        <div className="flex items-start gap-2"><Search size={15} className="mt-0.5 shrink-0"/><span>{subject.matching?.active_offer_count} guru sedang dihubungi. Batas jawaban terdekat {formatSessionDate(subject.matching?.teacher_response_deadline) || "sedang dihitung"}.</span></div>
+                                      </div>
+                                    )}
+                                    {subject.matching?.search_state === "matching" && (
+                                      <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold leading-5 text-sky-900">
+                                        <div className="flex items-start gap-2"><Search size={15} className="mt-0.5 shrink-0"/><span>Pencarian tutor aktif. Sistem menyiapkan gelombang penawaran berikutnya{subject.matching.search_expires_at ? ` · batas pencarian ${formatSessionDate(subject.matching.search_expires_at)}` : ""}.</span></div>
+                                      </div>
+                                    )}
+                                    {subject.matching?.search_state === "retry_scheduled" && (
+                                      <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold leading-5 text-sky-900">
+                                        <div className="flex items-start gap-2"><RefreshCw size={15} className="mt-0.5 shrink-0"/><span>Belum ada kandidat saat ini. Sistem memeriksa kembali otomatis pada {formatSessionDate(subject.matching.next_matching_at) || "jadwal berikutnya"}.</span></div>
+                                      </div>
+                                    )}
+                                    {subject.matching?.search_state === "action_required" && subject.matching?.message && (
+                                      <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
+                                        <div className="flex items-start gap-2"><AlertCircle size={15} className="mt-0.5 shrink-0"/><span>{subject.matching.message}</span></div>
+                                      </div>
+                                    )}
+                                  </>
+                                )}
                             {nextLabel && <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500"><Clock3 size={14} /> {nextLabel}</p>}
                             {subject.teacher_replacement && (
                               <div className="mt-3 rounded-2xl border border-violet-200 bg-violet-50 p-3 text-xs text-violet-950">

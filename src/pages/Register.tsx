@@ -8,6 +8,8 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   Check,
+  CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   FileBadge,
@@ -17,6 +19,7 @@ import {
   Lock,
   Mail,
   MapPin,
+  MessageCircle,
   ShieldCheck,
   Upload,
   User,
@@ -115,6 +118,14 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const [duplicateEmail, setDuplicateEmail] = useState(false);
   const [subjects, setSubjects] = useState<SubjectOption[]>(fallbackSubjects);
   const [step, setStep] = useState(1);
+  const [teacherSubmitted, setTeacherSubmitted] = useState<{
+    applicationCode: string;
+    email: string;
+    whatsappUrl: string | null;
+    requiresEmailVerification: boolean;
+    verifyEmailHref: string | null;
+    resendAfterSeconds: number;
+  } | null>(null);
   const isMinorStudent = role === "student" && isUnderEighteen(form.date_of_birth);
   const today = localDateInputValue(new Date());
   const totalSteps = 3;
@@ -339,12 +350,27 @@ export default function Register({ role = "student" }: { role?: Role }) {
           // Penyimpanan lokal tidak boleh menghambat kelanjutan seleksi.
         }
 
+        const email = String(response.data.email || form.email);
+        const requiresEmailVerification = Boolean(response.data.requires_email_verification);
+        const verifyParams = new URLSearchParams({ email });
+        if (safeRedirect) verifyParams.set("redirect", safeRedirect);
+        const verifyEmailHref = requiresEmailVerification ? `/verify-email?${verifyParams.toString()}` : null;
+
+        setTeacherSubmitted({
+          applicationCode,
+          email,
+          whatsappUrl: selectionUrl,
+          requiresEmailVerification,
+          verifyEmailHref,
+          resendAfterSeconds: Number(response.data.resend_after_seconds || 0),
+        });
+
         if (selectionUrl) {
-          notify.success("Mengarahkan ke WhatsApp untuk melanjutkan seleksi tutor...");
-          window.location.assign(selectionUrl);
-          return;
+          notify.success("Pendaftaran tutor berhasil dikirim. Lanjutkan konfirmasi melalui WhatsApp.");
+        } else {
+          notify.warning("Data tutor sudah tersimpan. WhatsApp belum tersedia; lanjutkan verifikasi email.");
         }
-        notify.warning("Data tutor sudah tersimpan. WhatsApp belum tersedia; lanjutkan verifikasi email.");
+        return;
       }
       if (response.data.requires_email_verification) {
         const email = String(response.data.email || form.email);
@@ -379,6 +405,69 @@ export default function Register({ role = "student" }: { role?: Role }) {
 
   return (
     <AuthExperience mode="register" role={role}>
+      {role === "teacher" && teacherSubmitted ? (
+        <section className="min-w-0 space-y-6">
+          <div className="inline-flex items-center gap-2 rounded-full border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-black text-teal-800">
+            <CheckCircle2 size={15} /> Menunggu peninjauan admin
+          </div>
+          <div>
+            <h1 className="text-3xl font-black text-slate-900">Pendaftaran tutor berhasil dikirim</h1>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Data dan dokumen verifikasi Anda sudah tersimpan di BimbelKu. Anda tetap berada di halaman ini dan dapat membuka konfirmasi seleksi WhatsApp di tab baru.
+            </p>
+          </div>
+
+          {teacherSubmitted.applicationCode && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Kode pendaftaran</p>
+              <p className="mt-1 font-mono text-lg font-black text-slate-950">{teacherSubmitted.applicationCode}</p>
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm leading-6 text-emerald-950">
+            <p className="font-black">Langkah selanjutnya</p>
+            <p className="mt-1">
+              Kirim ringkasan pendaftaran Anda ke tim seleksi BimbelKu melalui WhatsApp, lalu cek email ({teacherSubmitted.email}) untuk verifikasi akun dan info peninjauan.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {teacherSubmitted.whatsappUrl && (
+              <a
+                href={teacherSubmitted.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-black text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+              >
+                <MessageCircle size={18} />
+                <span>Lanjutkan konfirmasi via WhatsApp</span>
+                <ExternalLink size={16} aria-hidden="true" />
+              </a>
+            )}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {teacherSubmitted.verifyEmailHref && (
+                <Link
+                  to={teacherSubmitted.verifyEmailHref}
+                  state={{
+                    email: teacherSubmitted.email,
+                    resendAfterSeconds: teacherSubmitted.resendAfterSeconds,
+                    redirect: safeRedirect,
+                  }}
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-2xl bg-[#14213D] px-4 text-sm font-black text-white transition hover:bg-slate-800"
+                >
+                  Verifikasi email sekarang
+                </Link>
+              )}
+              <Link
+                to={loginHref}
+                className="inline-flex min-h-11 flex-1 items-center justify-center rounded-2xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50"
+              >
+                Kembali ke halaman masuk
+              </Link>
+            </div>
+          </div>
+        </section>
+      ) : (
       <section className="min-w-0">
 <div className="flex items-start justify-between gap-4">
         <div><p className="text-xs font-black uppercase tracking-[.2em] text-orange-600">Buat akun</p><h1 className="mt-2 text-3xl font-black text-slate-900">{role === "teacher" ? "Daftar jadi tutor" : "Mulai bersama BimbelKu"}</h1><p className="mt-2 text-sm text-slate-500">Sudah punya akun? <Link to={loginHref} state={guestEmail ? { email: guestEmail } : undefined} className="font-bold text-indigo-600">Masuk di sini</Link></p></div>
@@ -438,7 +527,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
           </div>}
 
           {step === 3 && <div className="space-y-5">
-            {role === "student" ? <div className="space-y-4 rounded-2xl border border-orange-100 bg-orange-50/40 p-4 sm:p-5"><div><p className="font-black text-slate-900">Lokasi belajar</p><p className="mt-1 text-xs leading-5 text-slate-500">Boleh dilewati sekarang dan dilengkapi saat memesan kelas tatap muka.</p></div><FormField label="Alamat rumah" icon={MapPin} id="register-address"><Textarea id="register-address" className="min-h-20 rounded-xl bg-white" value={form.address} onChange={(event) => setValue("address", event.target.value)} placeholder="Opsional saat daftar" /></FormField><Input id="register-maps-link" type="url" aria-label="Tautan Google Maps" aria-invalid={Boolean(errors.maps_link)} className="h-12 rounded-xl bg-white" value={form.maps_link} onChange={(event) => setValue("maps_link", event.target.value)} placeholder="Tautan Google Maps, opsional" /><FieldError message={errors.maps_link} /></div> : <div className="space-y-5 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5"><div className="rounded-xl border border-indigo-100 bg-white p-4 text-sm leading-6 text-indigo-900"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0" size={20} /><div><p className="font-black">Dokumen diperiksa oleh admin.</p><p className="mt-1 text-indigo-800">Setelah data tersimpan, WhatsApp terbuka untuk melanjutkan seleksi dan tes.</p></div></div></div><div className="grid gap-3 sm:grid-cols-2"><div id="register-identity-document"><FileInput required label="Kartu identitas" icon={FileCheck2} file={files.identity_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("identity_document", file)} /><FieldError message={errors.identity_document} /></div><div id="register-live-selfie"><Suspense fallback={<div className="h-24 rounded-xl bg-white" aria-hidden="true" />}><CameraCapture required file={files.live_selfie} onCapture={(file) => setFile("live_selfie", file)} /></Suspense><FieldError message={errors.live_selfie} /></div><div id="register-qualification-document"><FileInput required label="Ijazah/kualifikasi" icon={GraduationCap} file={files.qualification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("qualification_document", file)} /><FieldError message={errors.qualification_document} /></div><FileInput label="Sertifikat pendukung" icon={FileBadge} file={files.certification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("certification_document", file)} /></div></div>}
+            {role === "student" ? <div className="space-y-4 rounded-2xl border border-orange-100 bg-orange-50/40 p-4 sm:p-5"><div><p className="font-black text-slate-900">Lokasi belajar</p><p className="mt-1 text-xs leading-5 text-slate-500">Boleh dilewati sekarang dan dilengkapi saat memesan kelas tatap muka.</p></div><FormField label="Alamat rumah" icon={MapPin} id="register-address"><Textarea id="register-address" className="min-h-20 rounded-xl bg-white" value={form.address} onChange={(event) => setValue("address", event.target.value)} placeholder="Opsional saat daftar" /></FormField><Input id="register-maps-link" type="url" aria-label="Tautan Google Maps" aria-invalid={Boolean(errors.maps_link)} className="h-12 rounded-xl bg-white" value={form.maps_link} onChange={(event) => setValue("maps_link", event.target.value)} placeholder="Tautan Google Maps, opsional" /><FieldError message={errors.maps_link} /></div> : <div className="space-y-5 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5"><div className="rounded-xl border border-indigo-100 bg-white p-4 text-sm leading-6 text-indigo-900"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0" size={20} /><div><p className="font-black">Dokumen diperiksa oleh admin.</p><p className="mt-1 text-indigo-800">Setelah data tersimpan, Anda dapat membuka konfirmasi seleksi dan tes melalui WhatsApp di tab baru.</p></div></div></div><div className="grid gap-3 sm:grid-cols-2"><div id="register-identity-document"><FileInput required label="Kartu identitas" icon={FileCheck2} file={files.identity_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("identity_document", file)} /><FieldError message={errors.identity_document} /></div><div id="register-live-selfie"><Suspense fallback={<div className="h-24 rounded-xl bg-white" aria-hidden="true" />}><CameraCapture required file={files.live_selfie} onCapture={(file) => setFile("live_selfie", file)} /></Suspense><FieldError message={errors.live_selfie} /></div><div id="register-qualification-document"><FileInput required label="Ijazah/kualifikasi" icon={GraduationCap} file={files.qualification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("qualification_document", file)} /><FieldError message={errors.qualification_document} /></div><FileInput label="Sertifikat pendukung" icon={FileBadge} file={files.certification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("certification_document", file)} /></div></div>}
             {role === "teacher" && <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-950"><Consent checked={publicProfileConsent} onChange={setPublicProfileConsent}>Saya mengizinkan nama, foto profil, mapel yang diajar, dan ringkasan pendidikan/karier saya ditampilkan di halaman Kenali Tutor setelah akun terverifikasi dan disetujui admin.</Consent><p className="mt-2 text-xs text-teal-800">Opsional. Nomor kontak, alamat rinci, dan dokumen verifikasi tidak ditampilkan. Izin ini bisa dicabut melalui Profil Tutor.</p></div>}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"><Consent checked={terms} onChange={(value) => { setTerms(value); setErrors((current) => ({ ...current, terms_accepted: "" })); }}>Saya menyetujui <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-bold text-indigo-600">Syarat & Ketentuan</Link>.</Consent><Consent checked={privacy} onChange={(value) => { setPrivacy(value); setErrors((current) => ({ ...current, privacy_accepted: "" })); }}>Saya menyetujui <Link to="/privacy" state={{ from: "/register" }} className="font-bold text-indigo-600">Kebijakan Privasi</Link>.</Consent><FieldError message={errors.terms_accepted || errors.privacy_accepted} /></div>
           </div>}
@@ -463,6 +552,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
         </form>
         {role === "student" && <p className="mt-6 text-center text-sm text-slate-500">Ingin menjadi tutor? <Link to="/jadi-tutor" className="font-bold text-indigo-700 hover:underline">Lihat pendaftaran tutor</Link></p>}
       </section>
+      )}
     </AuthExperience>
   );
 }
