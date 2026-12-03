@@ -333,13 +333,13 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
 
   // Keep the Turnstile host stable so Cloudflare's challenge state is not remounted.
   return (
-    <div className="cf-turnstile flex flex-col items-center" data-sitekey={siteKey}>
+    <div className="flex w-full max-w-full flex-col items-center">
       {status === "bypassed" && (
         <p className="text-xs text-slate-500 text-center">Mode pengembangan: verifikasi dilewati</p>
       )}
       <div
         ref={containerRef}
-        className={`cf-turnstile ${status === "ready" || status === "verified" ? "flex justify-center" : "hidden"}`}
+        className={`cf-turnstile max-w-full ${status === "ready" || status === "verified" ? "flex justify-center" : "hidden"}`}
         data-sitekey={siteKey}
       />
       {status === "loading" && (
@@ -352,7 +352,7 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
         </div>
       )}
       {(status === "error" || status === "expired" || status === "stalled") && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center">
+        <div role="alert" className="w-full rounded-xl border border-red-200 bg-red-50 p-4 text-center">
           <p className="text-sm font-semibold text-red-700">{errorMessage || "Verifikasi keamanan Cloudflare gagal atau kedaluwarsa. Silakan coba lagi."}</p>
           {status === "stalled" && (
             <p className="mt-2 text-xs font-semibold leading-5 text-red-700/80">Muat ulang verifikasi di bawah. Bila tetap gagal, matikan pemblokir iklan untuk situs ini atau coba peramban lain.</p>
@@ -360,7 +360,7 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
           <button
             type="button"
             onClick={handleRetry}
-            className="mt-3 min-h-11 text-sm font-bold text-orange-600 hover:underline focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2"
+            className="mt-3 min-h-11 rounded-lg px-2 text-sm font-bold text-orange-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2"
           >
             Muat ulang verifikasi
           </button>

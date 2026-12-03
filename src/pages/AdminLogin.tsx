@@ -172,9 +172,17 @@ export default function AdminLogin() {
           {remainingSeconds > 0 && <p role="status" aria-live="polite" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">Terlalu banyak percobaan. Coba lagi dalam {remainingSeconds} detik.</p>}
 
           <form onSubmit={handleSubmit} noValidate className="mt-7 space-y-5">
-            <label htmlFor="admin-email" className="block text-sm font-bold text-slate-700">
-              Email admin
-              <div className="mt-2 flex items-center overflow-hidden rounded-xl border-2 border-slate-300 bg-white focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/15" data-invalid={Boolean(errors.email)}>
+            <div>
+              <label htmlFor="admin-email" className="block text-sm font-bold text-slate-700">
+                Email admin
+              </label>
+              <div
+                className={`mt-2 flex items-center overflow-hidden rounded-xl border-2 bg-white transition ${
+                  errors.email
+                    ? "border-red-600 ring-4 ring-red-600/10"
+                    : "border-slate-300 focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/15"
+                }`}
+              >
                 <span className="grid h-14 w-12 shrink-0 place-items-center border-r border-slate-200 bg-orange-50 text-orange-700" aria-hidden="true"><Mail size={19} /></span>
                 <input
                   id="admin-email"
@@ -195,11 +203,19 @@ export default function AdminLogin() {
                 />
               </div>
               {errors.email && <span id="admin-email-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.email}</span>}
-            </label>
+            </div>
 
-            <label htmlFor="admin-password" className="block text-sm font-bold text-slate-700">
-              Kata sandi
-              <div className="mt-2 flex items-center overflow-hidden rounded-xl border-2 border-slate-300 bg-white focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/15" data-invalid={Boolean(errors.password)}>
+            <div>
+              <label htmlFor="admin-password" className="block text-sm font-bold text-slate-700">
+                Kata sandi
+              </label>
+              <div
+                className={`mt-2 flex items-center overflow-hidden rounded-xl border-2 bg-white transition ${
+                  errors.password
+                    ? "border-red-600 ring-4 ring-red-600/10"
+                    : "border-slate-300 focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/15"
+                }`}
+              >
                 <span className="grid h-14 w-12 shrink-0 place-items-center border-r border-slate-200 bg-orange-50 text-orange-700" aria-hidden="true"><Lock size={19} /></span>
                 <input
                   id="admin-password"
@@ -228,7 +244,7 @@ export default function AdminLogin() {
                 </button>
               </div>
               {errors.password && <span id="admin-password-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.password}</span>}
-            </label>
+            </div>
 
             <div className="flex justify-end">
               <Link to="/forgot-password?from=admin" state={{ from: "/admin/login" }} className="inline-flex min-h-9 items-center text-sm font-bold text-orange-700">
@@ -237,8 +253,18 @@ export default function AdminLogin() {
             </div>
 
             <div>
-              <TurnstileWidget onTokenChange={setTurnstileToken} onStatusChange={setTurnstileStatus} retryTrigger={turnstileRetry} action="login" />
-              {turnstileEnabled && !turnstileToken.trim() && !turnstileFailed && <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{errors.turnstile || "Selesaikan verifikasi keamanan Cloudflare terlebih dahulu."}</p>}
+              <TurnstileWidget
+                onTokenChange={(token) => {
+                  setTurnstileToken(token);
+                  if (token.trim()) setErrors((value) => ({ ...value, turnstile: "" }));
+                }}
+                onStatusChange={setTurnstileStatus}
+                retryTrigger={turnstileRetry}
+                action="login"
+              />
+              {turnstileEnabled && Boolean(errors.turnstile) && !turnstileToken.trim() && !turnstileFailed && (
+                <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{errors.turnstile}</p>
+              )}
               {turnstileEnabled && turnstileFailed && <button type="button" onClick={() => setTurnstileRetry((value) => value + 1)} className="mt-2 min-h-11 w-full rounded-xl border border-orange-200 bg-orange-50 px-4 text-sm font-bold text-orange-800 hover:bg-orange-100">Coba muat ulang verifikasi keamanan</button>}
             </div>
 

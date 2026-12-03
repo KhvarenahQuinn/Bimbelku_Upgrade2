@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatWibDateTime } from "@/lib/date";
 import http, { getCached } from "@/lib/http";
 import { hasActiveBrowserSession, isLoggingOut, SESSION_UPDATED_EVENT } from "@/lib/session";
 
@@ -222,16 +223,14 @@ const acknowledgeOnOpen = new Set<SessionActionKind>([
   "cheap_student_session_started",
 ]);
 
-const formattedSchedule = (value?: string) => {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("id-ID", {
+const formattedSchedule = (value?: string) =>
+  formatWibDateTime(value, {
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(date);
-};
+    fallback: "",
+    withWib: true,
+  });
 
 export default function SessionActionReminder() {
   const navigate = useNavigate();

@@ -8,6 +8,7 @@ import PasswordInput from "@/components/PasswordInput";
 import { formatAccountDate } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 
 type AccountSecurity = {
@@ -258,32 +259,44 @@ export default function TeacherSettings() {
             </div>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
-              <PasswordInput
-                label="kata sandi akun saat ini"
-                autoComplete="current-password"
-                placeholder="Kata sandi akun saat ini"
-                value={methodPassword}
-                onChange={(event) => setMethodPassword(event.target.value)}
-                className="h-11 rounded-xl border-slate-200 bg-slate-50"
-              />
-              <div className="flex gap-2">
-                <Input
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  placeholder="Kode email 6 digit (untuk kembali ke OTP)"
-                  maxLength={6}
-                  value={methodCode}
-                  onChange={(event) => setMethodCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-                  className="h-11 rounded-xl border-slate-200 bg-slate-50 font-mono tracking-[.25em]"
+              <div className="space-y-1.5">
+                <Label htmlFor="teacher-payout-password" className="text-xs font-bold text-slate-700">
+                  Kata sandi akun saat ini
+                </Label>
+                <PasswordInput
+                  id="teacher-payout-password"
+                  label="kata sandi akun saat ini"
+                  autoComplete="current-password"
+                  placeholder="Kata sandi akun saat ini"
+                  value={methodPassword}
+                  onChange={(event) => setMethodPassword(event.target.value)}
+                  className="h-11 rounded-xl border-slate-200 bg-slate-50"
                 />
-                <button
-                  type="button"
-                  onClick={() => void sendPayoutOtp()}
-                  disabled={methodSending || otpCooldown > 0}
-                  className="ml-2 inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-black text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {methodSending ? <Loader2 className="animate-spin" size={15} /> : otpCooldown > 0 ? `Kirim ulang (${otpCooldown})` : "Kirim kode"}
-                </button>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="teacher-payout-otp" className="text-xs font-bold text-slate-700">
+                  Kode verifikasi email (untuk kembali ke OTP)
+                </Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="teacher-payout-otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="Kode 6 digit"
+                    maxLength={6}
+                    value={methodCode}
+                    onChange={(event) => setMethodCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                    className="h-11 rounded-xl border-slate-200 bg-slate-50 font-mono tracking-[.25em] placeholder:font-sans placeholder:tracking-normal"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void sendPayoutOtp()}
+                    disabled={methodSending || otpCooldown > 0}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-black text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {methodSending ? <Loader2 className="animate-spin" size={15} /> : otpCooldown > 0 ? `Kirim ulang (${otpCooldown})` : "Kirim kode"}
+                  </button>
+                </div>
               </div>
               <p className="flex items-center gap-2 text-xs font-medium text-slate-500">
                 <Wallet size={14} /> Metode aktif: {payoutMethod === "otp" ? "kode email" : "kata sandi akun"}.

@@ -401,7 +401,7 @@ export default function AuthExperience({ children, mode, role }: AuthExperienceP
         <AuthPanelDecor mode={mode} />
         <div className={`auth-form-content mx-auto w-full pb-8 pt-2 sm:pt-3 ${mode === "login" ? "flex min-h-full max-w-md flex-col lg:justify-center" : "max-w-2xl"}`}>
           <div className="mb-7 flex items-center justify-between gap-3 lg:hidden">
-            <Link to="/" className="inline-flex min-h-12 items-center gap-3 text-xl font-black tracking-tight text-[#14213D]">
+            <Link to="/" className="inline-flex min-h-12 items-center gap-3 text-xl font-black tracking-tight text-[#14213D]" aria-label={`${brandName}, kembali ke beranda`}>
               {mobileLogo ? <img src={mobileLogo} alt="" loading="eager" decoding="async" className="h-10 object-contain" style={{ maxWidth: 144 }} /> : <span className="grid h-11 w-11 place-items-center rounded-2xl bg-orange-500 text-white"><BookOpenCheck size={24} /></span>}
               {!mobileLogo && <span>{brandName}</span>}
             </Link>

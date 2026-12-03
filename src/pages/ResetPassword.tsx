@@ -14,6 +14,7 @@ const ResetPassword = () => {
 
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
+  const [errors, setErrors] = useState<{ password?: string; password_confirmation?: string }>({});
   const [isLoading, setIsLoading] = useState(false);
   const [redirectTo, setRedirectTo] = useState<"/admin/login" | "/login" | null>(null);
 
@@ -35,10 +36,19 @@ const ResetPassword = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasValidParams) return;
-    if (password !== passwordConfirmation) {
-      notify.error("Konfirmasi password tidak cocok!");
+    if (password.length < 8) {
+      const msg = "Password baru minimal 8 karakter.";
+      setErrors({ password: msg });
+      notify.error(msg);
       return;
     }
+    if (password !== passwordConfirmation) {
+      const msg = "Konfirmasi password tidak cocok!";
+      setErrors({ password_confirmation: msg });
+      notify.error(msg);
+      return;
+    }
+    setErrors({});
 
     setIsLoading(true);
     try {
@@ -132,35 +142,61 @@ const ResetPassword = () => {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
           <div>
-            <label className="block text-sm font-bold text-slate-700 mb-2">Password Baru</label>
+            <label htmlFor="reset-password" className="block text-sm font-bold text-slate-700 mb-2">Password Baru</label>
             <PasswordInput
+              id="reset-password"
+              name="password"
               label="password baru"
+              autoComplete="new-password"
               required
               minLength={8}
+              aria-invalid={Boolean(errors.password)}
+              aria-describedby={errors.password ? "reset-password-error" : undefined}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="h-auto rounded-xl py-3 font-medium"
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (errors.password) setErrors((current) => ({ ...current, password: undefined }));
+              }}
+              className={`h-auto rounded-xl py-3 font-medium ${errors.password ? "border-red-500" : ""}`}
               placeholder="Minimal 8 karakter"
             />
+            {errors.password && (
+              <p id="reset-password-error" role="alert" className="mt-1.5 text-xs font-semibold text-red-700">
+                {errors.password}
+              </p>
+            )}
           </div>
           <div>
-            <label className="block text-sm font-bold text-slate-700 mb-2">Konfirmasi Password</label>
+            <label htmlFor="reset-password-confirmation" className="block text-sm font-bold text-slate-700 mb-2">Konfirmasi Password</label>
             <PasswordInput
+              id="reset-password-confirmation"
+              name="password_confirmation"
               label="konfirmasi password"
+              autoComplete="new-password"
               required
               minLength={8}
+              aria-invalid={Boolean(errors.password_confirmation)}
+              aria-describedby={errors.password_confirmation ? "reset-password-confirmation-error" : undefined}
               value={passwordConfirmation}
-              onChange={(e) => setPasswordConfirmation(e.target.value)}
-              className="h-auto rounded-xl py-3 font-medium"
+              onChange={(e) => {
+                setPasswordConfirmation(e.target.value);
+                if (errors.password_confirmation) setErrors((current) => ({ ...current, password_confirmation: undefined }));
+              }}
+              className={`h-auto rounded-xl py-3 font-medium ${errors.password_confirmation ? "border-red-500" : ""}`}
               placeholder="Ulangi password baru"
             />
+            {errors.password_confirmation && (
+              <p id="reset-password-confirmation-error" role="alert" className="mt-1.5 text-xs font-semibold text-red-700">
+                {errors.password_confirmation}
+              </p>
+            )}
           </div>
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all flex justify-center items-center gap-2"
+            className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition-all flex justify-center items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isLoading ? <Loader2 className="animate-spin" /> : <><CheckCircle2 size={18}/> Simpan Password</>}
           </button>

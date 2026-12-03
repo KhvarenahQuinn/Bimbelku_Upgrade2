@@ -162,18 +162,72 @@ export default function Login() {
         {remainingSeconds > 0 && <p role="status" aria-live="polite" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">Terlalu banyak percobaan. Coba lagi dalam {remainingSeconds} detik.</p>}
         {reapplyAvailable && <div className="mt-4 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-950"><p className="font-black">Akun tutor Anda ditolak, tetapi masih dapat diajukan ulang.</p><p className="mt-1">Masuk dengan kata sandi akun di halaman lamaran ulang untuk memperbaiki dokumen. Semua dokumen wajib diunggah ulang.</p><Link to={`/guru/ajukan-ulang?email=${encodeURIComponent(reapplyEmail)}`} className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-extrabold text-white hover:bg-teal-800">Ajukan ulang verifikasi <ArrowRight size={16} aria-hidden="true" /></Link></div>}
         <form onSubmit={handleLogin} noValidate className="auth-login-form mt-7 space-y-5">
-          <label htmlFor="login-email" className="block text-sm font-bold text-slate-700">Email<div className="auth-control mt-2" data-invalid={Boolean(errors.email)}><span className="auth-control-icon" aria-hidden="true"><Mail size={19} /></span><input id="login-email" name="email" type="email" autoComplete="email" required aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "login-email-error" : undefined} value={formData.email} onChange={(event) => { setFormData((value) => ({ ...value, email: event.target.value })); setErrors((value) => ({ ...value, email: "" })); }} placeholder="nama@email.com" /></div>{errors.email && <span id="login-email-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.email}</span>}</label>
-          <label htmlFor="login-password" className="block text-sm font-bold text-slate-700">Kata sandi<div className="auth-control mt-2" data-invalid={Boolean(errors.password)}><span className="auth-control-icon" aria-hidden="true"><Lock size={19} /></span><input id="login-password" name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? "login-password-error" : undefined} value={formData.password} onChange={(event) => { setFormData((value) => ({ ...value, password: event.target.value })); setErrors((value) => ({ ...value, password: "" })); }} placeholder="Masukkan kata sandi" /><button type="button" onClick={() => setShowPassword((value) => !value)} className="auth-control-action" aria-controls="login-password" aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>{errors.password && <span id="login-password-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.password}</span>}</label>
+          <div>
+            <label htmlFor="login-email" className="block text-sm font-bold text-slate-700">Email</label>
+            <div className="auth-control mt-2" data-invalid={Boolean(errors.email)}>
+              <span className="auth-control-icon" aria-hidden="true"><Mail size={19} /></span>
+              <input
+                id="login-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                required
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "login-email-error" : undefined}
+                value={formData.email}
+                onChange={(event) => {
+                  setFormData((value) => ({ ...value, email: event.target.value }));
+                  setErrors((value) => ({ ...value, email: "" }));
+                }}
+                placeholder="nama@email.com"
+              />
+            </div>
+            {errors.email && <span id="login-email-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.email}</span>}
+          </div>
+          <div>
+            <label htmlFor="login-password" className="block text-sm font-bold text-slate-700">Kata sandi</label>
+            <div className="auth-control mt-2" data-invalid={Boolean(errors.password)}>
+              <span className="auth-control-icon" aria-hidden="true"><Lock size={19} /></span>
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                required
+                aria-invalid={Boolean(errors.password)}
+                aria-describedby={errors.password ? "login-password-error" : undefined}
+                value={formData.password}
+                onChange={(event) => {
+                  setFormData((value) => ({ ...value, password: event.target.value }));
+                  setErrors((value) => ({ ...value, password: "" }));
+                }}
+                placeholder="Masukkan kata sandi"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((value) => !value)}
+                className="auth-control-action"
+                aria-controls="login-password"
+                aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            {errors.password && <span id="login-password-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.password}</span>}
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3"><label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-bold text-slate-600"><input type="checkbox" checked={rememberDevice} onChange={(event) => setRememberDevice(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500" /><span>Ingat perangkat ini selama 30 hari</span></label><Link to="/forgot-password" className="inline-flex min-h-11 items-center text-sm font-bold text-orange-700">Lupa kata sandi?</Link></div>
           <div>
             <TurnstileWidget
-              onTokenChange={setTurnstileToken}
+              onTokenChange={(token) => {
+                setTurnstileToken(token);
+                if (token.trim()) setErrors((value) => ({ ...value, turnstile: "" }));
+              }}
               onStatusChange={setTurnstileStatus}
               retryTrigger={turnstileRetry}
               action="login"
             />
-            {turnstileEnabled && !turnstileToken.trim() && !turnstileFailed && (
-              <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{errors.turnstile || "Selesaikan verifikasi keamanan Cloudflare terlebih dahulu."}</p>
+            {turnstileEnabled && Boolean(errors.turnstile) && !turnstileToken.trim() && !turnstileFailed && (
+              <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{errors.turnstile}</p>
             )}
             {turnstileEnabled && turnstileFailed && (
               <button

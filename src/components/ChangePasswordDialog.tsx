@@ -38,9 +38,11 @@ export default function ChangePasswordDialog({
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<keyof typeof emptyForm, string>>>({});
 
   const reset = () => {
     setForm(emptyForm);
+    setErrors({});
     setShowCurrent(false);
     setShowNew(false);
   };
@@ -53,21 +55,30 @@ export default function ChangePasswordDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (hasPassword && !form.current_password) {
-      notify.error("Masukkan kata sandi saat ini terlebih dahulu.");
+      const msg = "Masukkan kata sandi saat ini terlebih dahulu.";
+      setErrors({ current_password: msg });
+      notify.error(msg);
       return;
     }
     if (form.password.length < 8) {
-      notify.error("Kata sandi baru minimal 8 karakter.");
+      const msg = "Kata sandi baru minimal 8 karakter.";
+      setErrors({ password: msg });
+      notify.error(msg);
       return;
     }
     if (hasPassword && form.password === form.current_password) {
-      notify.error("Kata sandi baru harus berbeda dari kata sandi saat ini.");
+      const msg = "Kata sandi baru harus berbeda dari kata sandi saat ini.";
+      setErrors({ password: msg });
+      notify.error(msg);
       return;
     }
     if (form.password !== form.password_confirmation) {
-      notify.error("Konfirmasi kata sandi baru belum sama.");
+      const msg = "Konfirmasi kata sandi baru belum sama.";
+      setErrors({ password_confirmation: msg });
+      notify.error(msg);
       return;
     }
+    setErrors({});
 
     setSaving(true);
     try {
@@ -98,13 +109,13 @@ export default function ChangePasswordDialog({
           {hasPassword ? "Ubah Kata Sandi" : "Buat Kata Sandi"}
         </Button>
       </DialogTrigger>
-      <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl border-0 p-5 sm:p-7">
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-3xl border-0 p-5 sm:p-7">
         <DialogHeader>
           <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-indigo-50 text-indigo-600">
             <ShieldCheck size={23} />
           </div>
           <DialogTitle className="text-2xl font-black text-slate-900">
-            {hasPassword ? "Ubah kata sandi" : "Buat Password Akun"}
+            {hasPassword ? "Ubah kata sandi" : "Buat Kata Sandi Akun"}
           </DialogTitle>
           <DialogDescription className="leading-6">
             {hasPassword
@@ -120,7 +131,11 @@ export default function ChangePasswordDialog({
               value={form.current_password}
               visible={showCurrent}
               onVisibleChange={setShowCurrent}
-              onChange={(value) => setForm((current) => ({ ...current, current_password: value }))}
+              onChange={(value) => {
+                setForm((current) => ({ ...current, current_password: value }));
+                if (errors.current_password) setErrors((current) => ({ ...current, current_password: undefined }));
+              }}
+              error={errors.current_password}
               autoComplete="current-password"
             />
           )}
@@ -129,7 +144,11 @@ export default function ChangePasswordDialog({
             value={form.password}
             visible={showNew}
             onVisibleChange={setShowNew}
-            onChange={(value) => setForm((current) => ({ ...current, password: value }))}
+            onChange={(value) => {
+              setForm((current) => ({ ...current, password: value }));
+              if (errors.password) setErrors((current) => ({ ...current, password: undefined }));
+            }}
+            error={errors.password}
             autoComplete="new-password"
           />
           <div>
@@ -140,13 +159,25 @@ export default function ChangePasswordDialog({
               minLength={8}
               type={showNew ? "text" : "password"}
               autoComplete="new-password"
+              aria-invalid={Boolean(errors.password_confirmation)}
+              aria-describedby={errors.password_confirmation ? "change-password-confirmation-error" : undefined}
               value={form.password_confirmation}
-              onChange={(event) => setForm((current) => ({
-                ...current,
-                password_confirmation: event.target.value,
-              }))}
-              className="h-12 rounded-xl"
+              onChange={(event) => {
+                setForm((current) => ({
+                  ...current,
+                  password_confirmation: event.target.value,
+                }));
+                if (errors.password_confirmation) {
+                  setErrors((current) => ({ ...current, password_confirmation: undefined }));
+                }
+              }}
+              className={`h-12 rounded-xl ${errors.password_confirmation ? "border-red-500" : ""}`}
             />
+            {errors.password_confirmation && (
+              <p id="change-password-confirmation-error" role="alert" className="mt-1.5 text-xs font-semibold text-red-700">
+                {errors.password_confirmation}
+              </p>
+            )}
           </div>
           <DialogFooter className="gap-2 pt-2 flex-col-reverse sm:flex-row [&>button]:w-full sm:[&>button]:w-auto">
             <Button type="button" variant="outline" onClick={() => changeOpen(false)} className="h-11 rounded-xl">
@@ -175,6 +206,7 @@ function PasswordField({
   visible,
   onVisibleChange,
   onChange,
+  error,
   autoComplete,
 }: {
   label: string;
@@ -182,9 +214,11 @@ function PasswordField({
   visible: boolean;
   onVisibleChange: (value: boolean) => void;
   onChange: (value: string) => void;
+  error?: string;
   autoComplete: string;
 }) {
   const inputId = useId();
+  const errorId = `${inputId}-error`;
   return (
     <div>
       <Label htmlFor={inputId} className="mb-2 block font-bold text-slate-700">{label}</Label>
@@ -194,9 +228,11 @@ function PasswordField({
           required
           type={visible ? "text" : "password"}
           autoComplete={autoComplete}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="h-12 rounded-xl pr-12"
+          className={`h-12 rounded-xl pr-12 ${error ? "border-red-500" : ""}`}
         />
         <button
           type="button"
@@ -208,6 +244,11 @@ function PasswordField({
           {visible ? <EyeOff size={18} /> : <Eye size={18} />}
         </button>
       </div>
+      {error && (
+        <p id={errorId} role="alert" className="mt-1.5 text-xs font-semibold text-red-700">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

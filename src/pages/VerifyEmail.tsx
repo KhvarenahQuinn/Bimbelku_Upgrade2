@@ -87,21 +87,24 @@ export default function VerifyEmail() {
         )}
         <form onSubmit={verify} className={'mt-6 space-y-4'}>
           <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700">Alamat email (tidak dapat diubah)</label>
-            <Input type={'email'} required value={email} readOnly
+            <label htmlFor="verify-email-address" className="block text-xs font-bold text-slate-700">Alamat email (tidak dapat diubah)</label>
+            <Input id="verify-email-address" type={'email'} required value={email} readOnly
               className={'h-12 rounded-xl bg-slate-50 cursor-not-allowed'} placeholder={'Alamat email'} autoComplete={'email'} />
           </div>
-          <Input required inputMode={'numeric'} autoComplete={'one-time-code'} maxLength={6}
-            value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-            className={'h-14 rounded-xl text-center text-2xl font-black tracking-[.45em]'}
-            placeholder={'000000'} />
+          <div className="space-y-2">
+            <label htmlFor="verify-otp-code" className="block text-xs font-bold text-slate-700">Kode OTP 6 angka</label>
+            <Input id="verify-otp-code" required inputMode={'numeric'} autoComplete={'one-time-code'} maxLength={6}
+              value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              className={'h-14 rounded-xl text-center text-2xl font-black tracking-[.45em]'}
+              placeholder={'000000'} />
+          </div>
           <Button disabled={loading || code.length !== 6} className={'h-12 w-full rounded-xl bg-orange-600 font-black hover:bg-orange-700'}>
             {loading ? <Loader2 className={'mr-2 animate-spin'} size={18} /> : <CheckCircle2 className={'mr-2'} size={18} />}
             Verifikasi sekarang
           </Button>
         </form>
         <button type={'button'} disabled={resending || cooldown > 0 || !email} onClick={() => void resend()}
-          className={'mt-4 w-full text-sm font-bold text-orange-700 disabled:text-slate-400'}>
+          className={'mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-xl text-sm font-bold text-orange-700 disabled:text-slate-400'}>
           {resending ? 'Mengirim...' : cooldown > 0 ? `Kirim ulang dalam ${cooldown} detik` : 'Kirim ulang kode'}
         </button>
         <p className={'mt-6 flex gap-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500'}>
