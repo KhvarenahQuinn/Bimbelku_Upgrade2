@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 type TurnstileStatus = "idle" | "loading" | "ready" | "verified" | "expired" | "error" | "bypassed" | "stalled";
 
+export interface TurnstileWidgetHandle {
+  reset: () => void;
+}
+
 interface TurnstileWidgetProps {
   onTokenChange: (token: string) => void;
+  resetKey?: number;
   resetTrigger?: number;
   retryTrigger?: number;
   onStatusChange?: (status: TurnstileStatus) => void;
@@ -32,7 +37,11 @@ export type { TurnstileStatus };
 export const TURNSTILE_STALL_MESSAGE =
   "Verifikasi keamanan Cloudflare tidak dapat dimuat. Skripnya terblokir ekstensi peramban, pengaturan privasi, atau kebijakan CSP jaringan ini.";
 
-export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrigger, onStatusChange, action = "register" }: TurnstileWidgetProps) {
+const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(function TurnstileWidget(
+  { onTokenChange, resetKey, resetTrigger, retryTrigger, onStatusChange, action = "register" },
+  ref,
+) {
+  const effectiveResetKey = resetKey ?? resetTrigger ?? 0;
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<number | null>(null);
   const scriptLoadedRef = useRef(false);
@@ -60,8 +69,9 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
   };
   onExpireRef.current = () => {
     setToken("");
+    onTokenChangeRef.current("");
     setStatus("expired");
-    setErrorMessage("Verifikasi keamanan Cloudflare gagal atau kedaluwarsa. Silakan coba lagi.");
+    setErrorMessage("Verifikasi keamanan kedaluwarsa. Selesaikan ulang verifikasi sebelum mengirim.");
   };
   onErrorRef.current = (errorCode) => {
     setToken("");
@@ -70,16 +80,14 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
     setErrorMessage(`Verifikasi keamanan gagal (kode: ${errorCode}). Pastikan hostname terdaftar di Cloudflare Turnstile atau muat ulang.`);
   };
 
-  // Reset widget when resetTrigger changes (e.g., after form submission error)
+  const resetHandlerRef = useRef<() => void>(() => {});
+
+  // Reset widget when resetKey/resetTrigger increments (e.g., after backend submission error).
+  // Guard against initial 0 so mount never triggers a redundant double-reset.
   useEffect(() => {
-    if (resetTrigger !== undefined && widgetIdRef.current !== null && window.turnstile) {
-      window.turnstile.reset(widgetIdRef.current);
-      setToken("");
-      scriptReadyRef.current = true;
-      setStatus("ready");
-      setErrorMessage("");
-    }
-  }, [resetTrigger]);
+    if (!effectiveResetKey) return;
+    resetHandlerRef.current();
+  }, [effectiveResetKey]);
 
   // Status keluar ke form induk agar tombol kirim bisa menjelaskan kegagalan,
   // bukan menyuruh pengguna menyelesaikan tantangan yang tidak pernah muncul.
@@ -268,26 +276,36 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
     onTokenChangeRef.current(token);
   }, [token]);
 
-  const handleRetry = () => {
+  const handleRetry = useCallback(() => {
     if (retryTimeoutRef.current) {
       clearTimeout(retryTimeoutRef.current);
       retryTimeoutRef.current = null;
     }
     if (widgetIdRef.current !== null && window.turnstile) {
-      window.turnstile.remove(widgetIdRef.current);
+      try {
+        window.turnstile.remove(widgetIdRef.current);
+      } catch {
+        // Ignore stale widget removal errors before remounting.
+      }
       widgetIdRef.current = null;
     }
     renderAttemptedRef.current = false;
     scriptLoadedRef.current = false;
     scriptReadyRef.current = false;
     // Do NOT remove the global script tag
+    setToken("");
+    onTokenChangeRef.current("");
     setStatus("idle");
     setErrorMessage("");
     retryTimeoutRef.current = setTimeout(() => {
       retryTimeoutRef.current = null;
       const siteKeyRetry = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
-      if (!siteKeyRetry || !window.turnstile) {
-        // If no site key or turnstile not loaded, reload script
+      if (!siteKeyRetry) {
+        setStatus("bypassed");
+        return;
+      }
+      if (!window.turnstile) {
+        // If turnstile not loaded, reload script
         const script = document.createElement("script");
         script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
         script.async = true;
@@ -321,7 +339,35 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
         setStatus("ready");
       }
     }, 0);
-  };
+  }, []);
+
+  const performReset = useCallback(() => {
+    setToken("");
+    onTokenChangeRef.current("");
+    setErrorMessage("");
+    const activeSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
+    if (!activeSiteKey) {
+      setStatus("bypassed");
+      return;
+    }
+    if (widgetIdRef.current !== null && window.turnstile) {
+      try {
+        window.turnstile.reset(widgetIdRef.current);
+        scriptReadyRef.current = true;
+        setStatus("ready");
+        return;
+      } catch {
+        // Fall through to full widget remount fallback if turnstile.reset() fails.
+      }
+    }
+    handleRetry();
+  }, [handleRetry]);
+
+  resetHandlerRef.current = performReset;
+
+  useImperativeHandle(ref, () => ({
+    reset: performReset,
+  }), [performReset]);
 
   // Form induk bisa meminta percobaan ulang (mis. tombol pada kartu galat).
   const retryHandlerRef = useRef(handleRetry);
@@ -366,9 +412,16 @@ export default function TurnstileWidget({ onTokenChange, resetTrigger, retryTrig
           </button>
         </div>
       )}
+      {status === "ready" && effectiveResetKey > 0 && (
+        <p className="mt-2 text-xs font-medium text-amber-700 text-center" role="status">
+          Memuat ulang verifikasi keamanan… Tunggu hingga selesai sebelum mengirim ulang.
+        </p>
+      )}
       {status === "verified" && (
         <p className="mt-2 text-xs text-emerald-600 text-center" role="status">Verifikasi keamanan berhasil.</p>
       )}
     </div>
   );
-}
+});
+
+export default TurnstileWidget;

@@ -35,6 +35,7 @@ export default function AdminLogin() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>("idle");
   const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const turnstileEnabled = isTurnstileEnabled();
   const turnstileFailed = turnstileStatus === "error" || turnstileStatus === "expired" || turnstileStatus === "stalled";
 
@@ -109,6 +110,10 @@ export default function AdminLogin() {
       const retryAfter = Number(data?.retry_after_seconds ?? responseDetails?.headers?.["retry-after"] ?? 0);
       if (Number.isFinite(retryAfter) && retryAfter > 0 && (responseDetails?.status === 429 || data?.error_code === "admin_rate_limited")) {
         setRemainingSeconds(Math.ceil(retryAfter));
+      }
+      if (turnstileEnabled) {
+        setTurnstileToken("");
+        setTurnstileResetKey((value) => value + 1);
       }
       setSummaryError(message);
       setErrors(Object.fromEntries(Object.entries(data?.errors || {}).map(([key, value]) => [key, value[0] || message])));
@@ -259,6 +264,7 @@ export default function AdminLogin() {
                   if (token.trim()) setErrors((value) => ({ ...value, turnstile: "" }));
                 }}
                 onStatusChange={setTurnstileStatus}
+                resetKey={turnstileResetKey}
                 retryTrigger={turnstileRetry}
                 action="login"
               />

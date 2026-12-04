@@ -31,6 +31,7 @@ export default function Login() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>("idle");
   const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const turnstileEnabled = isTurnstileEnabled();
   const turnstileFailed = turnstileStatus === "error" || turnstileStatus === "expired" || turnstileStatus === "stalled";
   const countdownActive = remainingSeconds > 0;
@@ -135,6 +136,10 @@ export default function Login() {
       if (Number.isFinite(retryAfter) && retryAfter > 0 && (responseDetails?.status === 429 || /rate.limit|lockout/i.test(data?.error_code || ""))) {
         setRemainingSeconds(Math.ceil(retryAfter));
       }
+      if (turnstileEnabled) {
+        setTurnstileToken("");
+        setTurnstileResetKey((value) => value + 1);
+      }
       setSummaryError(message);
       setErrors(Object.fromEntries(Object.entries(data?.errors || {}).map(([key, value]) => [key, value[0] || message])));
       notify.error("Gagal masuk", { description: message });
@@ -223,6 +228,7 @@ export default function Login() {
                 if (token.trim()) setErrors((value) => ({ ...value, turnstile: "" }));
               }}
               onStatusChange={setTurnstileStatus}
+              resetKey={turnstileResetKey}
               retryTrigger={turnstileRetry}
               action="login"
             />

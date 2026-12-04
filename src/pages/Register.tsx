@@ -120,6 +120,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const [step, setStep] = useState(1);
   const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>("idle");
   const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const turnstileFailed = turnstileStatus === "error" || turnstileStatus === "expired" || turnstileStatus === "stalled";
   const [teacherSubmitted, setTeacherSubmitted] = useState<{
     applicationCode: string;
@@ -394,6 +395,10 @@ export default function Register({ role = "student" }: { role?: Role }) {
       }
       navigate(loginHref, { replace: true });
     } catch (error) {
+      if (turnstileEnabled) {
+        setForm((current) => ({ ...current, "cf-turnstile-response": "" }));
+        setTurnstileResetKey((value) => value + 1);
+      }
       const message = getApiError(error, "Pendaftaran gagal. Periksa kembali data Anda.");
       const validation = getApiValidationErrors(error);
       setErrors(validation);
@@ -548,6 +553,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
               <TurnstileWidget
                 onTokenChange={handleTurnstileToken}
                 onStatusChange={setTurnstileStatus}
+                resetKey={turnstileResetKey}
                 retryTrigger={turnstileRetry}
                 action={role === "teacher" ? "register_teacher" : "register_student"}
               />

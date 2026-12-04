@@ -21,6 +21,7 @@ const ForgotPassword = () => {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>("idle");
   const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [turnstileError, setTurnstileError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isSent, setIsSent] = useState(false);
@@ -80,6 +81,9 @@ const ForgotPassword = () => {
       if (details.code === "password_reset_cooldown") {
         setCooldownSeconds(details.retryAfterSeconds || 60);
         setIsSent(true);
+      } else if (turnstileEnabled) {
+        setTurnstileToken("");
+        setTurnstileResetKey((value) => value + 1);
       }
       notify.error(details.message);
     } finally {
@@ -139,6 +143,7 @@ const ForgotPassword = () => {
               <TurnstileWidget
                 onTokenChange={handleTurnstileToken}
                 onStatusChange={setTurnstileStatus}
+                resetKey={turnstileResetKey}
                 retryTrigger={turnstileRetry}
                 action="forgot_password"
               />

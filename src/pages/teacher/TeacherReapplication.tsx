@@ -128,6 +128,7 @@ export default function TeacherReapplication() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileStatus, setTurnstileStatus] = useState<TurnstileStatus>("idle");
   const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const submittingRef = useRef(false);
   const turnstileEnabled = isTurnstileEnabled();
@@ -222,6 +223,10 @@ export default function TeacherReapplication() {
       setPassword("");
       await loadCurrentState(issued);
     } catch (error) {
+      if (turnstileEnabled) {
+        setTurnstileToken("");
+        setTurnstileResetKey((value) => value + 1);
+      }
       const message = getApiError(error, "Lamaran ulang tidak dapat dibuka. Periksa email dan kata sandi Anda.");
       setErrors(getApiValidationErrors(error));
       setSummaryError(message);
@@ -401,7 +406,13 @@ export default function TeacherReapplication() {
               {errors.password && <span id="reapply-password-error" className="mt-1 block text-xs font-semibold text-red-700">{errors.password}</span>}
             </div>
 
-            <TurnstileWidget onTokenChange={setTurnstileToken} onStatusChange={setTurnstileStatus} retryTrigger={turnstileRetry} action="teacher_reapply" />
+            <TurnstileWidget
+              onTokenChange={setTurnstileToken}
+              onStatusChange={setTurnstileStatus}
+              resetKey={turnstileResetKey}
+              retryTrigger={turnstileRetry}
+              action="teacher_reapply"
+            />
             {turnstileEnabled && turnstileFailed && (
               <button type="button" onClick={() => setTurnstileRetry((value) => value + 1)} className="min-h-11 w-full rounded-xl border border-teal-200 bg-teal-50 px-4 text-sm font-bold text-teal-800 hover:bg-teal-100">
                 Coba muat ulang verifikasi keamanan
@@ -409,7 +420,7 @@ export default function TeacherReapplication() {
             )}
             {summaryError && <p role="alert" aria-live="assertive" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{summaryError}</p>}
 
-            <button disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#14213D] px-5 text-sm font-extrabold text-white hover:bg-slate-800 disabled:opacity-50">
+            <button disabled={loading || (turnstileEnabled && !turnstileToken.trim())} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#14213D] px-5 text-sm font-extrabold text-white hover:bg-slate-800 disabled:opacity-50">
               {loading ? <Loader2 className="animate-spin" size={18} /> : <ArrowRight size={18} />}
               {loading ? "Memeriksa…" : "Verifikasi & lanjutkan"}
             </button>
