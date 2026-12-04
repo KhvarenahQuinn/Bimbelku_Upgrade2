@@ -2,6 +2,11 @@ import { type ReactNode, type RefObject, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import MapLocationPicker from "@/components/MapLocationPicker";
 import { buildGoogleMapsUrl } from "@/lib/osmMap";
+import {
+  isValidEmail,
+  isValidRegistrationEmail,
+  registrationEmailGuidance,
+} from "@/lib/validation";
 
 export type GuestLocation = {
   address: string;
@@ -56,13 +61,52 @@ export default function GuestOrderIdentity({
     ) : null;
   }
 
+  const [emailTouched, setEmailTouched] = useState(false);
+  const trimmedEmail = email.trim();
+  const emailError = (emailTouched || trimmedEmail.length > 0) && trimmedEmail.length > 0
+    ? !isValidEmail(trimmedEmail)
+      ? "Format email belum valid. Contoh: nama@gmail.com."
+      : !isValidRegistrationEmail(trimmedEmail)
+        ? registrationEmailGuidance
+        : ""
+    : emailTouched && trimmedEmail.length === 0
+      ? "Email aktif wajib diisi untuk menghubungkan pesanan."
+      : "";
+
   return <section className="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm sm:p-7">
     <h2 className="text-lg font-black text-slate-900">Identitas pemesan</h2>
     <p className="mt-2 text-sm leading-6 text-slate-600">Belum perlu login. Setelah draf pesanan tercatat, masuk atau daftar dengan email yang sama untuk membuat tagihan dan membayar.</p>
     <div className="mt-5 grid gap-4 sm:grid-cols-2">
       <label className="text-sm font-bold text-slate-700">Nama lengkap<input autoComplete="name" required maxLength={120} value={name} onChange={(event) => onIdentityChange("name", event.target.value)} className="form-field mt-2" /></label>
       <label className="text-sm font-bold text-slate-700">Nomor WhatsApp<input autoComplete="tel" type="tel" required maxLength={30} value={phone} onChange={(event) => onIdentityChange("phone", event.target.value)} className="form-field mt-2" /></label>
-      <label className="text-sm font-bold text-slate-700 sm:col-span-2">Email untuk menghubungkan pesanan<input autoComplete="email" type="email" required maxLength={255} value={email} onChange={(event) => onIdentityChange("email", event.target.value)} className="form-field mt-2" /><span className="mt-1 block text-xs font-normal text-slate-500">Pastikan alamat benar dan dapat diverifikasi. Akun dengan email lain tidak dapat mengambil pesanan ini.</span></label>
+      <label className="text-sm font-bold text-slate-700 sm:col-span-2">
+        Email untuk menghubungkan pesanan
+        <input
+          id="guest-order-email"
+          autoComplete="email"
+          type="email"
+          required
+          maxLength={255}
+          value={email}
+          aria-invalid={Boolean(emailError)}
+          aria-describedby={emailError ? "guest-order-email-error" : undefined}
+          onBlur={() => setEmailTouched(true)}
+          onChange={(event) => onIdentityChange("email", event.target.value)}
+          className={`form-field mt-2 ${emailError ? "border-red-400 focus:border-red-500 focus:ring-red-100" : ""}`}
+        />
+        {emailError ? (
+          <span
+            id="guest-order-email-error"
+            role="alert"
+            data-testid="guest-email-error"
+            className="mt-1.5 block text-xs font-semibold leading-5 text-red-700"
+          >
+            {emailError}
+          </span>
+        ) : (
+          <span className="mt-1 block text-xs font-normal text-slate-500">Pastikan alamat benar dan dapat diverifikasi. Akun dengan email lain tidak dapat mengambil pesanan ini.</span>
+        )}
+      </label>
     </div>
     {section === "all" && mode === "offline" && (
       <LocationFields

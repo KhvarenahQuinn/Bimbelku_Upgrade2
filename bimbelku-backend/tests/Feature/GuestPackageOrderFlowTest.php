@@ -134,7 +134,7 @@ class GuestPackageOrderFlowTest extends TestCase
 
         $draft = $this->postJson('/api/guest/packages', [
             'name' => 'Murid Tamu',
-            'email' => 'murid.tamu@example.com',
+            'email' => 'murid.tamu@gmail.com',
             'phone' => '081234567890',
             'package_plan_id' => $plan->id,
             'education_level' => 'SMP',
@@ -157,7 +157,7 @@ class GuestPackageOrderFlowTest extends TestCase
         $this->getJson("/api/guest/packages/{$code}")
             ->assertOk()
             ->assertJsonPath('status', 'pending')
-            ->assertJsonPath('email_hint', 'mu***@example.com')
+            ->assertJsonPath('email_hint', 'mu***@gmail.com')
             ->assertJsonPath('summary.education_level', 'SMP')
             ->assertJsonPath('summary.learning_mode', 'online')
             ->assertJsonPath('summary.session_count', 1)
@@ -166,7 +166,7 @@ class GuestPackageOrderFlowTest extends TestCase
         $otherStudent = User::factory()->create([
             'role' => 'student',
             'status' => 'active',
-            'email' => 'orang.lain@example.com',
+            'email' => 'orang.lain@gmail.com',
         ]);
         Sanctum::actingAs($otherStudent);
         $this->postJson("/api/guest/packages/{$code}/claim")->assertForbidden();
@@ -174,7 +174,7 @@ class GuestPackageOrderFlowTest extends TestCase
         $student = User::factory()->create([
             'role' => 'student',
             'status' => 'active',
-            'email' => 'murid.tamu@example.com',
+            'email' => 'murid.tamu@gmail.com',
         ]);
         Sanctum::actingAs($student);
         $this->getJson('/api/student/guest-packages/pending')
@@ -233,7 +233,7 @@ class GuestPackageOrderFlowTest extends TestCase
 
         $draft = $this->postJson('/api/guest/packages', [
             'name' => 'Orang Tua Murid',
-            'email' => 'orang.tua@example.com',
+            'email' => 'orang.tua@gmail.com',
             'phone' => '081234567891',
             'package_plan_id' => $plan->id,
             'education_level' => 'SMP',
@@ -258,7 +258,7 @@ class GuestPackageOrderFlowTest extends TestCase
         $student = User::factory()->create([
             'role' => 'student',
             'status' => 'active',
-            'email' => 'orang.tua@example.com',
+            'email' => 'orang.tua@gmail.com',
             'email_verified_at' => now(),
         ]);
         Sanctum::actingAs($student);
@@ -281,7 +281,7 @@ class GuestPackageOrderFlowTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-09-19 11:00:00', 'Asia/Jakarta'));
         $draft = GuestPackageOrder::query()->create([
             'code' => 'BKU-T-EXPIREDTEST01',
-            'email' => 'expired@example.com',
+            'email' => 'expired@gmail.com',
             'name' => 'Draf Kedaluwarsa',
             'phone' => '081234567899',
             'payload' => [],
@@ -296,7 +296,7 @@ class GuestPackageOrderFlowTest extends TestCase
         $student = User::factory()->create([
             'role' => 'student',
             'status' => 'active',
-            'email' => 'expired@example.com',
+            'email' => 'expired@gmail.com',
             'email_verified_at' => now(),
         ]);
         Sanctum::actingAs($student);
@@ -398,5 +398,44 @@ class GuestPackageOrderFlowTest extends TestCase
         $this->postJson("/api/guest/packages/{$code}/claim")
             ->assertOk()
             ->assertJsonPath('data.id', $learningPackageId);
+    }
+
+    public function test_guest_order_rejects_untrusted_or_invalid_email_domains(): void
+    {
+        $this->seed(CurriculumCatalogSeeder::class);
+        $this->seed(StageFiveExperienceSeeder::class);
+
+        $plan = PackagePlan::query()->where('slug', 'coba-belajar')->firstOrFail();
+        $subject = CurriculumSubject::query()->where('normalized_name', 'matematika')->firstOrFail();
+        $schedule = now('Asia/Jakarta')->addDays(3)->setTime(16, 0)->format('Y-m-d H:i:s');
+        $weekday = now('Asia/Jakarta')->addDays(3)->dayOfWeekIso;
+
+        $basePayload = [
+            'name' => 'Raka Tamu',
+            'phone' => '081234567890',
+            'package_plan_id' => $plan->id,
+            'education_level' => 'SMP',
+            'grade' => 'Kelas 7',
+            'learning_mode' => 'online',
+            'duration_hours' => 1,
+            'subjects' => [[
+                'curriculum_subject_id' => $subject->id,
+                'learning_goal' => 'Aljabar',
+                'weekdays' => [$weekday],
+                'schedules' => [$schedule],
+            ]],
+        ];
+
+        $this->postJson('/api/guest/packages', array_merge($basePayload, [
+            'email' => 'not-an-email',
+        ]))->assertUnprocessable()->assertJsonValidationErrors('email');
+
+        $this->postJson('/api/guest/packages', array_merge($basePayload, [
+            'email' => 'tamu@fake-untrusted-domain.xyz',
+        ]))->assertUnprocessable()->assertJsonValidationErrors('email');
+
+        $this->postJson('/api/guest/packages', array_merge($basePayload, [
+            'email' => 'mahasiswa@kampus.ac.id',
+        ]))->assertCreated();
     }
 }

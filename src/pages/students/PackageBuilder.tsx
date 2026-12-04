@@ -49,6 +49,7 @@ import { maxWeekdaysForSessions, normalizePackageWeekdays, normalizeWeekdays } f
 import { getPackageBuilderTutorialKey } from "@/lib/tutorialStorage";
 import { normalizeEducationSelection, savePendingGuestOrderDraft } from "@/lib/guestOrderDraft";
 import { updateStoredSessionUser, type StoredSessionUser } from "@/lib/session";
+import { isValidEmail, isValidRegistrationEmail, registrationEmailGuidance } from "@/lib/validation";
 
 type Plan = {
   id: number;
@@ -496,7 +497,7 @@ export default function PackageBuilder() {
     && schedulesDoNotOverlap
     && scheduleRangeDays <= plan.validity_days
     && (mode === "online" || hasOfflineLocation)
-    && (!isGuest || (guestName.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim()) && guestPhone.trim().length >= 8 && (mode !== "offline" || guestLocation.location_consent)))
+    && (!isGuest || (guestName.trim().length >= 2 && isValidRegistrationEmail(guestEmail) && guestPhone.trim().length >= 8 && (mode !== "offline" || guestLocation.location_consent)))
     && packageWeekdays.size <= weekdayLimit
     && subjects.every((item) => item.curriculum_subject_id
       && item.subject_name
@@ -1383,7 +1384,7 @@ export default function PackageBuilder() {
   const completedSteps = [
     Boolean(learningPath && plan && durationHours && level && grade && mode
       && (learningPath !== "program" || availablePrograms.length > 0)
-      && (!isGuest || (guestName.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim()) && guestPhone.trim().length >= 8))
+      && (!isGuest || (guestName.trim().length >= 2 && isValidRegistrationEmail(guestEmail) && guestPhone.trim().length >= 8))
       && (participantCount === 1 || multiParticipantReady) && participantDetailsValid),
     Boolean(plan && (learningPath === "subject" || learningProgram) && selectedSessions === plan.session_count && subjectsAreUnique
       && subjects.every((item) => item.curriculum_subject_id && (learningProgram || item.learning_goal.trim().length > 0 || item.curriculum_chapter_ids.length > 0))),
@@ -1395,7 +1396,7 @@ export default function PackageBuilder() {
   if (step >= 1 && learningPath === "program" && !learningProgram) planMissingItems.push("Pilih program pada tahap mapel");
   if (!plan) planMissingItems.push("Pilih paket belajar");
   if (!durationHours || !level || !grade || !mode) planMissingItems.push("Lengkapi durasi, jenjang, kelas, dan metode");
-  if (isGuest && !(guestName.trim().length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim()) && guestPhone.trim().length >= 8)) planMissingItems.push("Lengkapi identitas pemesan");
+  if (isGuest && !(guestName.trim().length >= 2 && isValidRegistrationEmail(guestEmail) && guestPhone.trim().length >= 8)) planMissingItems.push("Lengkapi identitas pemesan");
   if (!participantDetailsValid || (participantCount > 1 && !multiParticipantReady)) planMissingItems.push("Lengkapi data seluruh peserta");
   if (!plan || selectedSessions !== plan.session_count || !subjectsAreUnique || subjects.some((item) => !item.curriculum_subject_id || (!learningProgram && !item.learning_goal.trim() && !item.curriculum_chapter_ids.length))) planMissingItems.push(learningProgram ? "Pilih mapel program dan alokasi sesi" : "Pilih mapel, bab atau materi sendiri, dan alokasi sesi");
   if (!draftValid) planMissingItems.push(mode === "offline" && !hasOfflineLocation ? "Lengkapi jadwal dan lokasi belajar" : "Lengkapi seluruh jadwal belajar");
@@ -1408,6 +1409,11 @@ export default function PackageBuilder() {
       return;
     }
     if (next > step && !completedSteps[step]) {
+      if (step === 0 && isGuest && guestEmail.trim() && !isValidRegistrationEmail(guestEmail)) {
+        notify.error(!isValidEmail(guestEmail) ? "Format email belum valid. Contoh: nama@gmail.com." : registrationEmailGuidance);
+        document.getElementById("guest-order-email")?.focus();
+        return;
+      }
       notify.error([!learningPath ? "Pilih jalur belajar terlebih dahulu." : learningPath === "program" && !availablePrograms.length ? "Belum ada program untuk jenjang dan tingkat ini. Ubah pilihan atau pilih Mata pelajaran." : "Lengkapi pilihan paket, jenjang, metode, dan peserta.", learningPath === "program" && !learningProgram ? "Pilih program pada tahap mapel terlebih dahulu." : learningProgram ? "Pilih mapel program dan alokasikan seluruh sesi." : "Pilih bab atau tulis materi setiap mapel, lalu alokasikan seluruh sesi.", "Lengkapi jadwal dan lokasi belajar."][step] || "Lengkapi tahap ini dahulu.");
       return;
     }

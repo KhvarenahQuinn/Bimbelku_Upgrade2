@@ -13,6 +13,7 @@ use App\Services\PackageCheckoutService;
 use App\Services\PrivateParticipantPricing;
 use App\Support\EducationCatalog;
 use App\Support\LearningFocus;
+use App\Support\RegistrationEmailDomain;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -22,9 +23,18 @@ class GuestPackageOrderController extends Controller
     public function store(Request $request, StudentPackageController $packages, HourlyRateService $rates, PackageCheckoutService $checkout, PrivateParticipantPricing $pricing)
     {
         $maximumParticipants = $pricing->maximumParticipants();
+        $request->merge([
+            'name' => trim((string) $request->input('name')),
+            'email' => mb_strtolower(trim((string) $request->input('email'))),
+            'phone' => trim((string) $request->input('phone')),
+        ]);
         $data = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:120'],
-            'email' => ['required', 'email', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255', function (string $attribute, mixed $value, \Closure $fail): void {
+                if (! RegistrationEmailDomain::allows((string) $value)) {
+                    $fail('Gunakan email aktif yang umum (Gmail, Yahoo, Outlook, iCloud, dll.) atau email institusi pendidikan (.ac.id, .sch.id, .edu, belajar.id, dll.).');
+                }
+            }],
             'phone' => ['required', 'string', 'min:8', 'max:30'],
             'package_plan_id' => ['required', 'integer', 'exists:package_plans,id'],
             'learning_program_id' => ['nullable', 'integer', 'exists:learning_programs,id'],
