@@ -48,14 +48,16 @@ export type MapCoordinates = {
   longitude: number;
   mapsLink: string;
   suggestedAddress?: string;
+  suggestedCity?: string | null;
 };
 
 export interface MapLocationPickerProps {
   latitude: number | string | null | undefined;
   longitude: number | string | null | undefined;
   onChange: (coords: MapCoordinates) => void;
-  onConfirm?: (coords: { latitude: number; longitude: number }) => void | Promise<void>;
+  onConfirm?: (coords: { latitude: number; longitude: number; suggestedCity?: string | null }) => void | Promise<void>;
   onApplySuggestedAddress?: (address: string) => void;
+  onCityDetected?: (city: string | null) => void;
   accent?: "emerald" | "indigo" | "amber";
   helperText?: string;
   testIdPrefix?: string;
@@ -95,6 +97,7 @@ export default function MapLocationPicker({
   onChange,
   onConfirm,
   onApplySuggestedAddress,
+  onCityDetected,
   accent = "emerald",
   helperText = "Klik pada peta, cari nama lokasi, atau geser pin merah/warna untuk menentukan titik lokasi secara akurat.",
   testIdPrefix = "osm-map",
@@ -135,6 +138,7 @@ export default function MapLocationPicker({
   const [isConfirming, setIsConfirming] = useState(false);
 
   const [reverseAddress, setReverseAddress] = useState<string | null>(null);
+  const [reverseCity, setReverseCity] = useState<string | null>(null);
   const [reverseLoading, setReverseLoading] = useState(false);
   const [reverseUnavailable, setReverseUnavailable] = useState(false);
 
@@ -279,13 +283,16 @@ export default function MapLocationPicker({
       setReverseLoading(false);
       if (result.displayName) {
         setReverseAddress(result.displayName);
+        setReverseCity(result.city);
+        onCityDetected?.(result.city);
         setReverseUnavailable(false);
       } else if (result.unavailable) {
         setReverseAddress(null);
+        setReverseCity(null);
         setReverseUnavailable(true);
       }
     }, 400);
-  }, []);
+  }, [onCityDetected]);
 
   const commitCoordinates = useCallback(
     (
@@ -295,6 +302,7 @@ export default function MapLocationPicker({
         centerMap?: boolean;
         zoomTo?: number;
         suggestedAddress?: string;
+        suggestedCity?: string | null;
         skipReverse?: boolean;
       },
     ) => {
@@ -306,6 +314,10 @@ export default function MapLocationPicker({
       if (options?.suggestedAddress) {
         skipReverseKeyRef.current = key;
         setReverseAddress(options.suggestedAddress);
+        setReverseCity(options.suggestedCity ?? null);
+        if (options.suggestedCity !== undefined) {
+          onCityDetected?.(options.suggestedCity ?? null);
+        }
         setReverseUnavailable(false);
         setReverseLoading(false);
       } else if (options?.skipReverse) {
@@ -328,9 +340,10 @@ export default function MapLocationPicker({
         longitude: lng,
         mapsLink: buildGoogleMapsUrl(lat, lng),
         suggestedAddress: options?.suggestedAddress,
+        suggestedCity: options?.suggestedCity,
       });
     },
-    [onChange, scheduleReverseGeocode],
+    [onChange, onCityDetected, scheduleReverseGeocode],
   );
 
   const hasDraft = draftCoords !== null;
@@ -341,7 +354,11 @@ export default function MapLocationPicker({
     if (!draftCoords || isConfirming) return;
     setIsConfirming(true);
     try {
-      await onConfirm?.({ latitude: draftCoords.lat, longitude: draftCoords.lng });
+      await onConfirm?.({
+        latitude: draftCoords.lat,
+        longitude: draftCoords.lng,
+        suggestedCity: reverseCity,
+      });
       setConfirmedCoords(draftCoords);
       setGeoFeedback(null);
     } catch {
@@ -465,6 +482,7 @@ export default function MapLocationPicker({
       centerMap: true,
       zoomTo: Math.max(zoom, DEFAULT_SELECTED_ZOOM),
       suggestedAddress: item.displayName,
+      suggestedCity: item.city ?? null,
     });
   };
 

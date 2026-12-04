@@ -20,11 +20,82 @@ export interface WorldPoint {
   y: number;
 }
 
+export interface NominatimAddress {
+  city?: string;
+  municipality?: string;
+  regency?: string;
+  county?: string;
+  state_district?: string;
+  town?: string;
+  city_district?: string;
+  state?: string;
+}
+
 export interface NominatimSearchResult {
   placeId: string;
   displayName: string;
   lat: number;
   lng: number;
+  city?: string | null;
+}
+
+export function extractIndonesianCityRegency(address?: NominatimAddress | null): string | null {
+  if (!address || typeof address !== "object") return null;
+
+  const candidates: Array<{ value: unknown; kind: "city" | "regency" | "town" }> = [
+    { value: address.city, kind: "city" },
+    { value: address.municipality, kind: "city" },
+    { value: address.regency, kind: "regency" },
+    { value: address.county, kind: "regency" },
+    { value: address.state_district, kind: "regency" },
+    { value: address.town, kind: "town" },
+  ];
+
+  for (const { value, kind } of candidates) {
+    if (typeof value !== "string") continue;
+    const raw = value.replace(/\s+/g, " ").trim();
+    if (!raw) continue;
+
+    // Strip English "Regency" / "City" noise and normalize Indonesian administrative prefixes cleanly.
+    const kotaAdminMatch = raw.match(/^Kota\s+Administrasi\s+(.+)$/i);
+    if (kotaAdminMatch?.[1]) {
+      return `Kota ${kotaAdminMatch[1].trim()}`;
+    }
+    const kotaPrefixMatch = raw.match(/^Kota\s+(.+)$/i);
+    if (kotaPrefixMatch?.[1]) {
+      return `Kota ${kotaPrefixMatch[1].trim()}`;
+    }
+    const kabPrefixMatch = raw.match(/^(?:Kabupaten|Kab\.?)\s+(.+)$/i);
+    if (kabPrefixMatch?.[1]) {
+      return `Kabupaten ${kabPrefixMatch[1].trim()}`;
+    }
+    const engRegencySuffix = raw.match(/^(.+?)\s+Regency$/i);
+    if (engRegencySuffix?.[1]) {
+      return `Kabupaten ${engRegencySuffix[1].trim()}`;
+    }
+    const engRegencyPrefix = raw.match(/^Regency\s+of\s+(.+)$/i);
+    if (engRegencyPrefix?.[1]) {
+      return `Kabupaten ${engRegencyPrefix[1].trim()}`;
+    }
+    const engCitySuffix = raw.match(/^(.+?)\s+City$/i);
+    if (engCitySuffix?.[1]) {
+      return `Kota ${engCitySuffix[1].trim()}`;
+    }
+    const engCityPrefix = raw.match(/^City\s+of\s+(.+)$/i);
+    if (engCityPrefix?.[1]) {
+      return `Kota ${engCityPrefix[1].trim()}`;
+    }
+
+    if (kind === "regency") {
+      return `Kabupaten ${raw}`;
+    }
+    if (kind === "city") {
+      return `Kota ${raw}`;
+    }
+    return raw;
+  }
+
+  return null;
 }
 
 export function clampLatitude(lat: number): number {
@@ -160,11 +231,13 @@ export async function searchNominatim(
       const lng = parseCoordinate(candidate.lon as string | number | undefined, "lng");
       const displayName = typeof candidate.display_name === "string" ? candidate.display_name.trim() : "";
       if (lat === null || lng === null || !displayName) continue;
+      const city = extractIndonesianCityRegency(candidate.address as NominatimAddress | undefined);
       results.push({
         placeId: String(candidate.place_id ?? `${lat},${lng}`),
         displayName,
         lat: roundCoordinate(lat),
         lng: roundCoordinate(lng),
+        city,
       });
     }
 
@@ -184,9 +257,10 @@ export async function reverseGeocodeNominatim(
   lat: number,
   lng: number,
   signal?: AbortSignal,
-): Promise<{ displayName: string | null; unavailable: boolean }> {
+): Promise<{ displayName: string | null; city: string | null; unavailable: boolean }> {
   const params = new URLSearchParams({
     format: "jsonv2",
+    addressdetails: "1",
     lat: lat.toFixed(7),
     lon: lng.toFixed(7),
     zoom: "18",
@@ -201,19 +275,24 @@ export async function reverseGeocodeNominatim(
     });
 
     if (!response.ok) {
-      return { displayName: null, unavailable: true };
+      return { displayName: null, city: null, unavailable: true };
     }
 
-    const payload = (await response.json()) as { display_name?: unknown };
+    const payload = (await response.json()) as {
+      display_name?: unknown;
+      address?: NominatimAddress;
+    };
     const displayName = typeof payload?.display_name === "string" ? payload.display_name.trim() : "";
+    const city = extractIndonesianCityRegency(payload?.address);
     return {
       displayName: displayName || null,
+      city,
       unavailable: !displayName,
     };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      return { displayName: null, unavailable: false };
+      return { displayName: null, city: null, unavailable: false };
     }
-    return { displayName: null, unavailable: true };
+    return { displayName: null, city: null, unavailable: true };
   }
 }

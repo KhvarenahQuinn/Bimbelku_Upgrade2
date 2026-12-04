@@ -120,6 +120,7 @@ export default function TeacherProfile() {
     { kind: "saved"; savedAt: string } | { kind: "locked" } | null
   >(null);
   const [locationConfirmedAt, setLocationConfirmedAt] = useState<string | null>(null);
+  const [detectedMapCity, setDetectedMapCity] = useState<string | null>(null);
   const [subjectOptions, setSubjectOptions] = useState<SubjectOption[]>([]);
   const [fieldErrors, setFieldErrors] = useState<{
     name?: string;
@@ -351,14 +352,27 @@ export default function TeacherProfile() {
     }
   };
 
-  const handleConfirmLocation = async ({ latitude, longitude }: { latitude: number; longitude: number }) => {
+  const handleConfirmLocation = async ({
+    latitude,
+    longitude,
+    suggestedCity,
+  }: {
+    latitude: number;
+    longitude: number;
+    suggestedCity?: string | null;
+  }) => {
     const nextLat = latitude.toFixed(7);
     const nextLng = longitude.toFixed(7);
+    const resolvedCity = suggestedCity?.trim() || detectedMapCity?.trim() || null;
+    if (resolvedCity) {
+      setDetectedMapCity(resolvedCity);
+    }
 
     setProfile((current) => ({
       ...current,
       latitude: nextLat,
       longitude: nextLng,
+      location: !current.location.trim() && resolvedCity ? resolvedCity : current.location,
     }));
 
     try {
@@ -377,6 +391,7 @@ export default function TeacherProfile() {
         ...current,
         latitude: savedLat !== null && savedLat !== undefined ? Number(savedLat).toFixed(7) : nextLat,
         longitude: savedLng !== null && savedLng !== undefined ? Number(savedLng).toFixed(7) : nextLng,
+        location: !current.location.trim() && resolvedCity ? resolvedCity : current.location,
       }));
 
       clearApiCache("/teacher/profile");
@@ -537,87 +552,158 @@ export default function TeacherProfile() {
 
         <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_.9fr] gap-7 items-start">
           <form onSubmit={saveProfile} noValidate className="rounded-[2rem] border border-slate-100 bg-white p-6 md:p-8 shadow-sm animate-in fade-in slide-in-from-left-3 duration-500">
-            <div className="flex items-start justify-between gap-4"><div><h2 className="text-2xl font-black text-slate-900">Identitas dan wilayah</h2><p className="mt-1 text-sm text-slate-500">Alamat lengkap murid hanya muncul setelah pembayaran dikonfirmasi.</p></div><div className="h-11 w-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><User size={20} /></div></div>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-black text-slate-900">Identitas &amp; wilayah mengajar</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Titik lokasi detail Anda tidak ditampilkan di profil publik dan hanya dibagikan ke murid setelah pembayaran terkonfirmasi.
+                </p>
+              </div>
+              <div className="h-11 w-11 shrink-0 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><User size={20} /></div>
+            </div>
 
-            <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
-              <Field label="Nama lengkap" htmlFor="teacher-name"><Input id="teacher-name" value={profile.name} aria-invalid={Boolean(fieldErrors.name)} onChange={(event) => { setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) })); setFieldErrors((prev) => ({ ...prev, name: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.name ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} required />{fieldErrors.name && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.name}</p>}</Field>
-              <Field label="Email" htmlFor="teacher-email"><Input id="teacher-email" value={profile.email} className="h-12 rounded-xl bg-slate-50" disabled /></Field>
+            {/* Bagian 1: Identitas & Verifikasi KTP (Privat untuk KYC & Pencairan) */}
+            <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">Identitas &amp; Verifikasi KTP</h3>
+                  <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                    Data legal bersifat privat untuk verifikasi KYC &amp; pencairan saldo. Perubahan nama legal memerlukan verifikasi ulang admin; perbaikan alamat KTP tidak mencabut status aktif.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                  <ShieldCheck size={12} className="text-indigo-600" /> Privat KYC
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field label="Nama lengkap" htmlFor="teacher-name">
+                  <Input id="teacher-name" value={profile.name} aria-invalid={Boolean(fieldErrors.name)} onChange={(event) => { setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) })); setFieldErrors((prev) => ({ ...prev, name: undefined })); }} className={`h-12 rounded-xl bg-white ${fieldErrors.name ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} required />
+                  {fieldErrors.name && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.name}</p>}
+                </Field>
+                <Field label="Email (terkunci)" htmlFor="teacher-email">
+                  <Input id="teacher-email" value={profile.email} className="h-12 rounded-xl bg-slate-100 text-slate-600" disabled readOnly />
+                </Field>
+                <div className="md:col-span-2">
+                  <Field label="Alamat lengkap (sesuai KTP)" htmlFor="teacher-address">
+                    <Textarea
+                      id="teacher-address"
+                      value={profile.address}
+                      aria-invalid={Boolean(fieldErrors.address)}
+                      onChange={(event) => { setProfile((current) => ({ ...current, address: event.target.value })); setFieldErrors((prev) => ({ ...prev, address: undefined })); }}
+                      maxLength={500}
+                      rows={3}
+                      className={`min-h-24 resize-y rounded-xl bg-white ${fieldErrors.address ? "border-rose-400 focus-visible:ring-rose-200" : ""}`}
+                      placeholder="Contoh: Jl. Melati No. 12, RT 03/RW 05, Kel. Sukamaju, Kec. Cilandak"
+                    />
+                    {fieldErrors.address && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.address}</p>}
+                  </Field>
+                  <p className="mt-1.5 text-[11px] leading-4 text-slate-500">Hanya dipakai untuk verifikasi identitas &amp; transfer pencairan saldo. Tidak pernah ditampilkan di profil publik atau ke murid.</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Profil Profesional & Kontak */}
+            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
               <Field label="Judul profil" htmlFor="teacher-title"><Input id="teacher-title" value={profile.title} onChange={(event) => setProfile((current) => ({ ...current, title: event.target.value }))} className="h-12 rounded-xl" placeholder="Contoh: Tutor Matematika" /></Field>
               <Field label="Gelar atau pendidikan terakhir" htmlFor="teacher-degree"><Input id="teacher-degree" value={profile.public_degree} onChange={(event) => setProfile((current) => ({ ...current, public_degree: event.target.value }))} maxLength={120} className="h-12 rounded-xl" placeholder="Contoh: S.Pd. / Mahasiswa S1 Pendidikan Matematika" /></Field>
               <Field label="Pengalaman" htmlFor="teacher-experience"><Input id="teacher-experience" value={profile.experience} onChange={(event) => setProfile((current) => ({ ...current, experience: event.target.value }))} className="h-12 rounded-xl" placeholder="Contoh: 4 tahun" /></Field>
-              <div className="md:col-span-2"><Field label="Nomor WhatsApp/telepon" htmlFor="teacher-whatsapp"><Input id="teacher-whatsapp" required inputMode="tel" autoComplete="tel" maxLength={16} value={profile.whatsapp_number} aria-invalid={Boolean(fieldErrors.whatsapp_number)} onChange={(event) => { setProfile((current) => ({ ...current, whatsapp_number: sanitizePhoneInput(event.target.value) })); setFieldErrors((prev) => ({ ...prev, whatsapp_number: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.whatsapp_number ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} placeholder="Contoh: 0812 3456 7890" />{fieldErrors.whatsapp_number && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.whatsapp_number}</p>}</Field></div>
-              <div className="md:col-span-2"><Field label="Kota atau wilayah tinggal" htmlFor="teacher-location"><Input id="teacher-location" value={profile.location} aria-invalid={Boolean(fieldErrors.location)} onChange={(event) => { setProfile((current) => ({ ...current, location: event.target.value })); setFieldErrors((prev) => ({ ...prev, location: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.location ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} placeholder="Contoh: Jakarta Selatan" />{fieldErrors.location && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.location}</p>}</Field></div>
-              <div className="md:col-span-2">
-                <Field label="Alamat lengkap (sesuai KTP)" htmlFor="teacher-address">
-                  <Textarea
-                    id="teacher-address"
-                    value={profile.address}
-                    aria-invalid={Boolean(fieldErrors.address)}
-                    onChange={(event) => { setProfile((current) => ({ ...current, address: event.target.value })); setFieldErrors((prev) => ({ ...prev, address: undefined })); }}
-                    maxLength={500}
-                    rows={3}
-                    className={`min-h-24 resize-y rounded-xl ${fieldErrors.address ? "border-rose-400 focus-visible:ring-rose-200" : ""}`}
-                    placeholder="Contoh: Jl. Melati No. 12, RT 03/RW 05, Kel. Sukamaju, Kec. Cilandak"
-                  />
-                  {fieldErrors.address && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.address}</p>}
-                </Field>
-                <p className="mt-1.5 text-[11px] leading-4 text-slate-500">Dipakai untuk transfer pencairan saldo. Tidak ditampilkan di profil publik.</p>
-              </div>
-              <div className="md:col-span-2 space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:p-5">
-                <div className="flex min-w-0 items-start gap-3">
-                  <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${profile.latitude && profile.longitude ? "bg-emerald-100 text-emerald-700" : "bg-white text-indigo-600"}`}>
-                    <MapPin size={19} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="font-black text-slate-900">Lokasi untuk kelas offline</p>
-                    <p className="mt-1 text-xs leading-5 text-slate-600">
-                      {profile.latitude && profile.longitude
-                        ? "Titik lokasi tutor sudah terpasang. Geser pin atau klik peta untuk memperbarui titik asal perjalanan."
-                        : "Klik peta, cari alamat, atau gunakan lokasi saat ini agar sistem dapat menghitung jarak kelas offline dengan akurat."}
-                    </p>
-                  </div>
-                </div>
-                <MapLocationPicker
-                  latitude={profile.latitude}
-                  longitude={profile.longitude}
-                  accent="indigo"
-                  testIdPrefix="teacher-map"
-                  confirmedAt={locationConfirmedAt}
-                  helperText="Khusus pengguna komputer/laptop: klik peta atau geser pin bila lokasi browser kurang tepat."
-                  onChange={({ latitude, longitude }) => {
-                    setProfile((current) => ({
-                      ...current,
-                      latitude: latitude.toFixed(7),
-                      longitude: longitude.toFixed(7),
-                    }));
-                    setLocationSaveState(null);
-                  }}
-                  onConfirm={handleConfirmLocation}
-                  onApplySuggestedAddress={(suggestedAddress) => {
-                    setProfile((current) => ({
-                      ...current,
-                      address: suggestedAddress.slice(0, 500),
-                    }));
-                  }}
-                />
-                {locationSaveState && (
-                  <p
-                    role="status"
-                    data-testid="teacher-location-save-status"
-                    className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold leading-5 ${
-                      locationSaveState.kind === "saved"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-amber-200 bg-amber-50 text-amber-900"
-                    }`}
-                  >
-                    {locationSaveState.kind === "saved"
-                      ? `Lokasi tersimpan otomatis · ${formatWibTime(locationSaveState.savedAt)}`
-                      : "Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil"}
+              <Field label="Nomor WhatsApp/telepon" htmlFor="teacher-whatsapp"><Input id="teacher-whatsapp" required inputMode="tel" autoComplete="tel" maxLength={16} value={profile.whatsapp_number} aria-invalid={Boolean(fieldErrors.whatsapp_number)} onChange={(event) => { setProfile((current) => ({ ...current, whatsapp_number: sanitizePhoneInput(event.target.value) })); setFieldErrors((prev) => ({ ...prev, whatsapp_number: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.whatsapp_number ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} placeholder="Contoh: 0812 3456 7890" />{fieldErrors.whatsapp_number && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.whatsapp_number}</p>}</Field>
+            </div>
+
+            {/* Bagian 2: Wilayah & Titik Mengajar Offline (Operasional, boleh berbeda dari KTP) */}
+            <div className="mt-6 space-y-4 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 sm:p-5">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${profile.latitude && profile.longitude ? "bg-emerald-100 text-emerald-700" : "bg-white text-indigo-600"}`}>
+                  <MapPin size={19} />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="font-black text-slate-900">Wilayah &amp; Titik Mengajar Offline</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    Boleh berbeda dari alamat KTP jika Anda sedang kuliah/bekerja di kota lain. Wilayah dan titik peta ini dipakai sistem untuk mencocokkan permintaan les offline tanpa memengaruhi status verifikasi KTP.
                   </p>
-                )}
+                </div>
               </div>
-              <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} aria-invalid={Boolean(fieldErrors.max_travel_km)} onChange={(event) => { setProfile((current) => ({ ...current, max_travel_km: event.target.value })); setFieldErrors((prev) => ({ ...prev, max_travel_km: undefined })); }} className={`h-12 rounded-xl ${fieldErrors.max_travel_km ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} />{fieldErrors.max_travel_km && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.max_travel_km}</p>}</Field>
-              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4 flex items-center justify-between gap-4"><div><Label htmlFor="teacher-accepting-requests" className="cursor-pointer font-bold text-slate-800">Terima permintaan baru</Label><p className="mt-1 text-xs text-slate-500">Matikan saat sedang tidak tersedia.</p></div><Switch id="teacher-accepting-requests" aria-label="Terima permintaan baru" checked={profile.is_accepting_requests} onCheckedChange={(checked) => setProfile((current) => ({ ...current, is_accepting_requests: checked }))} /></div>
+
+              <div>
+                <Field label="Kota / Kabupaten domisili mengajar" htmlFor="teacher-location">
+                  <Input
+                    id="teacher-location"
+                    value={profile.location}
+                    aria-invalid={Boolean(fieldErrors.location)}
+                    onChange={(event) => {
+                      setProfile((current) => ({ ...current, location: event.target.value }));
+                      setFieldErrors((prev) => ({ ...prev, location: undefined }));
+                    }}
+                    className={`h-12 rounded-xl bg-white ${fieldErrors.location ? "border-rose-400 focus-visible:ring-rose-200" : ""}`}
+                    placeholder="Contoh: Kabupaten Bantul atau Kota Yogyakarta"
+                  />
+                  {fieldErrors.location && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.location}</p>}
+                </Field>
+                {detectedMapCity &&
+                  detectedMapCity.toLowerCase() !== profile.location.trim().toLowerCase() && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="teacher-apply-osm-city-btn"
+                        onClick={() => {
+                          setProfile((current) => ({ ...current, location: detectedMapCity }));
+                          setFieldErrors((prev) => ({ ...prev, location: undefined }));
+                        }}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 shadow-sm transition hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                      >
+                        <MapPin size={13} aria-hidden="true" />
+                        <span>Gunakan kota dari titik peta: {detectedMapCity}</span>
+                      </button>
+                    </div>
+                  )}
+              </div>
+
+              <MapLocationPicker
+                latitude={profile.latitude}
+                longitude={profile.longitude}
+                accent="indigo"
+                testIdPrefix="teacher-map"
+                confirmedAt={locationConfirmedAt}
+                helperText="Khusus pengguna komputer/laptop: klik peta atau geser pin bila lokasi browser kurang tepat."
+                onChange={({ latitude, longitude, suggestedCity }) => {
+                  setProfile((current) => ({
+                    ...current,
+                    latitude: latitude.toFixed(7),
+                    longitude: longitude.toFixed(7),
+                  }));
+                  if (suggestedCity) {
+                    setDetectedMapCity(suggestedCity);
+                  }
+                  setLocationSaveState(null);
+                }}
+                onCityDetected={(city) => {
+                  if (city) {
+                    setDetectedMapCity(city);
+                  }
+                }}
+                onConfirm={handleConfirmLocation}
+              />
+              {locationSaveState && (
+                <p
+                  role="status"
+                  data-testid="teacher-location-save-status"
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold leading-5 ${
+                    locationSaveState.kind === "saved"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  {locationSaveState.kind === "saved"
+                    ? `Lokasi tersimpan otomatis · ${formatWibTime(locationSaveState.savedAt)}`
+                    : "Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil"}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                <Field label="Batas perjalanan offline (maks. 12 km)" htmlFor="teacher-max-travel"><Input id="teacher-max-travel" type="number" min="1" max="12" value={profile.max_travel_km} aria-invalid={Boolean(fieldErrors.max_travel_km)} onChange={(event) => { setProfile((current) => ({ ...current, max_travel_km: event.target.value })); setFieldErrors((prev) => ({ ...prev, max_travel_km: undefined })); }} className={`h-12 rounded-xl bg-white ${fieldErrors.max_travel_km ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} />{fieldErrors.max_travel_km && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.max_travel_km}</p>}</Field>
+                <div className="rounded-2xl border border-indigo-100 bg-white p-4 flex items-center justify-between gap-4"><div><Label htmlFor="teacher-accepting-requests" className="cursor-pointer font-bold text-slate-800">Terima permintaan baru</Label><p className="mt-1 text-xs text-slate-500">Matikan saat sedang tidak tersedia.</p></div><Switch id="teacher-accepting-requests" aria-label="Terima permintaan baru" checked={profile.is_accepting_requests} onCheckedChange={(checked) => setProfile((current) => ({ ...current, is_accepting_requests: checked }))} /></div>
+              </div>
             </div>
 
             <div className="mt-5"><Field label="Tentang saya" htmlFor="teacher-bio"><Textarea id="teacher-bio" maxLength={3000} value={profile.bio} onChange={(event) => setProfile((current) => ({ ...current, bio: event.target.value }))} className="min-h-32 rounded-xl" placeholder="Jelaskan pendekatan mengajar secara ringkas." /></Field></div>

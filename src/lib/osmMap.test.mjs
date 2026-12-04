@@ -22,6 +22,7 @@ const {
   buildGoogleMapsUrl,
   coordinatesEqual,
   DEFAULT_MAP_CENTER,
+  extractIndonesianCityRegency,
   geolocationErrorMessage,
   latLngToWorld,
   osmTileUrl,
@@ -82,4 +83,19 @@ test("coordinatesEqual compares draft and confirmed coordinates within tolerance
     coordinatesEqual({ lat: -7.79558, lng: 110.36949 }, { lat: -7.79658, lng: 110.36949 }),
     false,
   );
+});
+
+test("extractIndonesianCityRegency normalizes English Regency/City noise and Indonesian prefixes", () => {
+  assert.equal(extractIndonesianCityRegency({ county: "Bantul Regency" }), "Kabupaten Bantul");
+  assert.equal(extractIndonesianCityRegency({ county: "Sleman Regency" }), "Kabupaten Sleman");
+  assert.equal(extractIndonesianCityRegency({ regency: "Regency of Kulon Progo" }), "Kabupaten Kulon Progo");
+  assert.equal(extractIndonesianCityRegency({ county: "Bantul" }), "Kabupaten Bantul");
+  assert.equal(extractIndonesianCityRegency({ city: "Yogyakarta City" }), "Kota Yogyakarta");
+  assert.equal(extractIndonesianCityRegency({ city: "City of Surabaya" }), "Kota Surabaya");
+  assert.equal(extractIndonesianCityRegency({ city: "Kota Administrasi Jakarta Selatan" }), "Kota Jakarta Selatan");
+  assert.equal(extractIndonesianCityRegency({ city: "Kota Bandung" }), "Kota Bandung");
+  assert.equal(extractIndonesianCityRegency({ county: "Kab. Gunungkidul" }), "Kabupaten Gunungkidul");
+  assert.equal(extractIndonesianCityRegency({ city: "Yogyakarta" }), "Kota Yogyakarta");
+  assert.equal(extractIndonesianCityRegency({}), null);
+  assert.equal(extractIndonesianCityRegency(null), null);
 });
