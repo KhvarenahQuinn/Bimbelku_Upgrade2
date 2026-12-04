@@ -5,7 +5,7 @@ export interface UploadRule {
 }
 
 const phonePattern = /^\+?[0-9]{8,15}$/;
-const personNamePattern = /^[\p{L}\p{M}.'’\-\s]+$/u;
+const personNamePattern = /^[\p{L}\p{M}.,'’\-\s]+$/u;
 const regionPattern = /^[\p{L}\p{M}0-9\s.,'’()\-/]+$/u;
 
 export function validateUpload(file: File | null | undefined, rule: UploadRule): string | null {
@@ -40,7 +40,7 @@ export function sanitizeDigits(value: string, maxLength = 50): string {
 
 export function sanitizePersonName(value: string, maxLength = 255): string {
   return value
-    .replace(/[^\p{L}\p{M}.'’\-\s]/gu, "")
+    .replace(/[^\p{L}\p{M}.,'’\-\s]/gu, "")
     .replace(/\s{2,}/g, " ")
     .slice(0, maxLength);
 }

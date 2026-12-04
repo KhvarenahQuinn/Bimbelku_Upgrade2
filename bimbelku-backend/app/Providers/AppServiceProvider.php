@@ -288,6 +288,7 @@ class AppServiceProvider extends ServiceProvider
         $registerIsolatedLimiter('teacher-payout-request', 5, 'Permintaan pencairan dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('teacher-session-ready', 10, 'Konfirmasi kesiapan mengajar dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['booking']);
         $registerIsolatedLimiter('teacher-session-checkout', 10, 'Penyelesaian sesi dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.', ['booking']);
+        $registerIsolatedLimiter('teacher-profile-location', 20, 'Lokasi profil diperbarui terlalu sering. Tunggu :seconds detik lalu coba lagi.');
 
         // Admin operational actions.
         $registerIsolatedLimiter('admin-cheap-class-template-create', 10, 'Pembuatan template kelas dilakukan terlalu sering. Tunggu :seconds detik lalu coba lagi.');

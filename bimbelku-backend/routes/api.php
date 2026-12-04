@@ -275,6 +275,8 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::get('/dashboard-v2', [TeacherOperationsController::class, 'dashboard']);
         Route::get('/profile', [TeacherController::class, 'getProfile']);
         Route::post('/profile', [TeacherController::class, 'updateProfile']);
+        Route::patch('/profile/location', [TeacherController::class, 'updateProfileLocation'])
+            ->middleware('throttle:teacher-profile-location');
         Route::post('/profile/cover', [TeacherController::class, 'updateProfileCover']);
         Route::post('/subjects', [TeacherController::class, 'syncSubjects']);
         Route::post('/bank', [TeacherController::class, 'updateBank'])

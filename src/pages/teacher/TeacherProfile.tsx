@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatWibTime } from "@/lib/date";
 import http, { clearApiCache, getApiError, getCached } from "@/lib/http";
 import { publicMediaUrl } from "@/lib/apiBase";
+import { buildGoogleMapsUrl } from "@/lib/osmMap";
 import {
   isValidPersonName,
   isValidPhone,
@@ -163,7 +164,7 @@ export default function TeacherProfile() {
           }))
         : [{ name: "", levels: [], is_online: true, is_offline: true, is_private_active: true, is_group_active: true }];
       setProfile({
-        name: sanitizePersonName(user.name || ""),
+        name: user.name || "",
         email: user.email || "",
         title: teacherProfile.title || "",
         location: teacherProfile.location || "",
@@ -360,40 +361,24 @@ export default function TeacherProfile() {
       longitude: nextLng,
     }));
 
-    const maxTravelKm = Number(profile.max_travel_km);
-    const canAutoSave =
-      isValidPersonName(profile.name) &&
-      isValidPhone(profile.whatsapp_number) &&
-      isValidRegionName(profile.location) &&
-      profile.address.trim().length <= 500 &&
-      Number.isFinite(maxTravelKm) &&
-      maxTravelKm >= 1 &&
-      maxTravelKm <= 12;
-
-    if (!canAutoSave) {
-      setLocationSaveState({ kind: "locked" });
-      notify.warning("Titik lokasi terkunci — lengkapi data wajib lalu klik Simpan Profil");
-      return;
-    }
-
     try {
-      const formData = new FormData();
-      formData.append("name", profile.name);
-      formData.append("title", profile.title);
-      formData.append("location", profile.location);
-      formData.append("address", profile.address);
-      formData.append("experience", profile.experience);
-      formData.append("bio", profile.bio);
-      formData.append("whatsapp_number", profile.whatsapp_number);
-      formData.append("latitude", nextLat);
-      formData.append("longitude", nextLng);
-      formData.append("max_travel_km", profile.max_travel_km);
-      formData.append("is_accepting_requests", profile.is_accepting_requests ? "1" : "0");
-      formData.append("public_profile_enabled", profile.public_profile_enabled ? "1" : "0");
-      formData.append("public_credentials", profile.public_credentials);
-      formData.append("public_degree", profile.public_degree);
+      const response = await http.patch<{
+        message?: string;
+        data?: { latitude?: number | string | null; longitude?: number | string | null; maps_link?: string | null };
+      }>("/teacher/profile/location", {
+        latitude: Number(nextLat),
+        longitude: Number(nextLng),
+        maps_link: buildGoogleMapsUrl(latitude, longitude),
+      });
 
-      await http.post("/teacher/profile", formData);
+      const savedLat = response.data?.data?.latitude;
+      const savedLng = response.data?.data?.longitude;
+      setProfile((current) => ({
+        ...current,
+        latitude: savedLat !== null && savedLat !== undefined ? Number(savedLat).toFixed(7) : nextLat,
+        longitude: savedLng !== null && savedLng !== undefined ? Number(savedLng).toFixed(7) : nextLng,
+      }));
+
       clearApiCache("/teacher/profile");
       const savedAt = new Date().toISOString();
       setLocationConfirmedAt(savedAt);

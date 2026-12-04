@@ -104,6 +104,7 @@ class TeacherController extends Controller
             'email' => $user->email,
             'phone' => $user->phone,
             'address' => $user->address,
+            'maps_link' => $user->maps_link,
             'role' => $user->role,
             'status' => $user->status,
             'avatar' => $user->avatar,
@@ -161,6 +162,103 @@ class TeacherController extends Controller
         ]);
     }
 
+    public function updateProfileLocation(
+        Request $request,
+        TeacherOfferReleaseService $offerReleaseService,
+        TeacherMatchingService $matchingService
+    ) {
+        $allowedMapHosts = [
+            'google.com',
+            'www.google.com',
+            'maps.google.com',
+            'maps.app.goo.gl',
+            'goo.gl',
+            'openstreetmap.org',
+            'www.openstreetmap.org',
+        ];
+
+        $validated = $request->validate([
+            'latitude' => ['required', 'numeric', 'between:-90,90'],
+            'longitude' => ['required', 'numeric', 'between:-180,180'],
+            'maps_link' => [
+                'nullable',
+                'string',
+                'max:1500',
+                'url:https',
+                function (string $attribute, mixed $value, \Closure $fail) use ($allowedMapHosts): void {
+                    if ($value === null || trim((string) $value) === '') {
+                        return;
+                    }
+                    $host = strtolower((string) parse_url((string) $value, PHP_URL_HOST));
+                    if (! in_array($host, $allowedMapHosts, true)) {
+                        $fail('Tautan peta harus menggunakan tautan HTTPS Google Maps atau OpenStreetMap yang valid.');
+                    }
+                },
+            ],
+        ]);
+
+        $latitude = round((float) $validated['latitude'], 7);
+        $longitude = round((float) $validated['longitude'], 7);
+        $mapsLink = isset($validated['maps_link']) && trim((string) $validated['maps_link']) !== ''
+            ? trim((string) $validated['maps_link'])
+            : sprintf('https://www.google.com/maps?q=%.7F,%.7F', $latitude, $longitude);
+
+        $user = $request->user();
+        $profile = null;
+        $coordinatesChanged = false;
+
+        DB::transaction(function () use (
+            &$user,
+            &$profile,
+            &$coordinatesChanged,
+            $latitude,
+            $longitude,
+            $mapsLink
+        ) {
+            $lockedUser = User::query()
+                ->lockForUpdate()
+                ->findOrFail($user->id);
+            $lockedProfile = TeacherProfile::query()
+                ->where('user_id', $lockedUser->id)
+                ->lockForUpdate()
+                ->first() ?? new TeacherProfile(['user_id' => $lockedUser->id]);
+
+            $oldLat = $lockedProfile->latitude !== null ? round((float) $lockedProfile->latitude, 6) : null;
+            $oldLng = $lockedProfile->longitude !== null ? round((float) $lockedProfile->longitude, 6) : null;
+            $coordinatesChanged = ($oldLat !== round($latitude, 6)) || ($oldLng !== round($longitude, 6));
+
+            $lockedProfile->latitude = $latitude;
+            $lockedProfile->longitude = $longitude;
+            $lockedProfile->save();
+
+            $lockedUser->maps_link = $mapsLink;
+            $lockedUser->save();
+
+            $user = $lockedUser;
+            $profile = $lockedProfile;
+        }, 3);
+
+        if ($coordinatesChanged) {
+            $offerReleaseService
+                ->releaseForTeacher(
+                    (int) $user->id,
+                    'Kelayakan lokasi atau penerimaan tutor berubah'
+                )
+                ->each(fn ($bookingRequest) => $matchingService->dispatchNextOffer($bookingRequest));
+        }
+
+        return response()->json([
+            'message' => 'Lokasi profil berhasil diperbarui.',
+            'data' => [
+                'latitude' => $profile->latitude,
+                'longitude' => $profile->longitude,
+                'maps_link' => $user->maps_link,
+                'coordinates_changed' => $coordinatesChanged,
+            ],
+            'reverification_required' => false,
+        ]);
+    }
+
     public function updateProfile(
         Request $request,
         TeacherOfferReleaseService $offerReleaseService,
@@ -168,7 +266,7 @@ class TeacherController extends Controller
         UploadSecurityService $uploads
     ) {
         $request->validate([
-            'name' => ['nullable', 'string', 'max:255', 'regex:/\pL/u', 'not_regex:/\d/u'],
+            'name' => ['nullable', 'string', 'max:255', 'regex:/^[\p{L}\p{M}.,\'’\-\s]+$/u', 'regex:/\pL/u', 'not_regex:/\d/u'],
             'title' => ['nullable', 'string', 'max:150'],
             'location' => ['nullable', 'string', 'max:255', 'regex:/\pL/u'],
             'address' => ['nullable', 'string', 'max:500'],
@@ -303,16 +401,21 @@ class TeacherController extends Controller
                     ->lockForUpdate()
                     ->first() ?? new TeacherProfile(['user_id' => $lockedUser->id]);
 
+                $normalizeName = static fn (?string $value): string => preg_replace('/\s+/u', ' ', trim((string) $value)) ?? '';
                 $identityChanged = $request->filled('name')
-                    && trim((string) $request->name) !== trim((string) $lockedUser->name);
+                    && $normalizeName((string) $request->name) !== $normalizeName((string) $lockedUser->name);
                 $reverificationRequired = ($verificationChanged || $identityChanged)
                     && $lockedUser->status === 'active';
+                $oldLat = $lockedProfile->latitude !== null ? round((float) $lockedProfile->latitude, 6) : null;
+                $oldLng = $lockedProfile->longitude !== null ? round((float) $lockedProfile->longitude, 6) : null;
+                $newLat = $requestedLatitude !== null ? round($requestedLatitude, 6) : null;
+                $newLng = $requestedLongitude !== null ? round($requestedLongitude, 6) : null;
                 $matchingProfileChanged = (
                     $request->has('latitude')
-                    && $requestedLatitude !== $lockedProfile->latitude
+                    && $newLat !== $oldLat
                 ) || (
                     $request->has('longitude')
-                    && $requestedLongitude !== $lockedProfile->longitude
+                    && $newLng !== $oldLng
                 ) || (
                     $request->has('max_travel_km')
                     && (int) $request->max_travel_km !== (int) $lockedProfile->max_travel_km
