@@ -105,7 +105,7 @@ function LocationFields({
       className="rounded-[2rem] border border-amber-200 bg-amber-50 p-5 shadow-sm outline-none sm:p-7"
     >
       <h3 className="font-black text-amber-950">Lokasi kelas tatap muka</h3>
-      <p className="mt-1 text-sm leading-6 text-amber-900">Diisi pada tahap jadwal agar pilihan program tidak tertahan oleh data lokasi.</p>
+      <p className="mt-1 text-sm leading-6 text-amber-900">Pilih dan konfirmasi titik lokasi belajar agar sistem dapat memeriksa jangkauan tutor offline di sekitarmu.</p>
       <label className="mt-3 block text-sm font-bold text-slate-700">Alamat belajar<textarea rows={2} maxLength={1000} value={location.address} onChange={(event) => onLocationChange({ ...location, address: event.target.value })} className="form-field mt-2" placeholder="Jalan, nomor, kelurahan, kota" /></label>
       <div className="mt-4 space-y-3">
         {locationWarningBanner}

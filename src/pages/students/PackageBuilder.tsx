@@ -881,7 +881,7 @@ export default function PackageBuilder() {
       return next;
     }));
   };
-  const focusOfflineLocationPicker = () => {
+  const scrollToOfflineLocationPicker = () => {
     const target = offlineLocationSectionRef.current
       ?? document.getElementById("offline-location-picker")
       ?? document.getElementById("guest-location");
@@ -896,15 +896,19 @@ export default function PackageBuilder() {
     }, 250);
   };
 
+  const focusOfflineLocationPicker = () => {
+    if (step !== 0) {
+      setStep(0);
+      window.setTimeout(scrollToOfflineLocationPicker, 120);
+      return;
+    }
+    scrollToOfflineLocationPicker();
+  };
+
   const guardConfirmedOfflineLocation = (): boolean => {
     if (mode !== "offline" || isOfflineLocationConfirmed) return true;
     notify.error("Pilih dan konfirmasi titik lokasi belajar terlebih dahulu untuk kelas Offline.");
-    if (step !== 2) {
-      setStep(2);
-      window.setTimeout(focusOfflineLocationPicker, 120);
-    } else {
-      focusOfflineLocationPicker();
-    }
+    focusOfflineLocationPicker();
     return false;
   };
 
@@ -946,7 +950,12 @@ export default function PackageBuilder() {
     if (grade) params.grade = grade;
     if (durationHours) params.duration_hours = Number(durationHours);
     if (item.schedule_start_date) params.schedule_start_date = item.schedule_start_date;
-    if (item.weekdays.length) params.weekdays = item.weekdays.join(",");
+    const effectiveWeekdays = item.weekdays.length
+      ? item.weekdays
+      : item.schedule_start_date
+        ? [jakartaIsoWeekday(item.schedule_start_date)]
+        : [];
+    if (effectiveWeekdays.length) params.weekdays = effectiveWeekdays.join(",");
     if (item.session_count > 0) params.session_count = item.session_count;
     if (item.schedule_time) params.current_time = item.schedule_time;
     if (mode === "offline" && confirmedOfflineCoords) {
@@ -972,7 +981,12 @@ export default function PackageBuilder() {
         if (grade) params.grade = grade;
         if (durationHours) params.duration_hours = Number(durationHours);
         if (item.schedule_start_date) params.schedule_start_date = item.schedule_start_date;
-        if (item.weekdays.length) params.weekdays = item.weekdays.join(",");
+        const effectiveWeekdays = item.weekdays.length
+          ? item.weekdays
+          : item.schedule_start_date
+            ? [jakartaIsoWeekday(item.schedule_start_date)]
+            : [];
+        if (effectiveWeekdays.length) params.weekdays = effectiveWeekdays.join(",");
         if (item.session_count > 0) params.session_count = item.session_count;
         if (item.schedule_time) params.current_time = item.schedule_time;
         if (mode === "offline" && confirmedOfflineCoords) {
@@ -1553,35 +1567,95 @@ export default function PackageBuilder() {
           </div>
           {learningPath === "program" && <p className="mt-3 text-xs font-semibold text-slate-600">Jenjang dan tingkat yang ditampilkan hanya yang memiliki program aktif. Misalnya TKA dapat khusus SMA, sedangkan program lintas usia dapat tersedia di Umum atau beberapa jenjang.</p>}
 
-          {mode === "offline" && !isOfflineLocationConfirmed && (
-            <div className="mt-4">
-              {offlineLocationWarningBanner}
+          {mode === "offline" && isGuest && (
+            <div className="mt-5">
+              <GuestOrderIdentity
+                section="location"
+                name={guestName}
+                email={guestEmail}
+                phone={guestPhone}
+                mode={mode}
+                location={guestLocation}
+                locationConfirmed={isOfflineLocationConfirmed}
+                locationWarningBanner={offlineLocationWarningBanner}
+                locationSectionRef={offlineLocationSectionRef}
+                onIdentityChange={(field, value) => { if (field === "name") setGuestName(value); else if (field === "email") setGuestEmail(value); else setGuestPhone(value); }}
+                onLocationChange={setGuestLocation}
+                onLocationDraftChange={handleOfflineDraftChange}
+                onLocationConfirm={handleOfflineConfirm}
+              />
             </div>
           )}
 
           {mode === "offline" && !isGuest && (
-            <div className={`mt-5 rounded-2xl border p-4 sm:p-5 ${hasOfflineLocation ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
-              <div className="flex min-w-0 items-start gap-3">
-                <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${hasOfflineLocation ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-700"}`}>
-                  <MapPin size={20} />
+            <div
+              id="offline-location-picker"
+              ref={offlineLocationSectionRef}
+              tabIndex={-1}
+              className="mt-5 rounded-[2rem] border border-amber-200 bg-amber-50 p-5 shadow-sm outline-none sm:p-7"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-black text-amber-950">Lokasi kelas tatap muka</h3>
+                  <p className="mt-1 text-sm leading-6 text-amber-900">
+                    {studentProfile?.latitude != null && studentProfile?.longitude != null
+                      ? "Titik lokasi profilmu sudah diisi otomatis. Kamu tetap dapat menggeser pin untuk pesanan ini."
+                      : "Pilih dan konfirmasi titik lokasi belajar agar sistem dapat memeriksa tutor offline di sekitarmu."}
+                  </p>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className={`font-black ${hasOfflineLocation ? "text-emerald-900" : "text-amber-900"}`}>
-                    {hasOfflineLocation ? "Lokasi kelas offline sudah siap" : "Tambahkan lokasi untuk kelas offline"}
-                  </p>
-                  <p className={`mt-1 break-words text-sm leading-6 ${hasOfflineLocation ? "text-emerald-700" : "text-amber-800"}`}>
-                    {hasOfflineLocation
-                      ? selectedLocation?.address
-                      : "Alamat dan titik lokasi diperlukan agar sistem dapat mencari tutor di sekitar kamu."}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={openLocationSetup}
-                    className={`mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-black transition ${hasOfflineLocation ? "border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-100" : "bg-amber-700 text-white hover:bg-amber-800"}`}
+                <button
+                  type="button"
+                  onClick={openLocationSetup}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 text-xs font-black text-amber-900 hover:bg-amber-100"
+                >
+                  <MapPin size={15} />
+                  <span>Kelola di Profil</span>
+                </button>
+              </div>
+              <label className="mt-3 block text-sm font-bold text-slate-700">
+                Alamat belajar
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={studentOrderLocation.address}
+                  onChange={(event) => setStudentOrderLocation((current) => ({ ...current, address: event.target.value }))}
+                  className="form-field mt-2"
+                  placeholder="Jalan, nomor, kelurahan, kota"
+                />
+              </label>
+              <div className="mt-4 space-y-3">
+                {offlineLocationWarningBanner}
+                <MapLocationPicker
+                  latitude={studentOrderLocation.latitude}
+                  longitude={studentOrderLocation.longitude}
+                  accent="amber"
+                  testIdPrefix="student-map"
+                  helperText="Klik langsung pada peta, cari lokasi, atau geser pin lalu tekan Konfirmasi Titik Lokasi untuk pesanan ini."
+                  onChange={({ latitude, longitude, mapsLink }) => {
+                    setStudentOrderLocation((current) => ({ ...current, latitude, longitude, maps_link: mapsLink }));
+                    handleOfflineDraftChange({ latitude, longitude });
+                  }}
+                  onConfirm={({ latitude, longitude }) => {
+                    setStudentOrderLocation((current) => ({
+                      ...current,
+                      latitude,
+                      longitude,
+                      maps_link: buildGoogleMapsUrl(latitude, longitude),
+                    }));
+                    handleOfflineConfirm({ latitude, longitude });
+                  }}
+                  onApplySuggestedAddress={(suggestedAddress) => setStudentOrderLocation((current) => ({ ...current, address: suggestedAddress }))}
+                />
+                {isOfflineLocationConfirmed && confirmedOfflineCoords && (
+                  <p
+                    role="status"
+                    data-testid="student-location-confirmed-status"
+                    className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
                   >
-                    <MapPin size={17} /> {hasOfflineLocation ? "Ubah lokasi" : "Tambahkan lokasi sekarang"}
-                  </button>
-                </div>
+                    <CheckCircle2 size={15} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                    <span>Titik lokasi terkonfirmasi untuk pesanan ini</span>
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1814,7 +1888,9 @@ export default function PackageBuilder() {
                               <AlertCircle size={19} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-black text-amber-950">
-                                  {nearbyTutorCount} tutor {mode === "offline" ? "offline " : ""}menjangkau area ini, tetapi jadwal pada tanggal pilihan sedang penuh
+                                  {mode === "online"
+                                    ? `${nearbyTutorCount} tutor online tersedia, tetapi jadwal pada tanggal pilihan sedang penuh`
+                                    : `${nearbyTutorCount} tutor offline menjangkau area ini, tetapi jadwal pada tanggal pilihan sedang penuh`}
                                 </p>
                                 {rec.nearest_available_date ? (
                                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1826,7 +1902,14 @@ export default function PackageBuilder() {
                                     </p>
                                     <button
                                       type="button"
-                                      onClick={() => updateSubject(item.key, { schedule_start_date: rec.nearest_available_date || item.schedule_start_date })}
+                                      onClick={() => {
+                                        const nextDate = rec.nearest_available_date || item.schedule_start_date;
+                                        const nextWeekday = nextDate ? jakartaIsoWeekday(nextDate) : null;
+                                        updateSubject(item.key, {
+                                          schedule_start_date: nextDate,
+                                          ...(nextWeekday ? { weekdays: [nextWeekday] } : {}),
+                                        });
+                                      }}
                                       className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-black text-amber-900 transition hover:bg-amber-100"
                                     >
                                       Gunakan tanggal ini
@@ -1951,100 +2034,6 @@ export default function PackageBuilder() {
           {Boolean(plan && scheduleRangeDays > plan.validity_days) && <div className="mt-4 flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700"><AlertCircle className="shrink-0" size={19} />Rentang jadwal melebihi masa paket {plan?.validity_days} hari. Tingkatkan frekuensi belajar atau ubah tanggal mulai.</div>}
           </> : <p className="rounded-2xl border border-dashed border-orange-200 bg-white p-4 text-sm font-semibold text-slate-600">Pilih program di atas untuk melihat mapel yang tersedia.</p>}
         </section>
-
-        {isGuest && mode === "offline" && (
-          <div hidden={step !== 2}>
-            <GuestOrderIdentity
-              section="location"
-              name={guestName}
-              email={guestEmail}
-              phone={guestPhone}
-              mode={mode}
-              location={guestLocation}
-              locationConfirmed={isOfflineLocationConfirmed}
-              locationWarningBanner={offlineLocationWarningBanner}
-              locationSectionRef={offlineLocationSectionRef}
-              onIdentityChange={(field, value) => { if (field === "name") setGuestName(value); else if (field === "email") setGuestEmail(value); else setGuestPhone(value); }}
-              onLocationChange={setGuestLocation}
-              onLocationDraftChange={handleOfflineDraftChange}
-              onLocationConfirm={handleOfflineConfirm}
-            />
-          </div>
-        )}
-
-        {!isGuest && mode === "offline" && (
-          <div
-            id="offline-location-picker"
-            ref={offlineLocationSectionRef}
-            tabIndex={-1}
-            hidden={step !== 2}
-            className="rounded-[2rem] border border-amber-200 bg-amber-50 p-5 shadow-sm outline-none sm:p-7"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-black text-amber-950">Lokasi kelas tatap muka</h3>
-                <p className="mt-1 text-sm leading-6 text-amber-900">
-                  {studentProfile?.latitude != null && studentProfile?.longitude != null
-                    ? "Titik lokasi profilmu sudah diisi otomatis. Kamu tetap dapat menggeser pin untuk pesanan ini."
-                    : "Pilih dan konfirmasi titik lokasi belajar agar sistem dapat memeriksa tutor offline di sekitarmu."}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={openLocationSetup}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 text-xs font-black text-amber-900 hover:bg-amber-100"
-              >
-                <MapPin size={15} />
-                <span>Kelola di Profil</span>
-              </button>
-            </div>
-            <label className="mt-3 block text-sm font-bold text-slate-700">
-              Alamat belajar
-              <textarea
-                rows={2}
-                maxLength={1000}
-                value={studentOrderLocation.address}
-                onChange={(event) => setStudentOrderLocation((current) => ({ ...current, address: event.target.value }))}
-                className="form-field mt-2"
-                placeholder="Jalan, nomor, kelurahan, kota"
-              />
-            </label>
-            <div className="mt-4 space-y-3">
-              {offlineLocationWarningBanner}
-              <MapLocationPicker
-                latitude={studentOrderLocation.latitude}
-                longitude={studentOrderLocation.longitude}
-                accent="amber"
-                testIdPrefix="student-map"
-                helperText="Klik langsung pada peta, cari lokasi, atau geser pin lalu tekan Konfirmasi Titik Lokasi untuk pesanan ini."
-                onChange={({ latitude, longitude, mapsLink }) => {
-                  setStudentOrderLocation((current) => ({ ...current, latitude, longitude, maps_link: mapsLink }));
-                  handleOfflineDraftChange({ latitude, longitude });
-                }}
-                onConfirm={({ latitude, longitude }) => {
-                  setStudentOrderLocation((current) => ({
-                    ...current,
-                    latitude,
-                    longitude,
-                    maps_link: buildGoogleMapsUrl(latitude, longitude),
-                  }));
-                  handleOfflineConfirm({ latitude, longitude });
-                }}
-                onApplySuggestedAddress={(suggestedAddress) => setStudentOrderLocation((current) => ({ ...current, address: suggestedAddress }))}
-              />
-              {isOfflineLocationConfirmed && confirmedOfflineCoords && (
-                <p
-                  role="status"
-                  data-testid="student-location-confirmed-status"
-                  className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
-                >
-                  <CheckCircle2 size={15} className="shrink-0 text-emerald-600" aria-hidden="true" />
-                  <span>Titik lokasi terkonfirmasi untuk pesanan ini</span>
-                </p>
-              )}
-            </div>
-          </div>
-        )}
 
         <section className={step === 3 ? "render-auto-tall grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_360px]" : "hidden"}>
           <div className="min-w-0 overflow-hidden rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-7">

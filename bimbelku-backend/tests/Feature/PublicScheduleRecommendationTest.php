@@ -285,6 +285,89 @@ class PublicScheduleRecommendationTest extends TestCase
         $this->assertNotEmpty($response->json('slots'));
     }
 
+    public function test_saturday_afternoon_slots_beyond_24h_lead_time_are_returned_while_morning_slots_are_excluded(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-04 14:20:00', 'Asia/Jakarta'));
+
+        foreach (range(8, 20) as $hour) {
+            LearningTimeSlot::query()->updateOrCreate(
+                ['start_time' => sprintf('%02d:00:00', $hour)],
+                [
+                    'label' => sprintf('%02d.00 WIB', $hour),
+                    'sort_order' => $hour,
+                    'is_active' => true,
+                ]
+            );
+        }
+
+        $subject = $this->createSubject();
+        [$tutorLat, $tutorLng] = $this->pointDueNorthKm(self::STUDENT_LAT, self::STUDENT_LNG, 5.0);
+
+        // Online-capable tutor available all day Saturday (08:00-21:00).
+        $onlineTutor = $this->createMatchingTeacher($subject, $tutorLat, $tutorLng, 12, [], isOffline: false, isOnline: true);
+        TeacherAvailability::query()->create([
+            'user_id' => $onlineTutor->id,
+            'day' => 'Sabtu',
+            'slots' => [['start_time' => '08:00', 'end_time' => '21:00']],
+            'start_time' => '08:00:00',
+            'end_time' => '21:00:00',
+            'is_active' => true,
+        ]);
+
+        // Offline-only tutor available all day Saturday; must be excluded in online mode.
+        $offlineOnlyTutor = $this->createMatchingTeacher($subject, $tutorLat, $tutorLng, 12, [], isOffline: true, isOnline: false);
+        TeacherAvailability::query()->create([
+            'user_id' => $offlineOnlyTutor->id,
+            'day' => 'Sabtu',
+            'slots' => [['start_time' => '08:00', 'end_time' => '21:00']],
+            'start_time' => '08:00:00',
+            'end_time' => '21:00:00',
+            'is_active' => true,
+        ]);
+
+        $query = http_build_query([
+            'curriculum_subject_id' => $subject->id,
+            'education_level' => 'SMA',
+            'learning_mode' => 'online',
+            'duration_hours' => 1,
+            'schedule_start_date' => '2026-12-05',
+            'current_time' => '17:00',
+            'session_count' => 1,
+        ]);
+
+        $guestResponse = $this->getJson('/api/public/schedule-recommendations?'.$query);
+        $guestResponse
+            ->assertOk()
+            ->assertJsonPath('weekdays', [6])
+            ->assertJsonPath('nearby_tutor_count', 1)
+            ->assertJsonPath('nearest_available_date', null);
+
+        $guestSlotTimes = collect($guestResponse->json('slots'))->pluck('time')->all();
+        $this->assertContains('17:00', $guestSlotTimes);
+        foreach ($guestSlotTimes as $time) {
+            $this->assertGreaterThanOrEqual('15:00', $time, "Morning slot {$time} (< 24h) must be excluded");
+        }
+
+        $student = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+        ]);
+        Sanctum::actingAs($student);
+
+        $studentResponse = $this->getJson('/api/student/schedule-recommendations?'.$query);
+        $studentResponse
+            ->assertOk()
+            ->assertJsonPath('weekdays', [6])
+            ->assertJsonPath('nearby_tutor_count', 1)
+            ->assertJsonPath('nearest_available_date', null);
+
+        $studentSlotTimes = collect($studentResponse->json('slots'))->pluck('time')->all();
+        $this->assertContains('17:00', $studentSlotTimes);
+        foreach ($studentSlotTimes as $time) {
+            $this->assertGreaterThanOrEqual('15:00', $time, "Morning slot {$time} (< 24h) must be excluded");
+        }
+    }
+
     public function test_public_schedule_recommendations_is_rate_limited(): void
     {
         $subject = $this->createSubject();
