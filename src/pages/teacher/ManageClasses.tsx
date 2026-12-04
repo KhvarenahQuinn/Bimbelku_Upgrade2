@@ -1,5 +1,5 @@
 import { notify } from "@/lib/notify";
-import { formatWibDateTime, formatWibTimeRange, toJakartaDateTimeInput } from "@/lib/date";
+import { formatWibDate, formatWibTimeRange, toJakartaDateTimeInput } from "@/lib/date";
 import { formatDisputeStatusLabel, formatPayoutStatusLabel, formatStatusLabel } from "@/lib/statusLabels";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -11,7 +11,6 @@ import {
   BookOpen,
   CalendarDays,
   CheckCircle2,
-  Clock3,
   ExternalLink,
   FileWarning,
   Filter,
@@ -205,11 +204,49 @@ const parseDate = (value?: string) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-const dateTime = (value?: string) =>
-  formatWibDateTime(value, { dateStyle: "full", timeStyle: "short", fallback: "Jadwal belum tersedia" });
+const isAdminReviewStatus = (status?: string | null) =>
+  String(status ?? "").trim().toLowerCase().replace(/\s+/g, "_") === "admin_review_required";
 
-const timeRange = (start?: string, end?: string) =>
-  formatWibTimeRange(start, end, { fallback: "Jam belum tersedia" });
+const formatTopicTitle = (chapter?: string | null): string => {
+  const trimmed = String(chapter ?? "").trim();
+  if (!trimmed) return "Sesi belajar";
+  const overflowMatch = /^(.+?)\s*\+(\d+)$/.exec(trimmed);
+  if (overflowMatch) {
+    const firstTopic = overflowMatch[1].trim();
+    const remainingCount = Number(overflowMatch[2]);
+    if (firstTopic && Number.isFinite(remainingCount) && remainingCount > 0) {
+      return `${firstTopic} (+${remainingCount} bab lainnya)`;
+    }
+  }
+  return trimmed;
+};
+
+const formatScheduleSummary = (start?: string, end?: string, durationHours?: number): string => {
+  const datePart = formatWibDate(start, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    fallback: "",
+  });
+  if (!datePart) return "Jadwal belum tersedia";
+  const rangePart = formatWibTimeRange(start, end, { withWib: true, fallback: "" });
+  const durationPart = Number.isFinite(durationHours) && (durationHours || 0) > 0 ? ` (${durationHours} jam)` : "";
+  return rangePart ? `${datePart} · ${rangePart}${durationPart}` : `${datePart}${durationPart}`;
+};
+
+const formatFeeSummary = (item: TeacherClass): string => {
+  const commission = Number(item.commission_percent || 0);
+  const net = Number(item.teacher_net_amount);
+  const gross = Number(item.gross_amount);
+  if (Number.isFinite(net) && net > 0) {
+    return `Estimasi pendapatan bersih ${rupiah(net)} · Komisi admin ${commission}%`;
+  }
+  if (Number.isFinite(gross) && gross > 0) {
+    return `Total biaya sesi ${rupiah(gross)} · Komisi admin ${commission}%`;
+  }
+  return `Komisi admin ${commission}%`;
+};
 
 const localDateTimeInput = () => toJakartaDateTimeInput(new Date());
 
@@ -223,6 +260,7 @@ export default function ManageClasses() {
   const [action, setAction] = useState<{ type: Action; item: TeacherClass } | null>(null);
   const [processing, setProcessing] = useState(false);
   const [meetingLink, setMeetingLink] = useState("");
+  const [editingMeetingLink, setEditingMeetingLink] = useState(false);
   const [evidence, setEvidence] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
   const [studentId, setStudentId] = useState("");
@@ -374,6 +412,7 @@ export default function ManageClasses() {
     try {
       const response = await http.put(`/teacher/classes/${item.id}`, { meeting_link: meetingLink });
       notify.success(response.data.message);
+      setEditingMeetingLink(false);
       await loadClasses();
     } catch (error) {
       notify.error(getApiError(error));
@@ -596,20 +635,17 @@ export default function ManageClasses() {
           <div data-tour="teacher-class-list" className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             {visibleClasses.map((item) => (
               <article key={item.id} className="render-auto flex min-w-0 max-w-full flex-col overflow-hidden rounded-[1.75rem] border border-slate-100 bg-white p-5 shadow-sm transition hover-rise hover-shadow-xl sm:rounded-[2rem] sm:p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${item.method === "online" ? "bg-indigo-50 text-indigo-600" : "bg-emerald-50 text-emerald-600"}`}>
-                    {item.method === "online" ? <Monitor /> : <MapPin />}
-                  </div>
-                  <div className="flex min-w-0 flex-wrap justify-end gap-2">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-black ${item.method === "online" ? "bg-indigo-50 text-indigo-700" : "bg-emerald-50 text-emerald-700"}`}>
-                      {item.method === "online" ? <Monitor size={13} /> : <MapPin size={13} />}
-                      {item.method === "online" ? "Online" : "Offline"}
-                    </span>
-                    <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700">{statusLabels[item.status] || item.status}</span>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black ${item.method === "online" ? "bg-indigo-50 text-indigo-700" : "bg-emerald-50 text-emerald-700"}`}>
+                    {item.method === "online" ? <Monitor size={13} /> : <MapPin size={13} />}
+                    {item.method === "online" ? "Online" : "Offline"}
+                  </span>
+                  <span className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-bold ${isAdminReviewStatus(item.status) ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200" : "bg-slate-100 text-slate-700"}`}>
+                    {statusLabels[item.status] || formatStatusLabel(item.status)}
+                  </span>
                 </div>
-                <p className="mt-5 min-w-0 break-words text-xs font-black uppercase tracking-[.14em] text-indigo-500 sm:tracking-widest">{item.subject} · Privat</p><h2 className="mt-1 min-w-0 break-words text-lg font-black leading-snug text-slate-900 sm:text-xl">{item.chapter || "Sesi belajar"}</h2>
-                <div className="mt-4 space-y-2 text-xs text-slate-600"><Info icon={CalendarDays} text={dateTime(item.start_at)} /><Info icon={Users} text={`${item.participants.length} murid`} /><Info icon={Clock3} text={`${item.duration_hours} jam`} /></div>
+                <p className="mt-4 min-w-0 break-words text-xs font-black uppercase tracking-[.14em] text-indigo-500 sm:tracking-widest">{item.subject} · Privat</p><h2 className="mt-1 min-w-0 break-words text-lg font-black leading-snug text-slate-900 sm:text-xl">{formatTopicTitle(item.chapter)}</h2>
+                <div className="mt-4 space-y-2 text-xs text-slate-600"><Info icon={CalendarDays} text={formatScheduleSummary(item.start_at, item.end_at, item.duration_hours)} /><Info icon={Users} text={`${item.participants.length} murid`} /></div>
                 {item.package_progress && <div className="mt-4 rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between gap-3"><p className="text-[11px] font-black uppercase tracking-wider text-slate-400">Progress materi</p><span className="text-sm font-black text-indigo-700">{item.package_progress.progress_percent}%</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-indigo-600" style={{ width: `${item.package_progress.progress_percent}%` }} /></div><p className="mt-2 text-[11px] font-bold text-slate-500">{item.package_progress.completed_chapters}/{item.package_progress.total_chapters} Bab selesai</p></div>}
                 {item.package_session_progress && <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-600"><span>Sesi selesai</span><span className="text-slate-900">{item.package_session_progress.subject_completed_sessions}/{item.package_session_progress.subject_total_sessions} sesi · {item.package_session_progress.subject_remaining_sessions} tersisa</span></div>}
                 {item.completion_steps.check_out && !item.completion_steps.progress && !teacherHistoryStatuses.has(item.status) && (
@@ -626,7 +662,7 @@ export default function ManageClasses() {
                 {item.status === "awaiting_student_approval" && (
                   <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4"><p className="text-[10px] font-black uppercase tracking-[.14em] text-amber-700">Menunggu murid</p><p className="mt-1 text-sm font-black text-amber-950">Keputusan sesi sudah diminta</p><p className="mt-1 text-xs leading-5 text-amber-800">Tidak ada tindakan tutor lagi. Murid sedang diminta memilih Sesi Sesuai atau Ada masalah.</p></div>
                 )}
-                <div className="mt-auto grid gap-3 pt-6 sm:grid-cols-2 [&>*]:min-h-11"><Button variant="outline" onClick={() => { setSelected(item); setMeetingLink(item.meeting_link || ""); }} className="rounded-xl">{teacherHistoryStatuses.has(item.status) ? "Lihat detail" : item.status === "in_progress" && item.completion_steps.attendance && !item.completion_steps.check_out ? "Kelola & selesaikan" : "Kelola sesi"}</Button>{item.package_subject_id ? <Link to={`/guru/progress/package-subject/${item.package_subject_id}`} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 text-sm font-black text-white hover:bg-indigo-700"><BarChart3 size={16} />Lihat Progress</Link> : <Button type="button" variant="outline" onClick={() => { setHubReturnClass(item); setHubInitialTab("progress"); setHubBookingId(item.id); }} className="rounded-xl border-indigo-200 text-indigo-700"><BarChart3 size={16} className="mr-2" />Progress sesi</Button>}</div>
+                <div className="mt-auto grid gap-3 pt-6 sm:grid-cols-2 [&>*]:min-h-11"><Button variant="outline" onClick={() => { setSelected(item); setMeetingLink(item.meeting_link || ""); setEditingMeetingLink(false); }} className="rounded-xl">{teacherHistoryStatuses.has(item.status) ? "Lihat detail" : item.status === "in_progress" && item.completion_steps.attendance && !item.completion_steps.check_out ? "Kelola & selesaikan" : "Kelola sesi"}</Button>{item.package_subject_id ? <Link to={`/guru/progress/package-subject/${item.package_subject_id}`} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 text-sm font-black text-white hover:bg-indigo-700"><BarChart3 size={16} />Lihat Progress</Link> : <Button type="button" variant="outline" onClick={() => { setHubReturnClass(item); setHubInitialTab("progress"); setHubBookingId(item.id); }} className="rounded-xl border-indigo-200 text-indigo-700"><BarChart3 size={16} className="mr-2" />Progress sesi</Button>}</div>
               </article>
             ))}
           </div>
@@ -637,27 +673,130 @@ export default function ManageClasses() {
         {classKind !== "private" && <div className="pb-6"><TeacherCheapClasses embedded controlledScope={classScope} onScopeChange={setClassScope} refreshToken={groupRefreshToken} /></div>}
       </div>
 
-      <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open) { setSelected(null); clearSessionActionQuery(); } }}>
+      <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open) { setSelected(null); setEditingMeetingLink(false); clearSessionActionQuery(); } }}>
         <DialogContent className="max-h-[92dvh] overflow-y-auto rounded-[2rem] sm:max-w-2xl">
           {selected && <>
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setSelected(null)}
+              onClick={() => { setSelected(null); setEditingMeetingLink(false); }}
               className="w-fit -ml-3 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-indigo-700"
             >
               <ArrowLeft size={16} className="mr-2" />Kembali ke daftar kelas
             </Button>
-            <DialogHeader><DialogTitle className="text-2xl">{selected.subject} · {selected.chapter || "Sesi belajar"}</DialogTitle><DialogDescription>{dateTime(selected.start_at)} · Privat</DialogDescription></DialogHeader>
-            <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 text-sm sm:grid-cols-2"><Info icon={GraduationCap} text={`${selected.education_level || ""} ${selected.grade || ""}`} /><Info icon={Clock3} text={timeRange(selected.start_at, selected.end_at)} /><Info icon={selected.method === "online" ? Monitor : MapPin} text={selected.method === "online" ? "Online" : selected.address || "Alamat murid"} /><Info icon={WalletCards} text={`Komisi admin ${selected.commission_percent}%`} /></div>
+            <DialogHeader>
+              <DialogTitle className="text-2xl">{selected.subject} · {formatTopicTitle(selected.chapter)}</DialogTitle>
+              <DialogDescription>{formatScheduleSummary(selected.start_at, selected.end_at, selected.duration_hours)} · Privat</DialogDescription>
+            </DialogHeader>
+            {(isAdminReviewStatus(selected.status) || selected.participants.some((participant) => isAdminReviewStatus(participant.status))) && (
+              <div role="status" className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-sm text-amber-950">
+                <ShieldAlert size={18} className="mt-0.5 shrink-0 text-amber-700" />
+                <div className="min-w-0">
+                  <p className="font-black text-amber-950">Sedang diperiksa admin</p>
+                  <p className="mt-1 text-xs leading-5 text-amber-900">
+                    Jadwal dan catatan kehadiran sesi ini sedang diverifikasi oleh Admin. Status sesi akan diperbarui otomatis setelah pemeriksaan selesai.
+                  </p>
+                </div>
+              </div>
+            )}
+            <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 text-sm sm:grid-cols-2">
+              <Info icon={GraduationCap} text={`${selected.education_level || ""} ${selected.grade || ""}`.trim() || "Jenjang belum diatur"} />
+              <Info icon={selected.method === "online" ? Monitor : MapPin} text={selected.method === "online" ? "Online" : selected.address || "Alamat murid"} />
+              <Info icon={WalletCards} text={formatFeeSummary(selected)} className="sm:col-span-2" />
+            </div>
             {selected.learning_goal && <div className="rounded-2xl border border-indigo-100 bg-indigo-50 p-4"><p className="text-xs font-black uppercase tracking-widest text-indigo-500">Target atau materi yang ingin difokuskan</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-indigo-900">{selected.learning_goal}</p></div>}
-            {selected.method === "online" ? (["confirmed", "in_progress"].includes(selected.status) ? <div><Label htmlFor="teacher-meeting-link" className="font-bold">Tautan Google Meet/Zoom</Label><div className="mt-2 flex gap-2"><Input id="teacher-meeting-link" type="url" className="h-11 rounded-xl" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="https://..." /><Button aria-label="Simpan tautan kelas" onClick={() => saveMeetingLink(selected)} disabled={processing} className="rounded-xl bg-indigo-600"><Link2 size={16} /></Button></div></div> : <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-sm text-slate-600"><p className="font-black text-slate-800">Tautan sesi</p>{selected.meeting_link ? <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 font-bold text-indigo-700 underline">Buka tautan kelas <ExternalLink size={13} /></a> : <p className="mt-1 text-xs">Tidak ada tautan tersimpan.</p>}</div>) : selected.maps_link ? <Button asChild className="rounded-xl bg-emerald-600 hover:bg-emerald-700"><a href={selected.maps_link} target="_blank" rel="noreferrer"><MapPin size={16} className="mr-2" />Buka lokasi murid</a></Button> : <div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-sm text-amber-800">Alamat lengkap dibuka setelah pembayaran dikonfirmasi.</div>}
-            <div><p className="text-sm font-black text-slate-800">Peserta</p><div className="mt-2 space-y-2">{selected.participants.length ? selected.participants.map((participant) => <div key={participant.id} className="flex items-center justify-between rounded-xl border border-slate-100 p-3 text-sm"><div><p className="font-bold text-slate-800">{participant.name}</p><p className="text-xs text-slate-400">{formatStatusLabel(participant.status)}</p></div><span className="font-bold text-slate-600">{rupiah(participant.amount)}</span></div>) : <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">Data peserta belum tersedia.</p>}</div></div>
+            {selected.method === "online" ? (
+              ["confirmed", "in_progress"].includes(selected.status) ? (
+                selected.meeting_link || editingMeetingLink ? (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label htmlFor="teacher-meeting-link" className="font-bold text-slate-800">Tautan Google Meet/Zoom</Label>
+                      {selected.meeting_link && (
+                        <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 underline">
+                          Buka tautan kelas <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
+                    <div className="mt-2 flex gap-2">
+                      <Input id="teacher-meeting-link" type="url" className="h-11 rounded-xl bg-white" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="https://meet.google.com/..." autoFocus={editingMeetingLink && !selected.meeting_link} />
+                      <Button aria-label="Simpan tautan kelas" onClick={() => saveMeetingLink(selected)} disabled={processing} className="h-11 rounded-xl bg-indigo-600 px-4 hover:bg-indigo-700">
+                        <Link2 size={16} className="mr-1.5" />Simpan
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/50 p-4 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-black text-slate-800">Tautan sesi online</p>
+                      <p className="mt-0.5 text-xs text-slate-600">Belum ada tautan Google Meet atau Zoom tersimpan untuk sesi ini.</p>
+                    </div>
+                    <Button type="button" variant="outline" onClick={() => setEditingMeetingLink(true)} className="h-10 shrink-0 rounded-xl border-indigo-300 bg-white font-bold text-indigo-700 hover:bg-indigo-50">
+                      <Link2 size={15} className="mr-2" />Atur tautan sesi
+                    </Button>
+                  </div>
+                )
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                  <div className="min-w-0">
+                    <p className="font-black text-slate-800">Tautan sesi online</p>
+                    {selected.meeting_link ? (
+                      <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 font-bold text-indigo-700 underline">
+                        Buka tautan kelas <ExternalLink size={13} />
+                      </a>
+                    ) : (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {teacherHistoryStatuses.has(selected.status)
+                          ? "Tidak ada tautan tersimpan untuk sesi ini."
+                          : "Belum ada tautan tersimpan. Tautan dapat diatur saat sesi berstatus Terjadwal atau Berlangsung."}
+                      </p>
+                    )}
+                  </div>
+                  {!selected.meeting_link && !teacherHistoryStatuses.has(selected.status) && (
+                    <Button type="button" variant="outline" disabled className="h-10 shrink-0 rounded-xl border-slate-200 bg-white font-bold text-slate-400">
+                      <Link2 size={15} className="mr-2" />Atur tautan sesi
+                    </Button>
+                  )}
+                </div>
+              )
+            ) : selected.maps_link ? <Button asChild className="rounded-xl bg-emerald-600 hover:bg-emerald-700"><a href={selected.maps_link} target="_blank" rel="noreferrer"><MapPin size={16} className="mr-2" />Buka lokasi murid</a></Button> : <div className="rounded-xl border border-amber-100 bg-amber-50 p-3 text-sm text-amber-800">Alamat lengkap dibuka setelah pembayaran dikonfirmasi.</div>}
+            <div>
+              <p className="text-sm font-black text-slate-800">Peserta</p>
+              <div className="mt-2 space-y-2">
+                {selected.participants.length ? selected.participants.map((participant) => (
+                  <div key={participant.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 p-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-800">{participant.name}</p>
+                      <p className="text-xs font-medium text-slate-500">{formatStatusLabel(participant.status)}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[11px] font-semibold text-slate-500">Total biaya sesi · Komisi admin {selected.commission_percent}%</p>
+                      <p className="font-bold tabular-nums text-slate-800">{rupiah(participant.amount)}</p>
+                    </div>
+                  </div>
+                )) : <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">Data peserta belum tersedia.</p>}
+              </div>
+            </div>
             {["confirmed", "in_progress", "awaiting_student_approval", "disputed", "absence_review", "admin_review_required", "completed"].includes(selected.status) && <div className="grid gap-2 sm:grid-cols-2"><Button variant="outline" className={`rounded-xl ${selected.status === "in_progress" && selected.completion_steps.attendance && !selected.completion_steps.check_out ? "border-orange-300 bg-orange-50 text-orange-800" : "border-indigo-200 text-indigo-700"}`} onClick={() => { setHubReturnClass(selected); setHubInitialTab("session"); setHubBookingId(selected.id); setSelected(null); }}><MessageCircle size={16} className="mr-2" />{selected.status === "in_progress" && selected.completion_steps.attendance && !selected.completion_steps.check_out ? "Buka & selesaikan belajar" : "Buka ruang belajar"}</Button>{selected.package_subject_id && <Button asChild variant="outline" className="rounded-xl border-violet-200 text-violet-700"><Link to={`/guru/progress/package-subject/${selected.package_subject_id}`}><BarChart3 size={16} className="mr-2" />Lihat Progress Kelas</Link></Button>}</div>}
+            {(selected.can_report_absence || selected.can_report_emergency) && (
+              <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4">
+                <p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Kendala & pelaporan</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {selected.can_report_absence && (
+                    <Button variant="outline" onClick={() => openAction("absence", selected)} className="h-11 rounded-xl border-amber-300 bg-white font-bold text-amber-800 hover:bg-amber-50">
+                      <UserRoundX size={16} className="mr-2" />Murid absen
+                    </Button>
+                  )}
+                  {selected.can_report_emergency && (
+                    <Button variant="outline" aria-label="Kendala Darurat" onClick={() => openAction("emergency", selected)} className="h-11 rounded-xl border-rose-300 bg-white font-bold text-rose-700 hover:bg-rose-50">
+                      <AlertTriangle size={16} className="mr-2" />Laporkan Kendala
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
             {["confirmed", "in_progress", "awaiting_student_approval", "completed"].includes(selected.status) && <CompletionGuide item={selected} onOpenProgress={() => { setHubReturnClass(selected); setHubInitialTab("progress"); setHubBookingId(selected.id); setSelected(null); }} />}
             {selected.latest_report && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900"><FileWarning className="shrink-0" /><div><p className="font-black">Laporan · {formatStatusLabel(selected.latest_report.status)}</p><p className="mt-1 line-clamp-3 leading-6">{selected.latest_report.chronology}</p></div></div>}
             {selected.latest_dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900"><ShieldAlert className="shrink-0" /><div><p className="font-black">Keberatan murid · {formatDisputeStatusLabel(selected.latest_dispute.status)}</p><p className="mt-1 leading-6">{selected.latest_dispute.reason}</p></div></div>}
-            <div className="grid gap-2 sm:grid-cols-2">{selected.can_report_absence && <Button variant="outline" onClick={() => openAction("absence", selected)} className="rounded-xl border-amber-200 text-amber-700"><UserRoundX size={16} className="mr-2" />Murid absen</Button>}{selected.can_report_emergency && <Button variant="outline" onClick={() => openAction("emergency", selected)} className="rounded-xl border-rose-200 text-rose-700"><AlertTriangle size={16} className="mr-2" />Darurat</Button>}</div>
             {selected.status === "completed" && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">Pendapatan bersih {rupiah(selected.teacher_net_amount)} · status pencairan: {formatPayoutStatusLabel(selected.payout_status)}.</div>}
           </>}
         </DialogContent>
@@ -720,6 +859,6 @@ function CompletionGuide({ item, onOpenProgress }: { item: TeacherClass; onOpenP
   return <section className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 sm:p-5"><div><p className="text-sm font-black text-indigo-950">Penyelesaian sesi</p><p className="mt-1 text-xs leading-5 text-indigo-700">Sesudah belajar, catat waktu selesai di Ruang Belajar lalu isi hasil belajar. BimbelKu otomatis meminta keputusan murid.</p></div><div className="mt-4 space-y-2">{rows.map((row, index) => <div key={row.label} className="flex items-center gap-3 rounded-xl bg-white px-3 py-2.5"><span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-black ${row.done ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{row.done ? <CheckCircle2 size={15} /> : index + 1}</span><span className={`text-sm font-bold ${row.done ? "text-slate-700" : "text-slate-500"}`}>{row.label}</span></div>)}</div>{!confirmationDone && <Button type="button" variant="outline" onClick={onOpenProgress} disabled={!canOpenProgress} className="mt-4 w-full rounded-xl border-indigo-200 bg-white text-indigo-700"><BarChart3 size={16} className="mr-2" />{steps.progress ? "Lihat Hasil Belajar" : "Isi Hasil Belajar"}</Button>}{!steps.check_out && !confirmationDone && <p className="mt-3 text-xs font-semibold text-slate-500">Hasil belajar dapat diisi setelah waktu selesai dicatat. Gunakan tombol Ruang Belajar di atas saat pembelajaran berakhir.</p>}{confirmationDone && <p className="mt-3 rounded-xl bg-white p-3 text-xs font-bold text-emerald-700">{item.status === "completed" ? "Sesi sudah final." : "Semua langkah Tutor sudah selesai. Menunggu keputusan murid."}</p>}</section>;
 }
 
-function Info({ icon: Icon, text }: { icon: typeof Clock3; text: string }) {
-  return <div className="flex min-w-0 items-start gap-2 rounded-xl bg-white/70 px-3 py-2.5"><Icon size={15} className="mt-0.5 shrink-0 text-indigo-500" /><span className="min-w-0 break-words leading-5">{text || "-"}</span></div>;
+function Info({ icon: Icon, text, className = "" }: { icon: typeof CalendarDays; text: string; className?: string }) {
+  return <div className={`flex min-w-0 items-start gap-2 rounded-xl bg-white/70 px-3 py-2.5 ${className}`}><Icon size={15} className="mt-0.5 shrink-0 text-indigo-500" /><span className="min-w-0 break-words leading-5">{text || "-"}</span></div>;
 }

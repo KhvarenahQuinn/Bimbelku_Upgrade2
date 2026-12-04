@@ -46,6 +46,17 @@ const STATUS_LABELS: Record<string, string> = {
   unknown: "Belum diketahui",
   none: "Tidak ada",
   awaiting_destination: "Menunggu tujuan dana",
+  admin_review_required: "Diperiksa admin",
+  "admin review required": "Diperiksa admin",
+  awaiting_student_approval: "Menunggu murid",
+  "awaiting student approval": "Menunggu murid",
+  absence_review: "Kehadiran diperiksa",
+  "absence review": "Kehadiran diperiksa",
+  disputed: "Keberatan diperiksa",
+  emergency_refund_pending: "Refund darurat",
+  "emergency refund pending": "Refund darurat",
+  partially_refunded: "Sebagian direfund",
+  "partially refunded": "Sebagian direfund",
 };
 
 const DISPUTE_STATUS_LABELS: Record<string, string> = {
@@ -166,7 +177,8 @@ function humanizeFallback(key: string): string {
 function lookupLabel(map: Record<string, string>, value?: string | null, fallback = "-"): string {
   const key = normalizeEnumKey(value);
   if (!key) return fallback;
-  return map[key] || humanizeFallback(key);
+  const snakeKey = key.replace(/\s+/g, "_");
+  return map[key] || map[snakeKey] || humanizeFallback(key);
 }
 
 export function formatStatusLabel(status?: string | null, fallback = "-"): string {
