@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\SendTeacherOfferEmailJob;
 use App\Models\Booking;
 use App\Models\BookingRequest;
 use App\Models\LearningPackage;
@@ -19,6 +20,8 @@ use App\Support\TeacherReplacementState;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class TeacherMatchingService
 {
@@ -302,6 +305,8 @@ class TeacherMatchingService
                     'offered_at' => now(),
                     'expires_at' => $expiresAt,
                     'reminder_sent_at' => null,
+                    'email_claimed_at' => null,
+                    'email_sent_at' => null,
                     'responded_at' => null,
                     'rejection_reason' => null,
                 ]
@@ -372,6 +377,25 @@ class TeacherMatchingService
                     'is_read' => false,
                 ]
             );
+
+            // Best-effort queued email notification for matching waves (sibling
+            // preferred-teacher offers in PackageCheckoutService::dispatchSubject
+            // are intentionally deferred). Never let a queue error abort matching.
+            if (config('services.tutor_offer_email.enabled', false)) {
+                try {
+                    SendTeacherOfferEmailJob::dispatch(
+                        $offer->id,
+                        $offer->offered_at?->timestamp,
+                        $offer->expires_at?->timestamp,
+                    )->afterCommit();
+                } catch (Throwable $exception) {
+                    Log::warning('teacher_offer_email.dispatch_failed', [
+                        'offer_id' => $offer->id,
+                        'booking_request_id' => $bookingRequest->id,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            }
         });
 
         return $offers->first();

@@ -43,4 +43,8 @@ return [
 
     'xendit' => config('xendit'),
 
+    'tutor_offer_email' => [
+        'enabled' => filter_var(env('TUTOR_OFFER_EMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+    ],
+
 ];
