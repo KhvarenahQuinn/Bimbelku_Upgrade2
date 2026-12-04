@@ -11,15 +11,43 @@ export default function VerifyEmail() {
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const state = location.state as { email?: string; resendAfterSeconds?: number; redirect?: string | null } | null;
+  const state = location.state as { email?: string; resendAfterSeconds?: number; redirect?: string | null; orderCode?: string } | null;
   const requestedRedirect = params.get('redirect') || state?.redirect || null;
   const safeRedirect = requestedRedirect?.startsWith('/') && !requestedRedirect.startsWith('//')
     ? requestedRedirect
     : null;
-  const loginHref = safeRedirect
-    ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
-    : '/login';
+  const pendingOrderCode = (() => {
+    const fromQuery = params.get('order_code')?.trim();
+    if (fromQuery) return fromQuery;
+    const fromState = typeof state?.orderCode === 'string' ? state.orderCode.trim() : '';
+    if (fromState) return fromState;
+    const redirectMatch = safeRedirect?.match(/^\/pesanan\/([^/?#]+)/);
+    if (redirectMatch?.[1]) {
+      try {
+        return decodeURIComponent(redirectMatch[1]);
+      } catch {
+        return redirectMatch[1];
+      }
+    }
+    try {
+      return (
+        sessionStorage.getItem('pending_guest_order_code')?.trim() ||
+        localStorage.getItem('pending_guest_order_code')?.trim() ||
+        ''
+      );
+    } catch {
+      return '';
+    }
+  })();
   const initialEmail = params.get('email') || state?.email || '';
+  const buildLoginHref = (targetRedirect: string | null) => {
+    const query = new URLSearchParams();
+    if (targetRedirect) query.set('redirect', targetRedirect);
+    if (initialEmail) query.set('email', initialEmail);
+    const qs = query.toString();
+    return qs ? `/login?${qs}` : '/login';
+  };
+  const loginHref = buildLoginHref(safeRedirect || (pendingOrderCode ? `/pesanan/${encodeURIComponent(pendingOrderCode)}` : null));
   const verifyReason = params.get('reason') || null;
   const [email] = useState(initialEmail);
   const [code, setCode] = useState('');
@@ -42,9 +70,30 @@ export default function VerifyEmail() {
     setLoading(true);
     try {
       const axios = (await import('axios')).default;
-      const response = await axios.post(`${API_BASE_URL}/email/verification/verify`, { email, code });
+      const response = await axios.post(`${API_BASE_URL}/email/verification/verify`, {
+        email,
+        code,
+        ...(pendingOrderCode ? { order_code: pendingOrderCode } : {}),
+      });
+      const claimedCode = typeof response.data?.claimed_guest_order?.code === 'string'
+        ? response.data.claimed_guest_order.code
+        : null;
+      if (claimedCode) {
+        try {
+          sessionStorage.removeItem('pending_guest_order_code');
+          localStorage.removeItem('pending_guest_order_code');
+        } catch {
+          // Abaikan kegagalan pembersihan storage.
+        }
+      }
+      const nextRedirect = claimedCode
+        ? `/pesanan/${encodeURIComponent(claimedCode)}`
+        : (safeRedirect || (pendingOrderCode ? `/pesanan/${encodeURIComponent(pendingOrderCode)}` : null));
       notify.success(response.data.message);
-      navigate(loginHref, { replace: true });
+      navigate(buildLoginHref(nextRedirect), {
+        replace: true,
+        state: email ? { email } : undefined,
+      });
     } catch (error) {
       notify.error(getApiError(error, 'Kode OTP tidak dapat diverifikasi.'));
     } finally {
@@ -83,6 +132,11 @@ export default function VerifyEmail() {
         {verifyReason === 'email_changed' && (
           <p role={'status'} className={'mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900'}>
             Email akun ini baru diubah oleh admin dan semua sesi lama sudah dihentikan. Verifikasi email baru dengan kode OTP di bawah; login Google tidak melewati langkah ini.
+          </p>
+        )}
+        {pendingOrderCode && (
+          <p role={'status'} className={'mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-950'}>
+            Setelah verifikasi email berhasil, draf pesanan <code className="rounded bg-white/80 px-1 py-0.5 font-mono font-bold">{pendingOrderCode}</code> akan otomatis terhubung ke akun Anda.
           </p>
         )}
         <form onSubmit={verify} className={'mt-6 space-y-4'}>

@@ -1259,7 +1259,17 @@ export default function PackageBuilder() {
       });
       notify.success(response.data.message);
       if (isGuest) {
-        navigate("/pesanan/" + response.data.code, { replace: true, state: { email: guestEmail.trim().toLowerCase() } });
+        const normalizedGuestEmail = guestEmail.trim().toLowerCase();
+        try {
+          sessionStorage.setItem("pending_guest_order_code", String(response.data.code));
+          localStorage.setItem("pending_guest_order_code", String(response.data.code));
+        } catch {
+          // Penyimpanan lokal tidak boleh menghambat perpindahan ke ringkasan draf.
+        }
+        navigate("/pesanan/" + encodeURIComponent(String(response.data.code)), {
+          replace: true,
+          state: { email: normalizedGuestEmail },
+        });
         return;
       }
       try {

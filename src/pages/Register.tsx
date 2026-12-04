@@ -90,20 +90,56 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const guestEmail = typeof (location.state as { email?: unknown } | null)?.email === "string"
-    ? String((location.state as { email?: string }).email)
-    : "";
+  const locationState = location.state as { email?: unknown; orderCode?: unknown } | null;
+  const guestEmail = (
+    searchParams.get("email") ||
+    (typeof locationState?.email === "string" ? locationState.email : "")
+  ).trim();
   const requestedRedirect = searchParams.get("redirect");
   const safeRedirect = requestedRedirect?.startsWith("/") && !requestedRedirect.startsWith("//")
     ? requestedRedirect
     : null;
-  const loginHref = safeRedirect
-    ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
-    : "/login";
+  const pendingOrderCode = (() => {
+    const fromQuery = searchParams.get("order_code")?.trim();
+    if (fromQuery) return fromQuery;
+    const fromState = typeof locationState?.orderCode === "string" ? locationState.orderCode.trim() : "";
+    if (fromState) return fromState;
+    const redirectMatch = safeRedirect?.match(/^\/pesanan\/([^/?#]+)/);
+    if (redirectMatch?.[1]) {
+      try {
+        return decodeURIComponent(redirectMatch[1]);
+      } catch {
+        return redirectMatch[1];
+      }
+    }
+    try {
+      return sessionStorage.getItem("pending_guest_order_code")?.trim() || "";
+    } catch {
+      return "";
+    }
+  })();
+  const effectiveRedirect = safeRedirect || (pendingOrderCode ? `/pesanan/${encodeURIComponent(pendingOrderCode)}` : null);
+  const loginHref = (() => {
+    const params = new URLSearchParams();
+    if (effectiveRedirect) params.set("redirect", effectiveRedirect);
+    if (pendingOrderCode) params.set("order_code", pendingOrderCode);
+    if (guestEmail) params.set("email", guestEmail);
+    const query = params.toString();
+    return query ? `/login?${query}` : "/login";
+  })();
   const { settings } = useWebsiteContent();
   const turnstileEnabled = isTurnstileEnabled();
 
-  const [form, setForm] = useState(() => ({ ...initialForm, email: searchParams.get("email") || guestEmail }));
+  const [form, setForm] = useState(() => ({ ...initialForm, email: guestEmail }));
+
+  useEffect(() => {
+    if (!pendingOrderCode) return;
+    try {
+      sessionStorage.setItem("pending_guest_order_code", pendingOrderCode);
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia.
+    }
+  }, [pendingOrderCode]);
   const [levels, setLevels] = useState<string[]>([]);
   const [files, setFiles] = useState<Partial<Record<FileKey, File>>>({});
   const [terms, setTerms] = useState(false);
@@ -382,13 +418,15 @@ export default function Register({ role = "student" }: { role?: Role }) {
       if (response.data.requires_email_verification) {
         const email = String(response.data.email || form.email);
         const verifyParams = new URLSearchParams({ email });
-        if (safeRedirect) verifyParams.set("redirect", safeRedirect);
+        if (effectiveRedirect) verifyParams.set("redirect", effectiveRedirect);
+        if (pendingOrderCode) verifyParams.set("order_code", pendingOrderCode);
         navigate('/verify-email?' + verifyParams.toString(), {
           replace: true,
           state: {
             email,
             resendAfterSeconds: Number(response.data.resend_after_seconds || 0),
-            redirect: safeRedirect,
+            redirect: effectiveRedirect,
+            orderCode: pendingOrderCode || undefined,
           },
         });
         return;
@@ -483,6 +521,19 @@ export default function Register({ role = "student" }: { role?: Role }) {
 <div className="flex items-start justify-between gap-4">
         <div><p className="text-xs font-black uppercase tracking-[.2em] text-orange-600">Buat akun</p><h1 className="mt-2 text-3xl font-black text-slate-900">{role === "teacher" ? "Daftar jadi tutor" : "Mulai bersama BimbelKu"}</h1><p className="mt-2 text-sm text-slate-500">Sudah punya akun? <Link to={loginHref} state={guestEmail ? { email: guestEmail } : undefined} className="font-bold text-indigo-600">Masuk di sini</Link></p></div>
       </div>
+
+        {role === "student" && pendingOrderCode && (
+          <div
+            role="status"
+            data-testid="register-guest-draft-banner"
+            className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 text-sm leading-6 text-amber-950"
+          >
+            <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <p>
+              Draf pesanan <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-xs font-extrabold text-amber-950">{pendingOrderCode}</code> akan otomatis terhubung ke akun Anda setelah verifikasi email selesai.
+            </p>
+          </div>
+        )}
 
         <ol className="mt-6 grid grid-cols-3 gap-2" aria-label={`Langkah pendaftaran, langkah ${step} dari ${totalSteps}`}>
           {stepLabels.map((label, index) => {

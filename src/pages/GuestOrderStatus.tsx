@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, Copy, Loader2, LockKeyhole, MailCheck, ReceiptText } from "lucide-react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import { notify } from "@/lib/notify";
@@ -31,7 +31,12 @@ export default function GuestOrderStatus() {
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const guestEmail = ((location.state as { email?: string } | null)?.email || "").trim().toLowerCase();
+  const [searchParams] = useSearchParams();
+  const guestEmail = (
+    ((location.state as { email?: string } | null)?.email) ||
+    searchParams.get("email") ||
+    ""
+  ).trim().toLowerCase();
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState(false);
@@ -39,13 +44,32 @@ export default function GuestOrderStatus() {
   const [now, setNow] = useState(() => Date.now());
   const token = localStorage.getItem("token");
   const returnTo = `/pesanan/${encodeURIComponent(code)}`;
+  const authHandoffParams = useMemo(() => {
+    const params = new URLSearchParams({ redirect: returnTo });
+    if (code) params.set("order_code", code);
+    if (guestEmail) params.set("email", guestEmail);
+    return params.toString();
+  }, [code, guestEmail, returnTo]);
+  const loginHref = `/login?${authHandoffParams}`;
+  const registerHref = `/register?${authHandoffParams}`;
+
+  const persistPendingCode = () => {
+    if (!code) return;
+    try {
+      sessionStorage.setItem("pending_guest_order_code", code);
+      localStorage.setItem("pending_guest_order_code", code);
+    } catch {
+      // Penyimpanan lokal opsional; query URL tetap membawa order_code.
+    }
+  };
 
   useEffect(() => {
-    if (code) localStorage.setItem("pending_guest_order_code", code);
+    persistPendingCode();
     void http.get<Status>(`/guest/packages/${encodeURIComponent(code)}`)
       .then(({ data }) => setStatus(data))
       .catch((requestError) => setError(getApiError(requestError, "Pesanan tidak ditemukan atau sudah tidak tersedia.")))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
 
   useEffect(() => {
@@ -65,7 +89,12 @@ export default function GuestOrderStatus() {
     try {
       const { data } = await http.post(`/guest/packages/${encodeURIComponent(code)}/claim`);
       const order = data.order;
-      localStorage.removeItem("pending_guest_order_code");
+      try {
+        sessionStorage.removeItem("pending_guest_order_code");
+        localStorage.removeItem("pending_guest_order_code");
+      } catch {
+        // Abaikan kegagalan pembersihan storage.
+      }
       notify.success(data.message || "Pesanan terhubung ke akun.");
       navigate("/payment", {
         replace: true,
@@ -94,7 +123,8 @@ export default function GuestOrderStatus() {
   };
 
   useEffect(() => {
-    if (token && status?.status === "pending" && remaining > 0 && !claiming && !error) void continueOrder();
+    const canAutoContinue = (status?.status === "pending" && remaining > 0) || status?.status === "claimed";
+    if (token && canAutoContinue && !claiming && !error) void continueOrder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.status, token]);
 
@@ -123,7 +153,7 @@ export default function GuestOrderStatus() {
             ["3", "Bayar & matching", "Tagihan dibuat, lalu tutor dicari."],
           ].map(([number, title, text], index) => <div key={number} className={`rounded-2xl border p-4 ${index === 0 ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-stone-50"}`}><span className="grid h-7 w-7 place-items-center rounded-full bg-[#14213D] text-xs font-black text-white">{number}</span><p className="mt-3 text-sm font-black text-slate-900">{title}</p><p className="mt-1 text-xs leading-5 text-slate-500">{text}</p></div>)}</div>
         </div>
-        <aside className="h-fit rounded-3xl bg-orange-50 p-6"><LockKeyhole className="text-orange-700" /><h2 className="mt-3 text-xl font-black text-orange-950">Email pemesan: {status.email_hint}</h2><p className="mt-2 text-sm leading-6 text-orange-900">Sistem hanya menghubungkan pesanan ke akun murid aktif dengan email terverifikasi yang sama.</p>{error && <p role="alert" className="mt-4 rounded-xl bg-rose-100 p-3 text-xs font-bold leading-5 text-rose-800">{error}</p>}{token ? <button type="button" disabled={claiming} onClick={() => void continueOrder()} className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-4 text-sm font-black text-white disabled:opacity-60">{claiming ? <Loader2 className="animate-spin" size={17} /> : <ArrowRight size={17} />}{claiming ? "Menghubungkan…" : "Lanjutkan pembayaran"}</button> : <div className="mt-5 grid gap-2"><Link to={`/login?redirect=${encodeURIComponent(returnTo)}`} state={guestEmail ? { email: guestEmail } : undefined} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-4 text-sm font-black text-white"><MailCheck size={17} />Masuk dengan email ini</Link><Link to={`/register?redirect=${encodeURIComponent(returnTo)}`} state={guestEmail ? { email: guestEmail } : undefined} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-orange-200 bg-white px-4 text-sm font-black text-orange-900">Belum punya akun? Daftar</Link></div>}<p className="mt-5 flex gap-2 border-t border-orange-200 pt-4 text-xs leading-5 text-orange-800"><ReceiptText className="mt-0.5 shrink-0" size={15} />Harga diperiksa kembali sebelum tagihan dibuat. Jika berubah, sistem tidak akan menagih diam-diam.</p></aside>
+        <aside className="h-fit rounded-3xl bg-orange-50 p-6"><LockKeyhole className="text-orange-700" /><h2 className="mt-3 text-xl font-black text-orange-950">Email pemesan: {status.email_hint}</h2><p className="mt-2 text-sm leading-6 text-orange-900">{status.status === "claimed" ? "Draf pesanan sudah terhubung ke akun Anda. Masuk untuk melanjutkan pembayaran." : "Sistem hanya menghubungkan pesanan ke akun murid aktif dengan email terverifikasi yang sama."}</p>{error && <p role="alert" className="mt-4 rounded-xl bg-rose-100 p-3 text-xs font-bold leading-5 text-rose-800">{error}</p>}{token ? <button type="button" disabled={claiming} onClick={() => void continueOrder()} className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-4 text-sm font-black text-white disabled:opacity-60">{claiming ? <Loader2 className="animate-spin" size={17} /> : <ArrowRight size={17} />}{claiming ? "Menghubungkan…" : "Lanjutkan pembayaran"}</button> : <div className="mt-5 grid gap-2"><Link to={loginHref} onClick={persistPendingCode} state={guestEmail ? { email: guestEmail, orderCode: code } : { orderCode: code }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-4 text-sm font-black text-white"><MailCheck size={17} />Masuk dengan email ini</Link>{status.status !== "claimed" && <Link to={registerHref} onClick={persistPendingCode} state={guestEmail ? { email: guestEmail, orderCode: code } : { orderCode: code }} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-orange-200 bg-white px-4 text-sm font-black text-orange-900">Belum punya akun? Daftar</Link>}</div>}<p className="mt-5 flex gap-2 border-t border-orange-200 pt-4 text-xs leading-5 text-orange-800"><ReceiptText className="mt-0.5 shrink-0" size={15} />Harga diperiksa kembali sebelum tagihan dibuat. Jika berubah, sistem tidak akan menagih diam-diam.</p></aside>
       </div>
     </section>}
   </main><Footer /></div>;

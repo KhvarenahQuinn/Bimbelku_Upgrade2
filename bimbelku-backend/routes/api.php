@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\HourlyRateController;
 use App\Http\Controllers\Api\LearningCatalogController;
 use App\Http\Controllers\Api\LearningProgramController;
 use App\Http\Controllers\Api\LearningSessionController;
+use App\Http\Controllers\Api\MapsLinkResolverController;
 use App\Http\Controllers\Api\NoteController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OrderController;
@@ -103,6 +104,7 @@ Route::get('/settings/teacher-cover', [AdminSettingController::class, 'getTeache
 Route::get('/package-plans', [StudentPackageController::class, 'plans'])->middleware('throttle:public-read');
 Route::get('/learning-time-slots', [StudentPackageController::class, 'timeSlots'])->middleware('throttle:public-read');
 Route::get('/public/schedule-recommendations', ScheduleRecommendationController::class)->middleware('throttle:public-schedule-recommendations');
+Route::post('/public/resolve-maps-link', MapsLinkResolverController::class)->middleware('throttle:public-resolve-maps-link');
 Route::get('/package-booking-rules', [StudentPackageController::class, 'bookingRules'])->middleware('throttle:public-read');
 Route::get('/private-participant-pricing', [PrivateParticipantPricingController::class, 'show'])->middleware('throttle:public-read');
 Route::post('/guest/packages/quote', [StudentPackageController::class, 'previewPromotion'])->middleware('throttle:guest-package-quote');

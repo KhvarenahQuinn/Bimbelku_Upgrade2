@@ -1,6 +1,7 @@
 import {
   CheckCircle2,
   Crosshair,
+  Link2,
   Loader2,
   LocateFixed,
   MapPin,
@@ -21,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import http, { getApiError } from "@/lib/http";
 import {
   buildGoogleMapsUrl,
   coordinatesEqual,
@@ -121,6 +123,9 @@ export default function MapLocationPicker({
 
   const [locating, setLocating] = useState(false);
   const [geoFeedback, setGeoFeedback] = useState<{ kind: "error" | "status"; message: string } | null>(null);
+  const [mapsLinkInput, setMapsLinkInput] = useState("");
+  const [resolvingMapsLink, setResolvingMapsLink] = useState(false);
+  const [mapsLinkFeedback, setMapsLinkFeedback] = useState<{ kind: "error" | "status"; message: string } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -349,6 +354,75 @@ export default function MapLocationPicker({
   const hasDraft = draftCoords !== null;
   const isUnconfirmed = hasDraft && !coordinatesEqual(draftCoords, confirmedCoords);
   const isConfirmed = hasDraft && !isUnconfirmed;
+
+  const handleResolveMapsLink = async () => {
+    const trimmed = mapsLinkInput.trim();
+    if (!trimmed || resolvingMapsLink) return;
+    setResolvingMapsLink(true);
+    setMapsLinkFeedback(null);
+    setGeoFeedback(null);
+
+    try {
+      const { data } = await http.post<{
+        latitude: number | null;
+        longitude: number | null;
+        resolved_url: string;
+        place_query: string | null;
+      }>("/public/resolve-maps-link", { url: trimmed });
+
+      const lat = parseCoordinate(data.latitude, "lat");
+      const lng = parseCoordinate(data.longitude, "lng");
+
+      if (lat !== null && lng !== null) {
+        commitCoordinates(lat, lng, {
+          centerMap: true,
+          zoomTo: Math.max(zoom, DEFAULT_SELECTED_ZOOM),
+        });
+        setMapsLinkFeedback({
+          kind: "status",
+          message: "Titik lokasi berhasil diambil dari tautan Google Maps. Periksa posisi pin lalu klik Konfirmasi Titik Lokasi.",
+        });
+        return;
+      }
+
+      if (data.place_query) {
+        setSearchQuery(data.place_query);
+        const { results } = await searchNominatim(data.place_query);
+        if (results.length > 0) {
+          const top = results[0];
+          commitCoordinates(top.lat, top.lng, {
+            centerMap: true,
+            zoomTo: Math.max(zoom, DEFAULT_SELECTED_ZOOM),
+            suggestedAddress: top.displayName,
+            suggestedCity: top.city,
+          });
+          setDropdownOpen(false);
+          setMapsLinkFeedback({
+            kind: "status",
+            message: `Koordinat ditemukan dari nama tempat "${data.place_query}". Periksa pin lalu klik Konfirmasi Titik Lokasi.`,
+          });
+        } else {
+          setMapsLinkFeedback({
+            kind: "error",
+            message: `Nama tempat "${data.place_query}" tidak ditemukan di peta. Coba cari alamat manual atau klik langsung di peta.`,
+          });
+        }
+        return;
+      }
+
+      setMapsLinkFeedback({
+        kind: "error",
+        message: "Koordinat tidak ditemukan dari tautan Google Maps tersebut.",
+      });
+    } catch (requestError) {
+      setMapsLinkFeedback({
+        kind: "error",
+        message: getApiError(requestError, "Tautan Google Maps tidak dapat diproses."),
+      });
+    } finally {
+      setResolvingMapsLink(false);
+    }
+  };
 
   const handleConfirmLocation = async () => {
     if (!draftCoords || isConfirming) return;
@@ -734,6 +808,58 @@ export default function MapLocationPicker({
           <span>{locating ? "Mendeteksi…" : "Gunakan lokasi saat ini"}</span>
         </button>
       </div>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <Link2
+            size={15}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="url"
+            value={mapsLinkInput}
+            onChange={(event) => {
+              setMapsLinkInput(event.target.value);
+              if (mapsLinkFeedback) setMapsLinkFeedback(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void handleResolveMapsLink();
+              }
+            }}
+            placeholder="Tempel link Google Maps (opsional), mis. https://maps.app.goo.gl/…"
+            aria-label="Tempel link Google Maps (opsional)"
+            data-testid={`${testIdPrefix}-maps-link-input`}
+            className={`h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-xs font-medium text-slate-800 outline-none transition focus:bg-white focus:ring-4 sm:text-sm ${palette.ring}`}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleResolveMapsLink()}
+          disabled={resolvingMapsLink || !mapsLinkInput.trim()}
+          data-testid={`${testIdPrefix}-maps-link-btn`}
+          className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-black transition focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm ${palette.applyBtn}`}
+        >
+          {resolvingMapsLink ? <Loader2 size={15} className="animate-spin" /> : <MapPin size={15} />}
+          <span>{resolvingMapsLink ? "Mengambil…" : "Ambil Titik"}</span>
+        </button>
+      </div>
+
+      {mapsLinkFeedback && (
+        <p
+          role={mapsLinkFeedback.kind === "error" ? "alert" : "status"}
+          data-testid={mapsLinkFeedback.kind === "error" ? `${testIdPrefix}-maps-link-error` : `${testIdPrefix}-maps-link-status`}
+          className={`rounded-xl border px-3 py-2 text-xs font-semibold leading-5 ${
+            mapsLinkFeedback.kind === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          {mapsLinkFeedback.message}
+        </p>
+      )}
 
       {geoFeedback && (
         <p

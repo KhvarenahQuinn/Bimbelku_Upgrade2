@@ -9,10 +9,14 @@ use App\Models\LearningPackage;
 use App\Models\PackagePlan;
 use App\Models\PaymentSetting;
 use App\Models\User;
+use App\Services\OneTimeCodeService;
 use Carbon\Carbon;
 use Database\Seeders\CurriculumCatalogSeeder;
 use Database\Seeders\StageFiveExperienceSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -299,5 +303,100 @@ class GuestPackageOrderFlowTest extends TestCase
         $this->postJson('/api/guest/packages/'.$draft->code.'/claim')
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Draf pesanan sudah tidak aktif.');
+    }
+
+    public function test_guest_draft_is_auto_claimed_when_newly_registered_student_verifies_email(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-19 09:00:00', 'Asia/Jakarta'));
+        Mail::fake();
+        $this->seed(CurriculumCatalogSeeder::class);
+        $this->seed(StageFiveExperienceSeeder::class);
+        PaymentSetting::query()->updateOrCreate(['singleton_key' => 1], [
+            'merchant_name' => 'BimbelKu Official',
+            'bank_name' => 'Bank Pengujian',
+            'account_number' => '1234567890',
+            'account_name' => 'BimbelKu',
+        ]);
+
+        $plan = PackagePlan::query()->where('slug', 'coba-belajar')->firstOrFail();
+        $subject = CurriculumSubject::query()->where('normalized_name', 'matematika')->firstOrFail();
+        $chapter = CurriculumChapter::query()
+            ->where('curriculum_subject_id', $subject->id)
+            ->where('education_level', 'SMP')
+            ->where('grade', 'Kelas 7')
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        $draft = $this->postJson('/api/guest/packages', [
+            'name' => 'Murid Daftar Baru',
+            'email' => 'Murid.Daftar@gmail.com',
+            'phone' => '081234567892',
+            'package_plan_id' => $plan->id,
+            'education_level' => 'SMP',
+            'grade' => 'Kelas 7',
+            'learning_mode' => 'online',
+            'duration_hours' => 1,
+            'participant_count' => 1,
+            'subjects' => [[
+                'curriculum_subject_id' => $subject->id,
+                'curriculum_chapter_ids' => [$chapter->id],
+                'learning_goal' => 'Persiapan ujian semester.',
+                'weekdays' => [1],
+                'schedules' => ['2026-09-21 15:00:00'],
+            ]],
+        ])->assertCreated();
+
+        $code = (string) $draft->json('code');
+
+        $this->postJson('/api/register', [
+            'name' => 'Murid Daftar Baru',
+            'email' => 'murid.daftar@gmail.com',
+            'phone' => '081234567892',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => 'student',
+            'date_of_birth' => now()->subYears(19)->toDateString(),
+            'terms_accepted' => true,
+            'privacy_accepted' => true,
+        ])->assertCreated()
+            ->assertJsonPath('requires_email_verification', true);
+
+        $student = User::query()->where('email', 'murid.daftar@gmail.com')->firstOrFail();
+        DB::table('verification_codes')
+            ->where('user_id', $student->id)
+            ->where('purpose', OneTimeCodeService::EMAIL_VERIFICATION)
+            ->update(['code_hash' => Hash::make('654321')]);
+
+        $verifyResponse = $this->postJson('/api/email/verification/verify', [
+            'email' => 'murid.daftar@gmail.com',
+            'code' => '654321',
+            'order_code' => $code,
+        ])->assertOk()
+            ->assertJsonPath('claimed_guest_order.code', $code);
+
+        $learningPackageId = $verifyResponse->json('claimed_guest_order.learning_package_id');
+        $this->assertNotNull($learningPackageId);
+
+        $this->assertDatabaseHas('guest_package_orders', [
+            'code' => $code,
+            'status' => 'claimed',
+            'student_id' => $student->id,
+            'learning_package_id' => $learningPackageId,
+        ]);
+
+        $this->assertDatabaseHas('learning_packages', [
+            'id' => $learningPackageId,
+            'student_id' => $student->id,
+        ]);
+
+        Sanctum::actingAs($student->fresh());
+        $this->getJson('/api/student/packages')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $learningPackageId);
+
+        // Idempotent claim endpoint still returns the claimed package snapshot cleanly.
+        $this->postJson("/api/guest/packages/{$code}/claim")
+            ->assertOk()
+            ->assertJsonPath('data.id', $learningPackageId);
     }
 }

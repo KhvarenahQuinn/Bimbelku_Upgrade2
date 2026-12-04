@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CurriculumSubject;
 use App\Models\GuestPackageOrder;
 use App\Models\PackagePlan;
+use App\Services\GuestPackageLinkService;
 use App\Services\HourlyRateService;
 use App\Services\LearningProgramSelection;
 use App\Services\PackageCheckoutService;
@@ -13,7 +14,6 @@ use App\Services\PrivateParticipantPricing;
 use App\Support\EducationCatalog;
 use App\Support\LearningFocus;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -188,59 +188,12 @@ class GuestPackageOrderController extends Controller
         ]);
     }
 
-    public function claim(Request $request, string $code, StudentPackageController $packages, HourlyRateService $rates, PackageCheckoutService $checkout, PrivateParticipantPricing $pricing)
+    public function claim(Request $request, string $code, GuestPackageLinkService $guestLinks)
     {
         $student = $request->user();
-        abort_unless($student?->role === 'student' && $student->status === 'active', 403, 'Gunakan akun murid aktif.');
-        abort_unless($student->email_verified_at, 403, 'Verifikasi email akun sebelum menghubungkan pesanan.');
+        abort_unless($student instanceof \App\Models\User, 403, 'Gunakan akun murid aktif.');
 
-        return DB::transaction(function () use ($request, $code, $packages, $rates, $checkout, $pricing, $student) {
-            $guest = GuestPackageOrder::query()->where('code', $code)->lockForUpdate()->firstOrFail();
-            abort_unless(hash_equals($guest->email, mb_strtolower((string) $student->email)), 403, 'Email akun tidak sama dengan email pesanan.');
-            if ($guest->status === 'claimed' && $guest->student_id === $student->id && $guest->result_snapshot) {
-                return response()->json($guest->result_snapshot);
-            }
-            abort_unless($guest->status === 'pending' && $guest->expires_at->isFuture(), 422, 'Draf pesanan sudah tidak aktif.');
-            $payload = $guest->payload;
-            if ($payload['learning_mode'] === 'offline') {
-                abort_unless($payload['location_consent'] ?? false, 422, 'Persetujuan lokasi diperlukan.');
-                $student->update([
-                    'address' => $payload['address'],
-                    'maps_link' => $payload['maps_link'] ?? null,
-                    'latitude' => $payload['latitude'],
-                    'longitude' => $payload['longitude'],
-                    'location_consent_at' => now(),
-                ]);
-            }
-            $quoteRequest = Request::create('/api/guest/packages/quote', 'POST', [
-                'package_plan_id' => $payload['package_plan_id'],
-                'education_level' => $payload['education_level'],
-                'learning_mode' => $payload['learning_mode'],
-                'duration_hours' => $payload['duration_hours'],
-                'participant_count' => $payload['participant_count'] ?? 1,
-                'subjects' => collect($payload['subjects'])->map(fn ($item) => [
-                    'curriculum_subject_id' => $item['curriculum_subject_id'],
-                    'session_count' => count($item['schedules']),
-                ])->all(),
-            ]);
-            $currentAmount = (int) ($packages->previewPromotion($quoteRequest, $rates, $checkout, $pricing)->getData(true)['total_amount'] ?? 0);
-            abort_unless($currentAmount === (int) $guest->quoted_total_amount, 409, 'Harga berubah sejak draf dibuat. Hubungi admin atau buat draf baru sebelum pembayaran.');
-
-            $request->merge($payload);
-            $request->request->remove('promotion_code');
-            $request->request->remove('promotion_claim_id');
-            $request->request->remove('renewal_of_id');
-            $result = $packages->store($request, $rates, $checkout, $pricing)->getData(true);
-            $guest->update([
-                'status' => 'claimed',
-                'student_id' => $student->id,
-                'learning_package_id' => $result['data']['id'] ?? null,
-                'result_snapshot' => $result,
-                'claimed_at' => now(),
-            ]);
-
-            return response()->json($result);
-        }, 3);
+        return response()->json($guestLinks->claimForStudent($student, $code));
     }
 
     private function maskedEmail(string $email): string

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\GuestPackageLinkService;
 use App\Services\OneTimeCodeService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -35,11 +36,12 @@ class EmailVerificationController extends Controller
         ]);
     }
 
-    public function verify(Request $request, OneTimeCodeService $codes)
+    public function verify(Request $request, OneTimeCodeService $codes, GuestPackageLinkService $guestLinks)
     {
         $data = $request->validate([
             'email' => ['required', 'email'],
             'code' => ['required', 'digits:6'],
+            'order_code' => ['nullable', 'string', 'max:64'],
         ]);
         $email = mb_strtolower(trim((string) $data['email']));
         $user = User::query()->where('email', $email)->first();
@@ -60,11 +62,28 @@ class EmailVerificationController extends Controller
 
         $user->forceFill(['email_verified_at' => now()])->save();
 
+        $claimedGuestOrder = null;
+        if ($user->role === 'student' && $user->status === 'active') {
+            try {
+                $claimedGuestOrder = $guestLinks->autoClaimForVerifiedStudent(
+                    $user,
+                    is_string($data['order_code'] ?? null) ? $data['order_code'] : null,
+                );
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
+
+        $message = $user->role === 'teacher'
+            ? 'Email berhasil diverifikasi. Admin akan menghubungi WhatsApp Anda untuk seleksi dan tes sebelum akun tutor diaktifkan.'
+            : ($claimedGuestOrder
+                ? 'Email berhasil diverifikasi dan draf pesanan Anda otomatis terhubung ke akun. Silakan masuk untuk melanjutkan pembayaran.'
+                : 'Email berhasil diverifikasi. Silakan masuk ke akun Anda.');
+
         return response()->json([
-            'message' => $user->role === 'teacher'
-                ? 'Email berhasil diverifikasi. Admin akan menghubungi WhatsApp Anda untuk seleksi dan tes sebelum akun tutor diaktifkan.'
-                : 'Email berhasil diverifikasi. Silakan masuk ke akun Anda.',
+            'message' => $message,
             'role' => $user->role,
+            'claimed_guest_order' => $claimedGuestOrder,
         ]);
     }
 
