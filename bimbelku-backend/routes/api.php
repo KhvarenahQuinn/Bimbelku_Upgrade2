@@ -102,6 +102,7 @@ Route::get('/socials', [AdminController::class, 'getSocials'])->middleware('thro
 Route::get('/settings/teacher-cover', [AdminSettingController::class, 'getTeacherCover'])->middleware('throttle:public-read');
 Route::get('/package-plans', [StudentPackageController::class, 'plans'])->middleware('throttle:public-read');
 Route::get('/learning-time-slots', [StudentPackageController::class, 'timeSlots'])->middleware('throttle:public-read');
+Route::get('/public/schedule-recommendations', ScheduleRecommendationController::class)->middleware('throttle:public-schedule-recommendations');
 Route::get('/package-booking-rules', [StudentPackageController::class, 'bookingRules'])->middleware('throttle:public-read');
 Route::get('/private-participant-pricing', [PrivateParticipantPricingController::class, 'show'])->middleware('throttle:public-read');
 Route::post('/guest/packages/quote', [StudentPackageController::class, 'previewPromotion'])->middleware('throttle:guest-package-quote');
@@ -179,6 +180,8 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::post('/student/cheap-class-enrollments/{cheapClassEnrollment}/cancel', [CheapClassController::class, 'cancel'])
             ->middleware('throttle:student-cheap-class-cancel');
         Route::post('/student/tutor-availability', [TutorAvailabilityController::class, 'check'])
+            ->middleware('throttle:student-tutor-availability');
+        Route::get('/student/schedule-recommendations', ScheduleRecommendationController::class)
             ->middleware('throttle:student-tutor-availability');
         Route::post('/student/schedule-recommendations', ScheduleRecommendationController::class)
             ->middleware('throttle:student-tutor-availability');

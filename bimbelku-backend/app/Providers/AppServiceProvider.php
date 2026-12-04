@@ -119,6 +119,7 @@ class AppServiceProvider extends ServiceProvider
         // Public reads are intentionally generous but finite to absorb scraping and
         // accidental polling without blocking a normal landing-page visit.
         $registerIsolatedLimiter('public-read', 120, 'Permintaan publik terlalu sering. Tunggu :seconds detik lalu coba lagi.');
+        $registerIsolatedLimiter('public-schedule-recommendations', 30, 'Permintaan rekomendasi jadwal terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         $registerIsolatedLimiter('public-media', 300, 'Media dimuat terlalu sering. Tunggu :seconds detik lalu coba lagi.');
         // Webhook pembayaran tidak membawa token pengguna, jadi batasnya per IP
         // dan sengaja longgar: Xendit dapat mengirim retry beruntun.
