@@ -36,10 +36,30 @@ class AuthController extends Controller
     // --- FITUR REGISTER ---
     public function register(Request $request, OneTimeCodeService $codes, UploadSecurityService $uploads)
     {
+        $roleInput = trim((string) $request->input('role'));
+        $rawEducationLevel = $request->filled('student_education_level')
+            ? trim((string) $request->input('student_education_level'))
+            : ($request->filled('education_level')
+                ? trim((string) $request->input('education_level'))
+                : null);
+        if ($rawEducationLevel !== null && mb_strtolower($rawEducationLevel) === 'mahasiswa') {
+            $rawEducationLevel = 'Umum';
+        }
+        $rawGrade = $request->filled('grade') ? trim((string) $request->input('grade')) : null;
+        if (
+            $rawGrade !== null
+            && in_array($rawEducationLevel, ['SD', 'SMP', 'SMA'], true)
+            && preg_match('/^\d{1,2}$/', $rawGrade) === 1
+        ) {
+            $rawGrade = 'Kelas '.$rawGrade;
+        }
+
         $request->merge([
             'name' => trim((string) $request->input('name')),
             'email' => mb_strtolower(trim((string) $request->input('email'))),
             'phone' => trim((string) $request->input('phone')),
+            'student_education_level' => $roleInput === 'student' ? $rawEducationLevel : null,
+            'grade' => $roleInput === 'student' ? $rawGrade : null,
             'expertise' => $request->filled('expertise')
                 ? trim((string) $request->input('expertise'))
                 : null,
@@ -66,6 +86,9 @@ class AuthController extends Controller
             'guardian_consent' => 'nullable',
             'address' => 'nullable|string|max:1500',
             'maps_link' => 'nullable|string|url:http,https|max:500',
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'location_consent' => ['nullable', 'boolean'],
             'cv_file' => 'nullable|file|mimes:pdf|max:5120',
             'expertise' => 'required_if:role,teacher|nullable|string|max:120',
             'public_degree' => 'required_if:role,teacher|nullable|string|max:120',
@@ -96,6 +119,13 @@ class AuthController extends Controller
             ], 422);
         }
 
+        if ($request->role === 'student' && $request->filled('grade') && ! $request->filled('student_education_level')) {
+            return response()->json([
+                'message' => 'Jenjang pendidikan wajib dipilih jika kelas atau tingkat diisi.',
+                'errors' => ['student_education_level' => ['Jenjang pendidikan wajib dipilih jika kelas atau tingkat diisi.']],
+            ], 422);
+        }
+
         if ($request->role === 'student'
             && $request->filled('student_education_level')
             && $request->filled('grade')
@@ -106,6 +136,17 @@ class AuthController extends Controller
             return response()->json([
                 'message' => 'Kelas atau tingkat tidak sesuai dengan jenjang pendidikan.',
                 'errors' => ['grade' => ['Kelas atau tingkat tidak sesuai dengan jenjang pendidikan.']],
+            ], 422);
+        }
+
+        $hasStudentCoords = $request->role === 'student'
+            && $request->filled('latitude')
+            && $request->filled('longitude');
+
+        if ($hasStudentCoords && $request->has('location_consent') && ! $request->boolean('location_consent')) {
+            return response()->json([
+                'message' => 'Persetujuan lokasi diperlukan untuk menyimpan titik koordinat.',
+                'errors' => ['location_consent' => ['Persetujuan lokasi diperlukan untuk menyimpan titik koordinat.']],
             ], 422);
         }
 
@@ -179,8 +220,19 @@ class AuthController extends Controller
                 $status,
                 $storedFiles,
                 $catalogSubject,
-                $isMinorStudent
+                $isMinorStudent,
+                $hasStudentCoords
             ) {
+                $latitude = $hasStudentCoords ? round((float) $request->input('latitude'), 7) : null;
+                $longitude = $hasStudentCoords ? round((float) $request->input('longitude'), 7) : null;
+                $mapsLink = $request->role === 'student'
+                    ? ($request->filled('maps_link')
+                        ? $request->maps_link
+                        : ($hasStudentCoords
+                            ? sprintf('https://www.google.com/maps?q=%s,%s', $latitude, $longitude)
+                            : null))
+                    : null;
+
                 $user = User::create([
                     'name' => $request->name,
                     'email' => mb_strtolower($request->email),
@@ -191,11 +243,11 @@ class AuthController extends Controller
                     'password_updated_at' => now(),
                     'role' => $request->role,
                     'status' => $status,
-                    'school_name' => $request->school_name ?? null,
+                    'school_name' => $request->role === 'student' ? ($request->school_name ?? null) : null,
                     'student_education_level' => $request->role === 'student'
                         ? $request->student_education_level
                         : null,
-                    'grade' => $request->grade ?? null,
+                    'grade' => $request->role === 'student' ? ($request->grade ?? null) : null,
                     'date_of_birth' => $request->role === 'student'
                         ? $request->date_of_birth
                         : null,
@@ -209,8 +261,11 @@ class AuthController extends Controller
                         ? $request->guardian_relationship
                         : null,
                     'guardian_consent_at' => $isMinorStudent ? now() : null,
-                    'address' => $request->address ?? null,
-                    'maps_link' => $request->maps_link ?? null,
+                    'address' => $request->role === 'student' ? ($request->address ?? null) : null,
+                    'maps_link' => $mapsLink,
+                    'latitude' => $latitude,
+                    'longitude' => $longitude,
+                    'location_consent_at' => $hasStudentCoords ? now() : null,
                     'terms_accepted_at' => now(),
                     'privacy_accepted_at' => now(),
                     'policy_version' => config('app.policy_version'),

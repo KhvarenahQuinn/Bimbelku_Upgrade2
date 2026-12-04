@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\Api\StudentPackageController;
 use App\Models\GuestPackageOrder;
 use App\Models\User;
+use App\Support\EducationCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -83,15 +84,40 @@ class GuestPackageLinkService
             abort_unless($guest->status === 'pending' && $guest->expires_at->isFuture(), 422, 'Draf pesanan sudah tidak aktif.');
 
             $payload = is_array($guest->payload) ? $guest->payload : [];
+            $lockedStudent = User::query()->lockForUpdate()->findOrFail($student->id);
+            $profileBackfill = [];
+
             if (($payload['learning_mode'] ?? null) === 'offline') {
                 abort_unless($payload['location_consent'] ?? false, 422, 'Persetujuan lokasi diperlukan.');
-                $student->update([
-                    'address' => $payload['address'],
-                    'maps_link' => $payload['maps_link'] ?? null,
-                    'latitude' => $payload['latitude'],
-                    'longitude' => $payload['longitude'],
-                    'location_consent_at' => now(),
-                ]);
+                if (
+                    $lockedStudent->latitude === null
+                    && $lockedStudent->longitude === null
+                    && blank($lockedStudent->address)
+                    && filled($payload['address'] ?? null)
+                    && isset($payload['latitude'], $payload['longitude'])
+                ) {
+                    $profileBackfill['address'] = $payload['address'];
+                    $profileBackfill['maps_link'] = $payload['maps_link'] ?? null;
+                    $profileBackfill['latitude'] = $payload['latitude'];
+                    $profileBackfill['longitude'] = $payload['longitude'];
+                    $profileBackfill['location_consent_at'] = now();
+                }
+            }
+
+            if (
+                blank($lockedStudent->student_education_level)
+                && blank($lockedStudent->grade)
+                && filled($payload['education_level'] ?? null)
+                && filled($payload['grade'] ?? null)
+                && EducationCatalog::supports((string) $payload['education_level'], (string) $payload['grade'])
+            ) {
+                $profileBackfill['student_education_level'] = (string) $payload['education_level'];
+                $profileBackfill['grade'] = (string) $payload['grade'];
+            }
+
+            if (! empty($profileBackfill)) {
+                $lockedStudent->update($profileBackfill);
+                $student->refresh();
             }
 
             $quoteRequest = Request::create('/api/guest/packages/quote', 'POST', [

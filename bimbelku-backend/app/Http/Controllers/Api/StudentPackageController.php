@@ -295,6 +295,11 @@ class StudentPackageController extends Controller
             'education_level' => ['required', Rule::in(EducationCatalog::LEVELS)],
             'grade' => ['required', 'string', 'max:50'],
             'learning_mode' => ['required', Rule::in(['online', 'offline'])],
+            'address' => ['nullable', 'string', 'max:1500'],
+            'maps_link' => ['nullable', 'string', 'url:http,https', 'max:500'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'location_consent' => ['nullable', 'boolean'],
             'duration_hours' => ['nullable', 'integer', Rule::in([1, 2])],
             'participant_count' => ['nullable', 'integer', 'between:1,'.$maximumParticipants],
             'purchaser_participates' => ['nullable', 'boolean'],
@@ -354,9 +359,26 @@ class StudentPackageController extends Controller
         $participantNames = $participantNames->all();
         abort_if(! empty($validated['renewal_of_id']) && $participantCount > 1, 422, 'Perpanjangan multi-peserta belum tersedia; buat pesanan baru agar semua peserta dapat diperiksa.');
         $durationHours = (int) ($validated['duration_hours'] ?? 1);
+        $hasPayloadCoords = ($validated['latitude'] ?? null) !== null && ($validated['longitude'] ?? null) !== null;
+        $orderAddress = $validated['learning_mode'] === 'offline'
+            ? (filled($validated['address'] ?? null) ? trim((string) $validated['address']) : $student->address)
+            : null;
+        $orderLatitude = $validated['learning_mode'] === 'offline'
+            ? ($hasPayloadCoords ? round((float) $validated['latitude'], 7) : $student->latitude)
+            : null;
+        $orderLongitude = $validated['learning_mode'] === 'offline'
+            ? ($hasPayloadCoords ? round((float) $validated['longitude'], 7) : $student->longitude)
+            : null;
+        $orderMapsLink = $validated['learning_mode'] === 'offline'
+            ? (filled($validated['maps_link'] ?? null)
+                ? $validated['maps_link']
+                : ($hasPayloadCoords
+                    ? sprintf('https://www.google.com/maps?q=%s,%s', $orderLatitude, $orderLongitude)
+                    : $student->maps_link))
+            : null;
         if ($validated['learning_mode'] === 'offline') {
             abort_if(
-                blank($student->address) || $student->latitude === null || $student->longitude === null,
+                blank($orderAddress) || $orderLatitude === null || $orderLongitude === null,
                 422,
                 'Alamat dan titik lokasi profil wajib dilengkapi untuk paket offline.'
             );
@@ -562,9 +584,37 @@ class StudentPackageController extends Controller
             $purchaserParticipates,
             $participantNames,
             $participantDetails,
-            $earningsAllocation
+            $earningsAllocation,
+            $orderAddress,
+            $orderMapsLink,
+            $orderLatitude,
+            $orderLongitude
         ) {
-            User::query()->lockForUpdate()->findOrFail($student->id);
+            $lockedStudent = User::query()->lockForUpdate()->findOrFail($student->id);
+            $profileBackfill = [];
+            if (blank($lockedStudent->student_education_level) && blank($lockedStudent->grade)) {
+                $profileBackfill['student_education_level'] = $validated['education_level'];
+                $profileBackfill['grade'] = $validated['grade'];
+            }
+            if (
+                $validated['learning_mode'] === 'offline'
+                && $lockedStudent->latitude === null
+                && $lockedStudent->longitude === null
+                && blank($lockedStudent->address)
+                && filled($orderAddress)
+                && $orderLatitude !== null
+                && $orderLongitude !== null
+            ) {
+                $profileBackfill['address'] = $orderAddress;
+                $profileBackfill['maps_link'] = $orderMapsLink;
+                $profileBackfill['latitude'] = $orderLatitude;
+                $profileBackfill['longitude'] = $orderLongitude;
+                $profileBackfill['location_consent_at'] = now();
+            }
+            if (! empty($profileBackfill)) {
+                $lockedStudent->update($profileBackfill);
+                $student->refresh();
+            }
             if ($renewalOf) {
                 $lockedRenewalSource = LearningPackage::query()->lockForUpdate()->findOrFail($renewalOf->id);
                 abort_if(
@@ -602,8 +652,8 @@ class StudentPackageController extends Controller
                 'grade' => $validated['grade'],
                 'learning_mode' => $validated['learning_mode'],
                 'duration_hours' => $durationHours,
-                'address' => $validated['learning_mode'] === 'offline' ? $student->address : null,
-                'maps_link' => $validated['learning_mode'] === 'offline' ? $student->maps_link : null,
+                'address' => $validated['learning_mode'] === 'offline' ? $orderAddress : null,
+                'maps_link' => $validated['learning_mode'] === 'offline' ? $orderMapsLink : null,
                 'status' => 'awaiting_payment',
                 'total_sessions' => $plan->session_count,
                 'subtotal_amount' => $subtotal,
@@ -677,8 +727,8 @@ class StudentPackageController extends Controller
                     'duration_hours' => $durationHours,
                     'address' => $package->address,
                     'maps_link' => $package->maps_link,
-                    'latitude' => $validated['learning_mode'] === 'offline' ? $student->latitude : null,
-                    'longitude' => $validated['learning_mode'] === 'offline' ? $student->longitude : null,
+                    'latitude' => $validated['learning_mode'] === 'offline' ? $orderLatitude : null,
+                    'longitude' => $validated['learning_mode'] === 'offline' ? $orderLongitude : null,
                     'status' => 'awaiting_payment',
                     'search_radius_km' => $validated['learning_mode'] === 'offline' ? 3 : null,
                     'search_started_at' => null,
@@ -1215,6 +1265,11 @@ class StudentPackageController extends Controller
             'package_plan_id' => ['required', 'integer', 'exists:package_plans,id'],
             'education_level' => ['required', Rule::in(EducationCatalog::LEVELS)],
             'learning_mode' => ['required', Rule::in(['online', 'offline'])],
+            'address' => ['nullable', 'string', 'max:1500'],
+            'maps_link' => ['nullable', 'string', 'url:http,https', 'max:500'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'location_consent' => ['nullable', 'boolean'],
             'duration_hours' => ['nullable', 'integer', Rule::in([1, 2])],
             'participant_count' => ['nullable', 'integer', 'between:1,'.$maximumParticipants],
             'subjects' => ['required', 'array', 'min:1'],

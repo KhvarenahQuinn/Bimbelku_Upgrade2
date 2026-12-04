@@ -47,6 +47,8 @@ import {
 import LearningFocusPicker, { type LearningFocusMode } from "@/components/LearningFocusPicker";
 import { maxWeekdaysForSessions, normalizePackageWeekdays, normalizeWeekdays } from "@/lib/packageWeekdays";
 import { getPackageBuilderTutorialKey } from "@/lib/tutorialStorage";
+import { normalizeEducationSelection, savePendingGuestOrderDraft } from "@/lib/guestOrderDraft";
+import { updateStoredSessionUser, type StoredSessionUser } from "@/lib/session";
 
 type Plan = {
   id: number;
@@ -135,6 +137,8 @@ type Quote = {
 type ErrorType = "network" | "unauthorized" | "forbidden" | "not_found" | "generic" | null;
 type StudentProfile = {
   id?: number;
+  student_education_level?: string | null;
+  grade?: string | null;
   address?: string | null;
   maps_link?: string | null;
   latitude?: number | string | null;
@@ -531,6 +535,18 @@ export default function PackageBuilder() {
       if (profileResult.status === "fulfilled") {
         const profile = profileResult.value.data;
         setStudentProfile(profile);
+        if (!renewalId && !requestedLearningProgramId && !requestedEducationLevel) {
+          const normalizedEdu = normalizeEducationSelection(
+            profile?.student_education_level,
+            profile?.grade,
+          );
+          if (normalizedEdu.student_education_level) {
+            setLevel((current) => current || normalizedEdu.student_education_level);
+            if (normalizedEdu.grade) {
+              setGrade((current) => current || normalizedEdu.grade);
+            }
+          }
+        }
         const savedLat = parseCoordinate(profile?.latitude, "lat");
         const savedLng = parseCoordinate(profile?.longitude, "lng");
         if (savedLat !== null && savedLng !== null) {
@@ -846,8 +862,18 @@ export default function PackageBuilder() {
     if (learningPath === next) return;
     setLearningPath(next);
     setLearningProgram(null);
-    setLevel("");
-    setGrade("");
+    const profileEdu = !isGuest
+      ? normalizeEducationSelection(studentProfile?.student_education_level, studentProfile?.grade)
+      : { student_education_level: "", grade: "" };
+    const profileSupportsPath = Boolean(
+      profileEdu.student_education_level
+      && (next === "subject"
+        || learningPrograms.some((program) =>
+          programSupports(program, profileEdu.student_education_level, profileEdu.grade || undefined),
+        )),
+    );
+    setLevel(profileSupportsPath ? profileEdu.student_education_level : "");
+    setGrade(profileSupportsPath ? profileEdu.grade : "");
     setSubjects([createSubject(plan?.session_count || 0)]);
 
     setQuote(null);
@@ -1234,17 +1260,32 @@ export default function PackageBuilder() {
       return;
     }
     setSubmitting(true);
-    const { default: http, getApiError } = await import("@/lib/http");
+    const { default: http, getApiError, getCached } = await import("@/lib/http");
     try {
+      const studentOfflineCoords = !isGuest && mode === "offline"
+        ? (confirmedOfflineCoords
+          || (studentOrderLocation.latitude !== null && studentOrderLocation.longitude !== null
+            ? { latitude: studentOrderLocation.latitude, longitude: studentOrderLocation.longitude }
+            : null))
+        : null;
+      const studentOfflineAddress = !isGuest && mode === "offline"
+        ? (studentOrderLocation.address.trim() || studentProfile?.address?.trim() || "")
+        : "";
+      const studentOfflineMapsLink = !isGuest && mode === "offline"
+        ? (studentOrderLocation.maps_link
+          || (studentOfflineCoords
+            ? buildGoogleMapsUrl(studentOfflineCoords.latitude, studentOfflineCoords.longitude)
+            : studentProfile?.maps_link || undefined))
+        : undefined;
       const response = await http.post(isGuest ? "/guest/packages" : "/student/packages", {
         name: isGuest ? guestName.trim() : undefined,
         email: isGuest ? guestEmail.trim().toLowerCase() : undefined,
         phone: isGuest ? guestPhone.trim() : undefined,
-        address: isGuest && mode === "offline" ? guestLocation.address.trim() : undefined,
-        maps_link: isGuest && mode === "offline" ? guestLocation.maps_link : undefined,
-        latitude: isGuest && mode === "offline" ? guestLocation.latitude : undefined,
-        longitude: isGuest && mode === "offline" ? guestLocation.longitude : undefined,
-        location_consent: isGuest && mode === "offline" ? guestLocation.location_consent : undefined,
+        address: mode === "offline" ? (isGuest ? guestLocation.address.trim() : (studentOfflineAddress || undefined)) : undefined,
+        maps_link: mode === "offline" ? (isGuest ? guestLocation.maps_link : studentOfflineMapsLink) : undefined,
+        latitude: mode === "offline" ? (isGuest ? guestLocation.latitude : studentOfflineCoords?.latitude) : undefined,
+        longitude: mode === "offline" ? (isGuest ? guestLocation.longitude : studentOfflineCoords?.longitude) : undefined,
+        location_consent: mode === "offline" ? (isGuest ? guestLocation.location_consent : Boolean(studentOfflineCoords)) : undefined,
         package_plan_id: planId,
         learning_program_id: learningProgram?.id,
         education_level: level,
@@ -1274,13 +1315,28 @@ export default function PackageBuilder() {
       notify.success(response.data.message);
       if (isGuest) {
         const normalizedGuestEmail = guestEmail.trim().toLowerCase();
+        const orderCode = String(response.data.code);
         try {
-          sessionStorage.setItem("pending_guest_order_code", String(response.data.code));
-          localStorage.setItem("pending_guest_order_code", String(response.data.code));
+          sessionStorage.setItem("pending_guest_order_code", orderCode);
+          localStorage.setItem("pending_guest_order_code", orderCode);
+          savePendingGuestOrderDraft({
+            order_code: orderCode,
+            name: guestName.trim(),
+            phone: guestPhone.trim(),
+            email: normalizedGuestEmail,
+            education_level: level,
+            grade,
+            mode,
+            latitude: mode === "offline" ? guestLocation.latitude : null,
+            longitude: mode === "offline" ? guestLocation.longitude : null,
+            address: mode === "offline" ? guestLocation.address.trim() : "",
+            maps_link: mode === "offline" ? guestLocation.maps_link : undefined,
+            location_consent: mode === "offline" ? guestLocation.location_consent : false,
+          });
         } catch {
           // Penyimpanan lokal tidak boleh menghambat perpindahan ke ringkasan draf.
         }
-        navigate("/pesanan/" + encodeURIComponent(String(response.data.code)), {
+        navigate("/pesanan/" + encodeURIComponent(orderCode), {
           replace: true,
           state: { email: normalizedGuestEmail },
         });
@@ -1290,6 +1346,12 @@ export default function PackageBuilder() {
         if (draftStorageKey) localStorage.removeItem(draftStorageKey);
       } catch {
         // Draf kedaluwarsa tidak menghambat perpindahan ke pembayaran.
+      }
+      try {
+        const freshProfile = await getCached<StoredSessionUser>("/user", { force: true });
+        if (freshProfile.data) updateStoredSessionUser(freshProfile.data);
+      } catch {
+        // Refresh profil opsional; navigasi pembayaran tetap dilanjutkan.
       }
       const order = response.data.order;
       navigate("/payment", {

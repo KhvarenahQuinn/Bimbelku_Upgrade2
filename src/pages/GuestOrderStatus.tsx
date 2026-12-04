@@ -5,7 +5,9 @@ import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import { notify } from "@/lib/notify";
 import { formatWibDateTime } from "@/lib/date";
-import http, { getApiError } from "@/lib/http";
+import http, { getApiError, getCached } from "@/lib/http";
+import { clearPendingGuestOrderDraft } from "@/lib/guestOrderDraft";
+import { updateStoredSessionUser, type StoredSessionUser } from "@/lib/session";
 
 type Status = {
   code: string;
@@ -47,9 +49,8 @@ export default function GuestOrderStatus() {
   const authHandoffParams = useMemo(() => {
     const params = new URLSearchParams({ redirect: returnTo });
     if (code) params.set("order_code", code);
-    if (guestEmail) params.set("email", guestEmail);
     return params.toString();
-  }, [code, guestEmail, returnTo]);
+  }, [code, returnTo]);
   const loginHref = `/login?${authHandoffParams}`;
   const registerHref = `/register?${authHandoffParams}`;
 
@@ -92,8 +93,15 @@ export default function GuestOrderStatus() {
       try {
         sessionStorage.removeItem("pending_guest_order_code");
         localStorage.removeItem("pending_guest_order_code");
+        clearPendingGuestOrderDraft();
       } catch {
         // Abaikan kegagalan pembersihan storage.
+      }
+      try {
+        const freshProfile = await getCached<StoredSessionUser>("/user", { force: true });
+        if (freshProfile.data) updateStoredSessionUser(freshProfile.data);
+      } catch {
+        // Refresh profil opsional; navigasi pembayaran tetap dilanjutkan.
       }
       notify.success(data.message || "Pesanan terhubung ke akun.");
       navigate("/payment", {

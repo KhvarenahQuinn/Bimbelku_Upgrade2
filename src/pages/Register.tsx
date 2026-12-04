@@ -2,6 +2,7 @@ import { notify } from "@/lib/notify";
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -37,8 +38,15 @@ import { useWebsiteContent } from "@/components/WebsiteContentProvider";
 import { whatsappHref } from "@/lib/websiteContent";
 import GoogleAuthButton from "@/components/GoogleAuthButton";
 import AuthExperience from "@/components/AuthExperience";
+import MapLocationPicker from "@/components/MapLocationPicker";
 import TurnstileWidget, { type TurnstileStatus } from "@/components/TurnstileWidget";
 import { isTurnstileEnabled } from "@/lib/turnstile";
+import {
+  clearPendingGuestOrderDraft,
+  normalizeEducationSelection,
+  readPendingGuestOrderDraft,
+} from "@/lib/guestOrderDraft";
+import { buildGoogleMapsUrl } from "@/lib/osmMap";
 
 
 const CameraCapture = lazy(() => import("@/components/CameraCapture"));
@@ -99,7 +107,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const safeRedirect = requestedRedirect?.startsWith("/") && !requestedRedirect.startsWith("//")
     ? requestedRedirect
     : null;
-  const pendingOrderCode = (() => {
+  const explicitOrderCode = (() => {
     const fromQuery = searchParams.get("order_code")?.trim();
     if (fromQuery) return fromQuery;
     const fromState = typeof locationState?.orderCode === "string" ? locationState.orderCode.trim() : "";
@@ -118,19 +126,77 @@ export default function Register({ role = "student" }: { role?: Role }) {
       return "";
     }
   })();
+  const initialGuestDraftRef = useRef(
+    role === "student" ? readPendingGuestOrderDraft(explicitOrderCode) : null,
+  );
+  const initialGuestDraft = initialGuestDraftRef.current;
+  const pendingOrderCode = explicitOrderCode || initialGuestDraft?.order_code || "";
   const effectiveRedirect = safeRedirect || (pendingOrderCode ? `/pesanan/${encodeURIComponent(pendingOrderCode)}` : null);
   const loginHref = (() => {
     const params = new URLSearchParams();
     if (effectiveRedirect) params.set("redirect", effectiveRedirect);
     if (pendingOrderCode) params.set("order_code", pendingOrderCode);
-    if (guestEmail) params.set("email", guestEmail);
     const query = params.toString();
     return query ? `/login?${query}` : "/login";
   })();
   const { settings } = useWebsiteContent();
   const turnstileEnabled = isTurnstileEnabled();
 
-  const [form, setForm] = useState(() => ({ ...initialForm, email: guestEmail }));
+  const initialDraftCoords =
+    role === "student"
+    && initialGuestDraft?.mode === "offline"
+    && initialGuestDraft.latitude !== null
+    && initialGuestDraft.longitude !== null
+      ? { latitude: initialGuestDraft.latitude, longitude: initialGuestDraft.longitude }
+      : null;
+
+  const [form, setForm] = useState(() => {
+    if (role !== "student" || !initialGuestDraft) {
+      return { ...initialForm, email: guestEmail };
+    }
+    const normalizedEdu = normalizeEducationSelection(
+      initialGuestDraft.education_level,
+      initialGuestDraft.grade,
+    );
+    return {
+      ...initialForm,
+      name: initialGuestDraft.name ? sanitizePersonName(initialGuestDraft.name) : "",
+      email: guestEmail || initialGuestDraft.email || "",
+      phone: initialGuestDraft.phone ? sanitizePhoneInput(initialGuestDraft.phone) : "",
+      student_education_level: normalizedEdu.student_education_level,
+      grade: normalizedEdu.grade,
+      address: initialGuestDraft.address || "",
+      maps_link:
+        initialGuestDraft.maps_link
+        || (initialDraftCoords
+          ? buildGoogleMapsUrl(initialDraftCoords.latitude, initialDraftCoords.longitude)
+          : ""),
+    };
+  });
+  const [draftMapCoords, setDraftMapCoords] = useState<{ latitude: number; longitude: number } | null>(
+    () => initialDraftCoords,
+  );
+  const [confirmedMapCoords, setConfirmedMapCoords] = useState<{ latitude: number; longitude: number } | null>(
+    () => initialDraftCoords,
+  );
+  const hasUnconfirmedMapPin = Boolean(
+    role === "student"
+    && draftMapCoords !== null
+    && (
+      confirmedMapCoords === null
+      || Math.abs(confirmedMapCoords.latitude - draftMapCoords.latitude) >= 1e-6
+      || Math.abs(confirmedMapCoords.longitude - draftMapCoords.longitude) >= 1e-6
+    ),
+  );
+  const isMapLocationConfirmed = Boolean(
+    role === "student" && confirmedMapCoords !== null && !hasUnconfirmedMapPin,
+  );
+  const draftEmailDiverged = Boolean(
+    role === "student"
+    && initialGuestDraft?.email
+    && form.email.trim()
+    && form.email.trim().toLowerCase() !== initialGuestDraft.email.trim().toLowerCase(),
+  );
 
   useEffect(() => {
     if (!pendingOrderCode) return;
@@ -257,6 +323,9 @@ export default function Register({ role = "student" }: { role?: Role }) {
   const confirmationErrors = () => {
     const nextErrors: Record<string, string> = {};
     if (role === "student" && !isValidHttpUrl(form.maps_link)) nextErrors.maps_link = "Tautan Google Maps harus diawali http:// atau https://.";
+    if (role === "student" && hasUnconfirmedMapPin) {
+      nextErrors.location = 'Klik "Konfirmasi Titik Lokasi" pada peta terlebih dahulu sebelum membuat akun.';
+    }
     if (role === "teacher") {
       if (!files.identity_document) nextErrors.identity_document = "Kartu identitas wajib dilengkapi.";
       if (!files.live_selfie) nextErrors.live_selfie = "Foto wajah langsung wajib dilengkapi.";
@@ -335,6 +404,11 @@ export default function Register({ role = "student" }: { role?: Role }) {
     payload.append("privacy_accepted", privacy ? "1" : "0");
     if (isMinorStudent) payload.append("guardian_consent", guardianConsent ? "1" : "0");
     Object.entries(form).forEach(([key, value]) => payload.append(key, value));
+    if (role === "student" && isMapLocationConfirmed && confirmedMapCoords) {
+      payload.append("latitude", String(confirmedMapCoords.latitude));
+      payload.append("longitude", String(confirmedMapCoords.longitude));
+      payload.append("location_consent", "1");
+    }
     if (role === "teacher") {
       payload.append("public_profile_consent", publicProfileConsent ? "1" : "0");
       levels.forEach((level, index) => payload.append(`levels[${index}]`, level));
@@ -346,6 +420,9 @@ export default function Register({ role = "student" }: { role?: Role }) {
     try {
       const response = await http.post("/register", payload);
       notify.success(response.data.message);
+      if (role === "student") {
+        clearPendingGuestOrderDraft();
+      }
       if (role === "teacher") {
         const methodLabel = (value?: string | null) => value === "online"
           ? "Online"
@@ -561,7 +638,7 @@ export default function Register({ role = "student" }: { role?: Role }) {
           {step === 1 && <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField label="Nama lengkap" icon={User} id="register-name"><Input id="register-name" name="name" autoComplete="name" required aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "register-name-error" : undefined} className="h-12 rounded-xl" value={form.name} onChange={(event) => setValue("name", sanitizePersonName(event.target.value))} /><FieldError id="register-name-error" message={errors.name} /></FormField>
-              <FormField label="Email aktif" icon={Mail} id="register-email"><Input id="register-email" name="email" autoComplete="email" required type="email" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "register-email-error" : undefined} className="h-12 rounded-xl" value={form.email} onChange={(event) => setValue("email", event.target.value)} /><FieldError id="register-email-error" message={errors.email} /></FormField>
+              <FormField label="Email aktif" icon={Mail} id="register-email"><Input id="register-email" name="email" autoComplete="email" required type="email" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "register-email-error" : undefined} className="h-12 rounded-xl" value={form.email} onChange={(event) => setValue("email", event.target.value)} /><FieldError id="register-email-error" message={errors.email} />{draftEmailDiverged && <p role="status" className="mt-1.5 text-xs font-semibold text-amber-800">Email berbeda dengan draf pesanan ({initialGuestDraft?.email}). Gunakan email yang sama agar draf otomatis terhubung.</p>}</FormField>
             </div>
             <FormField label="Nomor WhatsApp/telepon aktif" icon={User} id="register-phone"><Input id="register-phone" name="phone" required inputMode="tel" autoComplete="tel" maxLength={16} aria-invalid={Boolean(errors.phone)} aria-describedby={errors.phone ? "register-phone-error" : undefined} className="h-12 rounded-xl" value={form.phone} onChange={(event) => setValue("phone", sanitizePhoneInput(event.target.value))} placeholder="Contoh: 0812 3456 7890" /><FieldError id="register-phone-error" message={errors.phone} /></FormField>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -589,7 +666,89 @@ export default function Register({ role = "student" }: { role?: Role }) {
           </div>}
 
           {step === 3 && <div className="space-y-5">
-            {role === "student" ? <div className="space-y-4 rounded-2xl border border-orange-100 bg-orange-50/40 p-4 sm:p-5"><div><p className="font-black text-slate-900">Lokasi belajar</p><p className="mt-1 text-xs leading-5 text-slate-500">Boleh dilewati sekarang dan dilengkapi saat memesan kelas tatap muka.</p></div><FormField label="Alamat rumah" icon={MapPin} id="register-address"><Textarea id="register-address" className="min-h-20 rounded-xl bg-white" value={form.address} onChange={(event) => setValue("address", event.target.value)} placeholder="Opsional saat daftar" /></FormField><Input id="register-maps-link" type="url" aria-label="Tautan Google Maps" aria-invalid={Boolean(errors.maps_link)} aria-describedby={errors.maps_link ? "register-maps-link-error" : undefined} className="h-12 rounded-xl bg-white" value={form.maps_link} onChange={(event) => setValue("maps_link", event.target.value)} placeholder="Tautan Google Maps, opsional" /><FieldError id="register-maps-link-error" message={errors.maps_link} /></div> : <div className="space-y-5 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5"><div className="rounded-xl border border-indigo-100 bg-white p-4 text-sm leading-6 text-indigo-900"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0" size={20} /><div><p className="font-black">Dokumen diperiksa oleh admin.</p><p className="mt-1 text-indigo-800">Setelah data tersimpan, Anda dapat membuka konfirmasi seleksi dan tes melalui WhatsApp di tab baru.</p></div></div></div><div className="grid gap-3 sm:grid-cols-2"><div id="register-identity-document" tabIndex={-1} className="outline-none"><FileInput required label="Kartu identitas" icon={FileCheck2} file={files.identity_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("identity_document", file)} /><FieldError id="register-identity-document-error" message={errors.identity_document} /></div><div id="register-live-selfie" tabIndex={-1} className="outline-none"><Suspense fallback={<div className="h-24 rounded-xl bg-white" aria-hidden="true" />}><CameraCapture required file={files.live_selfie} onCapture={(file) => setFile("live_selfie", file)} /></Suspense><FieldError id="register-live-selfie-error" message={errors.live_selfie} /></div><div id="register-qualification-document" tabIndex={-1} className="outline-none"><FileInput required label="Ijazah/kualifikasi" icon={GraduationCap} file={files.qualification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("qualification_document", file)} /><FieldError id="register-qualification-document-error" message={errors.qualification_document} /></div><FileInput label="Sertifikat pendukung" icon={FileBadge} file={files.certification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("certification_document", file)} /></div></div>}
+            {role === "student" ? (
+              <div id="register-location" tabIndex={-1} className="space-y-4 rounded-2xl border border-orange-100 bg-orange-50/40 p-4 outline-none sm:p-5">
+                <div>
+                  <p className="font-black text-slate-900">Lokasi belajar</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Opsional saat mendaftar. Jika Anda menandai lokasi di peta, klik &ldquo;Konfirmasi Titik Lokasi&rdquo; agar koordinat langsung tersimpan ke profil.</p>
+                </div>
+                <FormField label="Alamat rumah" icon={MapPin} id="register-address">
+                  <Textarea id="register-address" className="min-h-20 rounded-xl bg-white" value={form.address} onChange={(event) => setValue("address", event.target.value)} placeholder="Opsional saat daftar" />
+                </FormField>
+                {hasUnconfirmedMapPin && (
+                  <div
+                    role="alert"
+                    data-testid="register-map-unconfirmed-warning"
+                    className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-100/90 px-3.5 py-2.5 text-xs font-bold leading-5 text-amber-950"
+                  >
+                    <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>Pin peta sudah diubah, tetapi belum dikunci. Klik &ldquo;Konfirmasi Titik Lokasi&rdquo; pada peta sebelum membuat akun.</span>
+                  </div>
+                )}
+                <MapLocationPicker
+                  latitude={draftMapCoords?.latitude ?? confirmedMapCoords?.latitude ?? null}
+                  longitude={draftMapCoords?.longitude ?? confirmedMapCoords?.longitude ?? null}
+                  accent="amber"
+                  testIdPrefix="register-map"
+                  helperText="Opsional: klik pada peta atau cari alamat, lalu klik Konfirmasi Titik Lokasi agar lokasi tersimpan di profil."
+                  onChange={({ latitude, longitude, mapsLink }) => {
+                    setDraftMapCoords({ latitude, longitude });
+                    setValue("maps_link", mapsLink);
+                    setErrors((current) => ({ ...current, location: "" }));
+                  }}
+                  onConfirm={({ latitude, longitude }) => {
+                    const nextCoords = { latitude, longitude };
+                    setDraftMapCoords(nextCoords);
+                    setConfirmedMapCoords(nextCoords);
+                    setValue("maps_link", buildGoogleMapsUrl(latitude, longitude));
+                    setErrors((current) => ({ ...current, location: "" }));
+                  }}
+                  onApplySuggestedAddress={(suggestedAddress) => setValue("address", suggestedAddress)}
+                />
+                {isMapLocationConfirmed && confirmedMapCoords && (
+                  <p
+                    role="status"
+                    data-testid="register-map-confirmed-status"
+                    className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
+                  >
+                    <CheckCircle2 size={15} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                    <span>Titik lokasi terkunci ({confirmedMapCoords.latitude.toFixed(5)}, {confirmedMapCoords.longitude.toFixed(5)}) dan akan disimpan ke profil.</span>
+                  </p>
+                )}
+                <FieldError id="register-location-error" message={errors.location} />
+                <Input id="register-maps-link" type="url" aria-label="Tautan Google Maps" aria-invalid={Boolean(errors.maps_link)} aria-describedby={errors.maps_link ? "register-maps-link-error" : undefined} className="h-12 rounded-xl bg-white" value={form.maps_link} onChange={(event) => setValue("maps_link", event.target.value)} placeholder="Tautan Google Maps, opsional" />
+                <FieldError id="register-maps-link-error" message={errors.maps_link} />
+              </div>
+            ) : (
+              <div className="space-y-5 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5">
+                <div className="rounded-xl border border-indigo-100 bg-white p-4 text-sm leading-6 text-indigo-900">
+                  <div className="flex gap-3">
+                    <ShieldCheck className="mt-0.5 shrink-0" size={20} />
+                    <div>
+                      <p className="font-black">Dokumen diperiksa oleh admin.</p>
+                      <p className="mt-1 text-indigo-800">Setelah data tersimpan, Anda dapat membuka konfirmasi seleksi dan tes melalui WhatsApp di tab baru.</p>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div id="register-identity-document" tabIndex={-1} className="outline-none">
+                    <FileInput required label="Kartu identitas" icon={FileCheck2} file={files.identity_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("identity_document", file)} />
+                    <FieldError id="register-identity-document-error" message={errors.identity_document} />
+                  </div>
+                  <div id="register-live-selfie" tabIndex={-1} className="outline-none">
+                    <Suspense fallback={<div className="h-24 rounded-xl bg-white" aria-hidden="true" />}>
+                      <CameraCapture required file={files.live_selfie} onCapture={(file) => setFile("live_selfie", file)} />
+                    </Suspense>
+                    <FieldError id="register-live-selfie-error" message={errors.live_selfie} />
+                  </div>
+                  <div id="register-qualification-document" tabIndex={-1} className="outline-none">
+                    <FileInput required label="Ijazah/kualifikasi" icon={GraduationCap} file={files.qualification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("qualification_document", file)} />
+                    <FieldError id="register-qualification-document-error" message={errors.qualification_document} />
+                  </div>
+                  <FileInput label="Sertifikat pendukung" icon={FileBadge} file={files.certification_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setFile("certification_document", file)} />
+                </div>
+              </div>
+            )}
             {role === "teacher" && <div className="rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-950"><Consent checked={publicProfileConsent} onChange={setPublicProfileConsent}>Saya mengizinkan nama, foto profil, mapel yang diajar, dan ringkasan pendidikan/karier saya ditampilkan di halaman Kenali Tutor setelah akun terverifikasi dan disetujui admin.</Consent><p className="mt-2 text-xs text-teal-800">Opsional. Nomor kontak, alamat rinci, dan dokumen verifikasi tidak ditampilkan. Izin ini bisa dicabut melalui Profil Tutor.</p></div>}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"><Consent checked={terms} onChange={(value) => { setTerms(value); setErrors((current) => ({ ...current, terms_accepted: "" })); }}>Saya menyetujui <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-bold text-indigo-600">Syarat & Ketentuan</Link>.</Consent><Consent checked={privacy} onChange={(value) => { setPrivacy(value); setErrors((current) => ({ ...current, privacy_accepted: "" })); }}>Saya menyetujui <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="font-bold text-indigo-600">Kebijakan Privasi</Link>.</Consent><FieldError id="register-terms-privacy-error" message={errors.terms_accepted || errors.privacy_accepted} /></div>
           </div>}
