@@ -226,7 +226,7 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
   return (
     <div className="flex h-dvh w-full max-w-full overflow-hidden bg-[#F8FAFC] font-sans text-slate-800">
       <a href="#main-content" className="skip-link">Lewati ke konten utama</a>
-      {sidebarOpen && ( <button type="button" aria-label="Tutup menu tutor" className="fixed inset-0 z-30 bg-slate-900/60 backdrop-blur-sm xl:hidden" onClick={() => setSidebarOpen(false)} /> )}
+      {sidebarOpen && ( <button type="button" aria-label="Tutup menu tutor" className="fixed inset-0 z-[35] bg-slate-900/60 backdrop-blur-sm xl:hidden" onClick={() => setSidebarOpen(false)} /> )}
 
       {/* SIDEBAR */}
       <aside id="teacher-mobile-navigation"
@@ -279,7 +279,7 @@ export default function TeacherLayout({ children, title, lockContentScroll = fal
 
       {/* MAIN CONTENT */}
       <main id="main-content" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-hidden">
-        <header className="h-16 sm:h-20 bg-white/80 backdrop-blur-xl border-b border-slate-200/50 flex items-center justify-between px-3 sm:px-6 xl:px-10 sticky top-0 z-20 transition-all">
+        <header className="h-16 sm:h-20 bg-white/80 backdrop-blur-xl border-b border-slate-200/50 flex items-center justify-between px-3 sm:px-6 xl:px-10 sticky top-0 z-30 transition-all">
           <div className="flex min-w-0 items-center gap-2 sm:gap-4">
             <button ref={menuButtonRef} type="button" aria-label={sidebarOpen ? "Tutup menu" : "Buka menu"} aria-expanded={sidebarOpen} aria-controls="teacher-mobile-navigation" className="xl:hidden p-2.5 bg-white border border-slate-200 text-slate-500 hover:bg-slate-50 rounded-xl shadow-sm transition" onClick={() => setSidebarOpen((open) => !open)}>{sidebarOpen ? <X size={20} /> : <Menu size={20} />}</button>
             <div className="min-w-0"><h1 className="max-w-[9.5rem] truncate text-base font-black tracking-tight text-slate-800 sm:max-w-none sm:text-xl">{title}</h1></div>

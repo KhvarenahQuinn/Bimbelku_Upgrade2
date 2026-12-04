@@ -251,7 +251,7 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
     <div className="flex h-dvh min-h-screen w-full max-w-full overflow-hidden bg-[#F8FAFC] font-sans text-slate-800 selection:bg-blue-100 selection:text-blue-900">
       <a href="#main-content" className="skip-link">Lewati ke konten utama</a>
       {sidebarOpen && (
-        <button type="button" aria-label="Tutup menu murid" className="fixed inset-0 z-30 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-300 xl:hidden" onClick={() => setSidebarOpen(false)} />
+        <button type="button" aria-label="Tutup menu murid" className="fixed inset-0 z-[35] bg-slate-900/60 backdrop-blur-sm transition-opacity duration-300 xl:hidden" onClick={() => setSidebarOpen(false)} />
       )}
 
       {/* --- SIDEBAR --- */}
@@ -300,7 +300,7 @@ export default function StudentLayout({ children, title, lockContentScroll = fal
       <main id="main-content" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-hidden">
 
         {/* HEADER */}
-        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between border-b border-slate-200/70 bg-white/95 px-3 backdrop-blur-xl transition-all sm:h-20 sm:px-6 xl:px-8">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-200/70 bg-white/95 px-3 backdrop-blur-xl transition-all sm:h-20 sm:px-6 xl:px-8">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <button ref={menuButtonRef} type="button" aria-label={sidebarOpen ? "Tutup menu" : "Buka menu"} aria-expanded={sidebarOpen} aria-controls="student-mobile-navigation" className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 shadow-sm transition hover:bg-slate-50 xl:hidden" onClick={() => setSidebarOpen((open) => !open)}>
               {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
