@@ -234,11 +234,8 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
 
   renderWidgetRef.current = () => {
     if (!scriptReadyRef.current || !containerRef.current || !window.turnstile || !siteKey) return;
-    // Prevent "Turnstile has already been rendered in this container"
+    // Prevent "Turnstile has already been rendered in this container" without resetting a freshly mounted widget.
     if (widgetIdRef.current !== null) {
-      if (window.turnstile) {
-        window.turnstile.reset(widgetIdRef.current);
-      }
       return;
     }
     if (renderAttemptedRef.current) return;
