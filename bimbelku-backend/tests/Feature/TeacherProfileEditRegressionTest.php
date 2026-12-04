@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\HourlyRate;
+use App\Models\TeacherAvailability;
 use App\Models\TeacherProfile;
+use App\Models\TeacherSubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -153,6 +156,40 @@ class TeacherProfileEditRegressionTest extends TestCase
     {
         [$tutor, $profile, $token] = $this->createVerifiedMerantauTutor();
 
+        $subject = TeacherSubject::query()->create([
+            'teacher_profile_id' => $profile->id,
+            'name' => 'Matematika',
+            'levels' => ['SMP', 'SMA'],
+            'is_online' => true,
+            'is_offline' => true,
+            'is_private_active' => true,
+            'is_group_active' => true,
+            'is_active' => true,
+        ]);
+
+        $rate = HourlyRate::query()->create([
+            'subject_name' => 'Matematika',
+            'education_level' => 'SMP',
+            'class_type' => 'private',
+            'learning_mode' => 'offline',
+            'amount' => 85000,
+            'is_active' => true,
+        ]);
+
+        $mondaySchedule = TeacherAvailability::query()->create([
+            'user_id' => $tutor->id,
+            'day' => 'Senin',
+            'slots' => ['09:00', '10:00'],
+            'is_active' => true,
+        ]);
+
+        $wednesdaySchedule = TeacherAvailability::query()->create([
+            'user_id' => $tutor->id,
+            'day' => 'Rabu',
+            'slots' => ['14:00', '15:00'],
+            'is_active' => true,
+        ]);
+
         $this->withToken($token)
             ->postJson('/api/teacher/profile', [
                 'name' => 'Dr. Siti Aminah Pratama, M.Pd.',
@@ -161,9 +198,39 @@ class TeacherProfileEditRegressionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('reverification_required', true);
 
-        $this->assertSame('pending', $tutor->fresh()->status);
-        $this->assertNull($profile->fresh()->verified_at);
+        $tutor->refresh();
+        $profile->refresh();
+
+        $this->assertSame('pending', $tutor->status);
+        $this->assertSame('Dr. Siti Aminah Pratama, M.Pd.', $tutor->name);
+        $this->assertNull($profile->verified_at);
         $this->assertSame(0, $tutor->tokens()->count());
+
+        // Existing operational profile data, coordinates, city, bio, subjects, rates, and weekly schedule must remain intact.
+        $this->assertSame('Kabupaten Bantul', $profile->location);
+        $this->assertEqualsWithDelta(-7.8158250, (float) $profile->latitude, 0.000001);
+        $this->assertEqualsWithDelta(110.3436080, (float) $profile->longitude, 0.000001);
+        $this->assertSame(10, $profile->max_travel_km);
+        $this->assertSame('Tutor Matematika & IPA', $profile->title);
+        $this->assertSame('6 tahun', $profile->experience);
+        $this->assertSame('Pengajar matematika dan fisika untuk SMP & SMA.', $profile->bio);
+        $this->assertSame('S3 Pendidikan Matematika', $profile->public_degree);
+        $this->assertSame('Jl. Raya Darmo No. 88, Wonokromo, Surabaya', $tutor->address);
+
+        $subject->refresh();
+        $this->assertSame('Matematika', $subject->name);
+        $this->assertSame(['SMP', 'SMA'], $subject->levels);
+        $this->assertTrue($subject->is_online);
+        $this->assertTrue($subject->is_offline);
+
+        $rate->refresh();
+        $this->assertEqualsWithDelta(85000.0, (float) $rate->amount, 0.01);
+
+        $this->assertSame(2, TeacherAvailability::query()->where('user_id', $tutor->id)->count());
+        $this->assertSame(['09:00', '10:00'], $mondaySchedule->fresh()->slots);
+        $this->assertTrue((bool) $mondaySchedule->fresh()->is_active);
+        $this->assertSame(['14:00', '15:00'], $wednesdaySchedule->fresh()->slots);
+        $this->assertTrue((bool) $wednesdaySchedule->fresh()->is_active);
     }
 
     public function test_uploading_new_verification_document_triggers_reverification(): void

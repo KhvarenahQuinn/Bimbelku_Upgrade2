@@ -307,10 +307,18 @@ class TeacherController extends Controller
         $matchingProfileChanged = false;
         $reverificationRequired = false;
 
-        $profile->title = $request->title;
-        $profile->location = $request->location;
-        $profile->experience = $request->experience;
-        $profile->bio = $request->bio;
+        if ($request->has('title')) {
+            $profile->title = $request->title;
+        }
+        if ($request->has('location')) {
+            $profile->location = $request->location;
+        }
+        if ($request->has('experience')) {
+            $profile->experience = $request->experience;
+        }
+        if ($request->has('bio')) {
+            $profile->bio = $request->bio;
+        }
         $profile->whatsapp_number = $request->whatsapp_number;
         if ($request->has('latitude')) {
             $profile->latitude = $request->filled('latitude') ? $request->latitude : null;

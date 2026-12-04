@@ -3,9 +3,11 @@ import { clearBrowserSession } from "@/lib/session";
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   BookOpen,
   Camera,
   Check,
+  CheckCircle2,
   GraduationCap,
   Loader2,
   MapPin,
@@ -28,6 +30,16 @@ import CameraCapture from "@/components/CameraCapture";
 import MapLocationPicker from "@/components/MapLocationPicker";
 import { openProtectedFile } from "@/components/ProtectedImage";
 import SubjectCombobox, { SubjectOption } from "@/components/SubjectCombobox";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,6 +60,7 @@ import {
 import { EDUCATION_LEVELS } from "@/lib/educationCatalog";
 
 const levels = [...EDUCATION_LEVELS];
+const normalizeLegalName = (value: string) => value.trim().replace(/\s+/g, " ");
 
 interface TeachingSubjectState {
   name: string;
@@ -112,6 +125,8 @@ export default function TeacherProfile() {
   const navigate = useNavigate();
   const confirm = useConfirmDialog();
   const [profile, setProfile] = useState<ProfileState>(initialState);
+  const [savedLegalName, setSavedLegalName] = useState("");
+  const [reverifyDialogOpen, setReverifyDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingCover, setSavingCover] = useState(false);
@@ -164,6 +179,7 @@ export default function TeacherProfile() {
             is_group_active: subject?.is_group_active ?? true,
           }))
         : [{ name: "", levels: [], is_online: true, is_offline: true, is_private_active: true, is_group_active: true }];
+      setSavedLegalName(user.name || "");
       setProfile({
         name: user.name || "",
         email: user.email || "",
@@ -271,36 +287,14 @@ export default function TeacherProfile() {
     }));
   };
 
-  const saveProfile = async (event: FormEvent) => {
-    event.preventDefault();
-    const nextErrors: typeof fieldErrors = {};
-    if (!isValidPersonName(profile.name)) {
-      nextErrors.name = "Nama lengkap harus berisi huruf dan tidak boleh memuat angka.";
-    }
-    if (!isValidPhone(profile.whatsapp_number)) {
-      nextErrors.whatsapp_number = "Nomor WhatsApp/telepon harus berisi 8–15 angka.";
-    }
-    if (!isValidRegionName(profile.location)) {
-      nextErrors.location = "Kota atau wilayah wajib mengandung huruf dan tidak boleh hanya berisi angka atau simbol.";
-    }
-    if (profile.address.trim().length > 500) {
-      nextErrors.address = "Alamat lengkap maksimal 500 karakter.";
-    }
-    const maxTravelKm = Number(profile.max_travel_km);
-    if (!Number.isFinite(maxTravelKm) || maxTravelKm < 1 || maxTravelKm > 12) {
-      nextErrors.max_travel_km = "Batas perjalanan offline harus antara 1 sampai 12 km.";
-    }
-    setFieldErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) {
-      const firstMessage =
-        nextErrors.name ||
-        nextErrors.whatsapp_number ||
-        nextErrors.location ||
-        nextErrors.address ||
-        nextErrors.max_travel_km;
-      if (firstMessage) notify.error(firstMessage);
-      return;
-    }
+  const hasNameChanged =
+    Boolean(savedLegalName.trim()) &&
+    normalizeLegalName(profile.name) !== normalizeLegalName(savedLegalName);
+  const hasNewVerificationDocument = Object.values(profile.documentFiles).some(Boolean);
+  const willTriggerReverification =
+    profile.userStatus === "active" && (hasNameChanged || hasNewVerificationDocument);
+
+  const executeSaveProfile = async () => {
     setSavingProfile(true);
     try {
       const formData = new FormData();
@@ -350,6 +344,45 @@ export default function TeacherProfile() {
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const saveProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    const nextErrors: typeof fieldErrors = {};
+    if (!isValidPersonName(profile.name)) {
+      nextErrors.name = "Nama lengkap harus berisi huruf dan tidak boleh memuat angka.";
+    }
+    if (!isValidPhone(profile.whatsapp_number)) {
+      nextErrors.whatsapp_number = "Nomor WhatsApp/telepon harus berisi 8–15 angka.";
+    }
+    if (!isValidRegionName(profile.location)) {
+      nextErrors.location = "Kota atau wilayah wajib mengandung huruf dan tidak boleh hanya berisi angka atau simbol.";
+    }
+    if (profile.address.trim().length > 500) {
+      nextErrors.address = "Alamat lengkap maksimal 500 karakter.";
+    }
+    const maxTravelKm = Number(profile.max_travel_km);
+    if (!Number.isFinite(maxTravelKm) || maxTravelKm < 1 || maxTravelKm > 12) {
+      nextErrors.max_travel_km = "Batas perjalanan offline harus antara 1 sampai 12 km.";
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      const firstMessage =
+        nextErrors.name ||
+        nextErrors.whatsapp_number ||
+        nextErrors.location ||
+        nextErrors.address ||
+        nextErrors.max_travel_km;
+      if (firstMessage) notify.error(firstMessage);
+      return;
+    }
+
+    if (willTriggerReverification) {
+      setReverifyDialogOpen(true);
+      return;
+    }
+
+    await executeSaveProfile();
   };
 
   const handleConfirmLocation = async ({
@@ -577,13 +610,46 @@ export default function TeacherProfile() {
               </div>
 
               <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Field label="Nama lengkap" htmlFor="teacher-name">
-                  <Input id="teacher-name" value={profile.name} aria-invalid={Boolean(fieldErrors.name)} onChange={(event) => { setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) })); setFieldErrors((prev) => ({ ...prev, name: undefined })); }} className={`h-12 rounded-xl bg-white ${fieldErrors.name ? "border-rose-400 focus-visible:ring-rose-200" : ""}`} required />
+                <div className="md:col-span-2">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <Label htmlFor="teacher-name" className="font-bold text-slate-700">
+                      Nama lengkap (sesuai KTP)
+                    </Label>
+                    <span
+                      data-testid="reverify-badge-name"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900"
+                    >
+                      <AlertTriangle size={12} className="shrink-0 text-amber-600" aria-hidden="true" />
+                      Perlu verifikasi ulang Admin jika diubah
+                    </span>
+                  </div>
+                  <Input
+                    id="teacher-name"
+                    value={profile.name}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    onChange={(event) => {
+                      setProfile((current) => ({ ...current, name: sanitizePersonName(event.target.value) }));
+                      setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                    }}
+                    className={`h-12 rounded-xl bg-white ${
+                      fieldErrors.name
+                        ? "border-rose-400 focus-visible:ring-rose-200"
+                        : profile.userStatus === "active" && hasNameChanged
+                          ? "border-amber-400 focus-visible:ring-amber-200"
+                          : ""
+                    }`}
+                    required
+                  />
                   {fieldErrors.name && <p className="mt-1 text-xs font-bold text-rose-600">{fieldErrors.name}</p>}
-                </Field>
-                <Field label="Email (terkunci)" htmlFor="teacher-email">
-                  <Input id="teacher-email" value={profile.email} className="h-12 rounded-xl bg-slate-100 text-slate-600" disabled readOnly />
-                </Field>
+                  <p className="mt-1.5 text-[11px] leading-4 text-amber-900/80">
+                    Data profil, jadwal mengajar, riwayat kelas, dan saldo Anda tetap aman selama proses peninjauan Admin.
+                  </p>
+                </div>
+                <div className="md:col-span-2">
+                  <Field label="Email (terkunci)" htmlFor="teacher-email">
+                    <Input id="teacher-email" value={profile.email} className="h-12 rounded-xl bg-slate-100 text-slate-600" disabled readOnly />
+                  </Field>
+                </div>
                 <div className="md:col-span-2">
                   <Field label="Alamat lengkap (sesuai KTP)" htmlFor="teacher-address">
                     <Textarea
@@ -617,8 +683,17 @@ export default function TeacherProfile() {
                 <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${profile.latitude && profile.longitude ? "bg-emerald-100 text-emerald-700" : "bg-white text-indigo-600"}`}>
                   <MapPin size={19} />
                 </span>
-                <div className="min-w-0">
-                  <h3 className="font-black text-slate-900">Wilayah &amp; Titik Mengajar Offline</h3>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-black text-slate-900">Wilayah &amp; Titik Mengajar Offline</h3>
+                    <span
+                      data-testid="instant-save-badge-location"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800"
+                    >
+                      <CheckCircle2 size={12} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                      Langsung tersimpan tanpa verifikasi ulang
+                    </span>
+                  </div>
                   <p className="mt-1 text-xs leading-5 text-slate-600">
                     Boleh berbeda dari alamat KTP jika Anda sedang kuliah/bekerja di kota lain. Wilayah dan titik peta ini dipakai sistem untuk mencocokkan permintaan les offline tanpa memengaruhi status verifikasi KTP.
                   </p>
@@ -714,8 +789,25 @@ export default function TeacherProfile() {
               <p className="mt-3 text-xs font-semibold leading-5 text-teal-900">Mengaktifkan pilihan ini memberi izin publikasi, bukan langsung menayangkan profil. Admin meninjau sebelum tampil. Perubahan informasi publik memerlukan persetujuan ulang, dan izin dapat dicabut kapan saja.</p>
             </div>
 
-            <div className="mt-6 rounded-2xl border border-slate-100 bg-slate-50 p-5">
-              <div className="flex items-start gap-3"><FileCheck2 className="mt-0.5 shrink-0 text-indigo-600" /><div><p className="font-black text-slate-800">Dokumen verifikasi</p><p className="mt-1 text-xs leading-5 text-slate-500">Mengganti dokumen pada akun aktif memicu pemeriksaan ulang dan menutup sesi login setelah disimpan.</p></div></div>
+            <div className="mt-6 rounded-2xl border border-amber-200/80 bg-amber-50/30 p-5">
+              <div className="flex items-start gap-3">
+                <FileCheck2 className="mt-0.5 shrink-0 text-amber-700" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-black text-slate-800">Dokumen verifikasi</p>
+                    <span
+                      data-testid="reverify-badge-documents"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900"
+                    >
+                      <AlertTriangle size={12} className="shrink-0 text-amber-600" aria-hidden="true" />
+                      Perlu verifikasi ulang Admin jika diubah
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    Mengganti dokumen pada akun aktif memicu pemeriksaan ulang dan menutup sesi login sementara. Data profil, jadwal mengajar, riwayat kelas, dan saldo Anda tetap aman selama peninjauan Admin.
+                  </p>
+                </div>
+              </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <DocumentInput label="Kartu identitas" icon={IdCard} current={profile.documentUrls.identity_document} accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(file) => setDocument("identity_document", file)} />
                 <div className="space-y-2">
@@ -797,6 +889,57 @@ export default function TeacherProfile() {
           </section>
         </div>
       </div>
+
+      <AlertDialog open={reverifyDialogOpen} onOpenChange={setReverifyDialogOpen}>
+        <AlertDialogContent data-testid="reverify-confirm-dialog" className="rounded-2xl">
+          <AlertDialogHeader>
+            <div className="mb-1 flex items-center gap-2.5">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+                <AlertTriangle size={20} aria-hidden="true" />
+              </span>
+              <AlertDialogTitle className="text-slate-900">
+                Konfirmasi Perubahan Data Verifikasi
+              </AlertDialogTitle>
+            </div>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 pt-1 text-sm leading-6 text-slate-600">
+                <p>
+                  Anda mengubah{" "}
+                  <strong className="font-bold text-slate-900">
+                    {hasNameChanged && hasNewVerificationDocument
+                      ? "Nama lengkap (sesuai KTP) dan Dokumen verifikasi"
+                      : hasNameChanged
+                        ? "Nama lengkap (sesuai KTP)"
+                        : "Dokumen verifikasi"}
+                  </strong>
+                  . Setelah disimpan, status akun Anda akan sementara berubah menjadi{" "}
+                  <strong className="font-bold text-amber-800">Menunggu Verifikasi Admin</strong>{" "}
+                  dan sesi login akan ditutup hingga peninjauan selesai.
+                </p>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium leading-5 text-emerald-900">
+                  Seluruh data profil, titik lokasi &amp; domisili mengajar, jadwal mingguan, saldo, serta riwayat kelas Anda tetap tersimpan aman dan tidak akan terhapus.
+                </div>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-2 gap-2 sm:gap-2">
+            <AlertDialogCancel disabled={savingProfile} className="rounded-xl font-bold">
+              Batal
+            </AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="reverify-confirm-submit"
+              disabled={savingProfile}
+              onClick={() => {
+                setReverifyDialogOpen(false);
+                void executeSaveProfile();
+              }}
+              className="rounded-xl bg-amber-600 font-bold text-white hover:bg-amber-700"
+            >
+              Ya, Simpan &amp; Ajukan Verifikasi Ulang
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </TeacherLayout>
   );
 }
