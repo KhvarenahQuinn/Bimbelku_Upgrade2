@@ -736,25 +736,18 @@ export default function ManageClasses() {
                   </div>
                 )
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-                  <div className="min-w-0">
-                    <p className="font-black text-slate-800">Tautan sesi online</p>
-                    {selected.meeting_link ? (
-                      <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 font-bold text-indigo-700 underline">
-                        Buka tautan kelas <ExternalLink size={13} />
-                      </a>
-                    ) : (
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {teacherHistoryStatuses.has(selected.status)
-                          ? "Tidak ada tautan tersimpan untuk sesi ini."
-                          : "Belum ada tautan tersimpan. Tautan dapat diatur saat sesi berstatus Terjadwal atau Berlangsung."}
-                      </p>
-                    )}
-                  </div>
-                  {!selected.meeting_link && !teacherHistoryStatuses.has(selected.status) && (
-                    <Button type="button" variant="outline" disabled className="h-10 shrink-0 rounded-xl border-slate-200 bg-white font-bold text-slate-400">
-                      <Link2 size={15} className="mr-2" />Atur tautan sesi
-                    </Button>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                  <p className="font-black text-slate-800">Tautan sesi online</p>
+                  {selected.meeting_link ? (
+                    <a href={selected.meeting_link} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 font-bold text-indigo-700 underline">
+                      Buka tautan kelas <ExternalLink size={13} />
+                    </a>
+                  ) : (
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {teacherHistoryStatuses.has(selected.status)
+                        ? "Tidak ada tautan tersimpan untuk sesi ini."
+                        : "Belum ada tautan tersimpan. Tautan dapat diatur saat sesi berstatus Terjadwal atau Berlangsung."}
+                    </p>
                   )}
                 </div>
               )
@@ -794,10 +787,60 @@ export default function ManageClasses() {
                 </div>
               </div>
             )}
-            {["confirmed", "in_progress", "awaiting_student_approval", "completed"].includes(selected.status) && <CompletionGuide item={selected} onOpenProgress={() => { setHubReturnClass(selected); setHubInitialTab("progress"); setHubBookingId(selected.id); setSelected(null); }} />}
-            {selected.latest_report && <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900"><FileWarning className="shrink-0" /><div><p className="font-black">Laporan · {formatStatusLabel(selected.latest_report.status)}</p><p className="mt-1 line-clamp-3 leading-6">{selected.latest_report.chronology}</p></div></div>}
-            {selected.latest_dispute && <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900"><ShieldAlert className="shrink-0" /><div><p className="font-black">Keberatan murid · {formatDisputeStatusLabel(selected.latest_dispute.status)}</p><p className="mt-1 leading-6">{selected.latest_dispute.reason}</p></div></div>}
-            {selected.status === "completed" && <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">Pendapatan bersih {rupiah(selected.teacher_net_amount)} · status pencairan: {formatPayoutStatusLabel(selected.payout_status)}.</div>}
+            {(() => {
+              const showCompletionGuide = ["confirmed", "in_progress", "awaiting_student_approval", "completed"].includes(selected.status);
+              const showCompletedPayout = selected.status === "completed";
+              const hasExecutionEntries = Boolean(
+                showCompletionGuide || selected.latest_report || selected.latest_dispute || showCompletedPayout,
+              );
+              return (
+                <section className="space-y-3 border-t border-slate-100 pt-4">
+                  <p className="text-xs font-black uppercase tracking-[.12em] text-slate-500">Pelaksanaan sesi</p>
+                  {hasExecutionEntries ? (
+                    <>
+                      {showCompletionGuide && (
+                        <CompletionGuide
+                          item={selected}
+                          onOpenProgress={() => {
+                            setHubReturnClass(selected);
+                            setHubInitialTab("progress");
+                            setHubBookingId(selected.id);
+                            setSelected(null);
+                          }}
+                        />
+                      )}
+                      {selected.latest_report && (
+                        <div className="flex gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900">
+                          <FileWarning className="shrink-0" />
+                          <div>
+                            <p className="font-black">Laporan · {formatStatusLabel(selected.latest_report.status)}</p>
+                            <p className="mt-1 line-clamp-3 leading-6">{selected.latest_report.chronology}</p>
+                          </div>
+                        </div>
+                      )}
+                      {selected.latest_dispute && (
+                        <div className="flex gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900">
+                          <ShieldAlert className="shrink-0" />
+                          <div>
+                            <p className="font-black">Keberatan murid · {formatDisputeStatusLabel(selected.latest_dispute.status)}</p>
+                            <p className="mt-1 leading-6">{selected.latest_dispute.reason}</p>
+                          </div>
+                        </div>
+                      )}
+                      {showCompletedPayout && (
+                        <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">
+                          Pendapatan bersih {rupiah(selected.teacher_net_amount)} · status pencairan: {formatPayoutStatusLabel(selected.payout_status)}.
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="rounded-2xl border border-slate-100 bg-slate-50/70 px-4 py-3 text-sm text-slate-500">
+                      Belum ada catatan pelaksanaan sesi.
+                    </p>
+                  )}
+                </section>
+              );
+            })()}
           </>}
         </DialogContent>
       </Dialog>
