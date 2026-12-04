@@ -2,17 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpenCheck,
   CalendarPlus,
   Check,
+  CheckCircle2,
   Clock3,
   FileCheck2,
   HelpCircle,
+  Laptop,
   Loader2,
   MapPin,
   Minus,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -23,12 +27,14 @@ import {
 import PackageBuilderShell from "@/components/PackageBuilderShell";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import GuestOrderIdentity, { type GuestLocation } from "@/components/GuestOrderIdentity";
+import MapLocationPicker from "@/components/MapLocationPicker";
 import PrivateParticipantsPicker from "@/components/PrivateParticipantsPicker";
 import { emptyParticipantDetail, type PrivateParticipantDetail } from "@/lib/privateParticipants";
 import SubjectCombobox, { SubjectOption } from "@/components/SubjectCombobox";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import { EDUCATION_LEVELS, GRADES_BY_EDUCATION_LEVEL } from "@/lib/educationCatalog";
 import { notify } from "@/lib/notify";
+import { buildGoogleMapsUrl, parseCoordinate } from "@/lib/osmMap";
 import {
   addJakartaDays,
   formatWibDate,
@@ -76,8 +82,22 @@ type ScheduleRecommendationResponse = {
   mode: "preserve_days";
   weekdays: number[];
   lead_hours: number;
+  max_radius_km: number;
+  nearby_tutor_count: number;
+  slots: ScheduleRecommendation[];
+  nearest_available_date: string | null;
   recommendations: ScheduleRecommendation[];
   message: string;
+};
+type ConfirmedCoords = {
+  latitude: number;
+  longitude: number;
+};
+type StudentOrderLocation = {
+  address: string;
+  maps_link: string;
+  latitude: number | null;
+  longitude: number | null;
 };
 type Voucher = {
   id: number;
@@ -330,6 +350,14 @@ export default function PackageBuilder() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
+  const [studentOrderLocation, setStudentOrderLocation] = useState<StudentOrderLocation>({
+    address: "",
+    maps_link: "",
+    latitude: null,
+    longitude: null,
+  });
+  const [draftOfflineCoords, setDraftOfflineCoords] = useState<ConfirmedCoords | null>(null);
+  const [confirmedOfflineCoords, setConfirmedOfflineCoords] = useState<ConfirmedCoords | null>(null);
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
@@ -350,6 +378,9 @@ export default function PackageBuilder() {
   const [tutorialStatusLoaded, setTutorialStatusLoaded] = useState(false);
   const multiSubjectGuideOpened = useRef(false);
   const quoteRequestIdRef = useRef(0);
+  const offlineLocationSectionRef = useRef<HTMLDivElement | null>(null);
+  const lastCompletedRecommendationKeyRef = useRef("");
+  const manualRecommendationAbortRef = useRef<Record<string, AbortController>>({});
   const draftStorageKey = useMemo(() => {
     const base = draftKeyForCurrentUser();
     return base && requestedLearningProgramId ? `${base}.program.${requestedLearningProgramId}` : base;
@@ -426,23 +457,22 @@ export default function PackageBuilder() {
     (!learningProgram || learningProgram.subjects.some((allowed) => allowed.id === subject.id))
     && !subjects.some((other) => other.key !== item.key && other.curriculum_subject_id === subject.id),
   );
-  const selectedLocation = isGuest ? guestLocation : studentProfile;
+  const selectedLocation = isGuest ? guestLocation : (studentOrderLocation.address || studentOrderLocation.latitude !== null ? studentOrderLocation : studentProfile);
   const expectedParticipantDetails = Math.max(0, participantCount - (purchaserParticipates ? 1 : 0));
   const participantDetailsValid = participantDetails.slice(0, expectedParticipantDetails).length === expectedParticipantDetails
     && participantDetails.slice(0, expectedParticipantDetails).every((detail) => detail.full_name.trim().length >= 2
       && detail.nickname.trim().length >= 1
       && Boolean(detail.birth_date)
       && (detail.gender === "male" || detail.gender === "female"));
+  const isOfflineLocationConfirmed = Boolean(
+    confirmedOfflineCoords !== null
+    && draftOfflineCoords !== null
+    && Math.abs(confirmedOfflineCoords.latitude - draftOfflineCoords.latitude) < 1e-6
+    && Math.abs(confirmedOfflineCoords.longitude - draftOfflineCoords.longitude) < 1e-6,
+  );
   const hasOfflineLocation = Boolean(
     selectedLocation?.address?.trim()
-    && selectedLocation?.latitude !== null
-    && selectedLocation?.latitude !== undefined
-    && String(selectedLocation.latitude).trim() !== ""
-    && Number.isFinite(Number(selectedLocation.latitude))
-    && selectedLocation?.longitude !== null
-    && selectedLocation?.longitude !== undefined
-    && String(selectedLocation.longitude).trim() !== ""
-    && Number.isFinite(Number(selectedLocation.longitude)),
+    && isOfflineLocationConfirmed,
   );
   const draftValid = Boolean(
     learningPath
@@ -499,7 +529,30 @@ export default function PackageBuilder() {
       }
 
       if (profileResult.status === "fulfilled") {
-        setStudentProfile(profileResult.value.data);
+        const profile = profileResult.value.data;
+        setStudentProfile(profile);
+        const savedLat = parseCoordinate(profile?.latitude, "lat");
+        const savedLng = parseCoordinate(profile?.longitude, "lng");
+        if (savedLat !== null && savedLng !== null) {
+          const initialCoords = { latitude: savedLat, longitude: savedLng };
+          setStudentOrderLocation({
+            address: profile?.address || "",
+            maps_link: profile?.maps_link || buildGoogleMapsUrl(savedLat, savedLng),
+            latitude: savedLat,
+            longitude: savedLng,
+          });
+          setDraftOfflineCoords(initialCoords);
+          setConfirmedOfflineCoords(initialCoords);
+        } else {
+          setStudentOrderLocation({
+            address: profile?.address || "",
+            maps_link: profile?.maps_link || "",
+            latitude: null,
+            longitude: null,
+          });
+          setDraftOfflineCoords(null);
+          setConfirmedOfflineCoords(null);
+        }
       }
 
       if (tutorialResult.status === "fulfilled") {
@@ -828,30 +881,209 @@ export default function PackageBuilder() {
       return next;
     }));
   };
-  const recommendSchedule = async (item: DraftSubject) => {
-    if (!item.curriculum_subject_id || !level || !grade || !mode || !durationHours || !item.schedule_start_date || !item.weekdays.length) {
-      notify.error("Pilih mapel, jenjang, mode, tanggal mulai, dan hari belajar terlebih dahulu.");
+  const focusOfflineLocationPicker = () => {
+    const target = offlineLocationSectionRef.current
+      ?? document.getElementById("offline-location-picker")
+      ?? document.getElementById("guest-location");
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const focusable = target.querySelector<HTMLElement>(
+      "[data-testid$='-confirm-btn'], [data-testid$='-search-input'], [data-testid$='-canvas'], button, input",
+    );
+    window.setTimeout(() => {
+      if (focusable) focusable.focus({ preventScroll: true });
+      else target.focus({ preventScroll: true });
+    }, 250);
+  };
+
+  const guardConfirmedOfflineLocation = (): boolean => {
+    if (mode !== "offline" || isOfflineLocationConfirmed) return true;
+    notify.error("Pilih dan konfirmasi titik lokasi belajar terlebih dahulu untuk kelas Offline.");
+    if (step !== 2) {
+      setStep(2);
+      window.setTimeout(focusOfflineLocationPicker, 120);
+    } else {
+      focusOfflineLocationPicker();
+    }
+    return false;
+  };
+
+  const switchToOnlineMode = () => {
+    setMode("online");
+    setScheduleRecommendations({});
+    lastCompletedRecommendationKeyRef.current = "";
+    setQuote(null);
+    notify.success("Metode belajar dialihkan ke Online.");
+  };
+
+  const handleOfflineDraftChange = (coords: ConfirmedCoords) => {
+    setDraftOfflineCoords(coords);
+    const matchesConfirmed = Boolean(
+      confirmedOfflineCoords
+      && Math.abs(confirmedOfflineCoords.latitude - coords.latitude) < 1e-6
+      && Math.abs(confirmedOfflineCoords.longitude - coords.longitude) < 1e-6,
+    );
+    if (!matchesConfirmed) {
+      setScheduleRecommendations({});
+      lastCompletedRecommendationKeyRef.current = "";
+    }
+  };
+
+  const handleOfflineConfirm = (coords: ConfirmedCoords) => {
+    setDraftOfflineCoords(coords);
+    setConfirmedOfflineCoords(coords);
+    lastCompletedRecommendationKeyRef.current = "";
+  };
+
+  const buildRecommendationParams = (item: DraftSubject): Record<string, string | number> | null => {
+    if (!item.curriculum_subject_id || !level || !mode) return null;
+    if (mode === "offline" && (!isOfflineLocationConfirmed || !confirmedOfflineCoords)) return null;
+    const params: Record<string, string | number> = {
+      curriculum_subject_id: Number(item.curriculum_subject_id),
+      education_level: level,
+      learning_mode: mode,
+    };
+    if (grade) params.grade = grade;
+    if (durationHours) params.duration_hours = Number(durationHours);
+    if (item.schedule_start_date) params.schedule_start_date = item.schedule_start_date;
+    if (item.weekdays.length) params.weekdays = item.weekdays.join(",");
+    if (item.session_count > 0) params.session_count = item.session_count;
+    if (item.schedule_time) params.current_time = item.schedule_time;
+    if (mode === "offline" && confirmedOfflineCoords) {
+      params.latitude = confirmedOfflineCoords.latitude;
+      params.longitude = confirmedOfflineCoords.longitude;
+    }
+    return params;
+  };
+
+  const recommendationQueries = useMemo(() => {
+    if (step !== 2 || !level || !mode) return [];
+    if (mode === "offline" && (!isOfflineLocationConfirmed || !confirmedOfflineCoords)) {
+      return [];
+    }
+    return subjects
+      .filter((item) => Boolean(item.curriculum_subject_id))
+      .map((item) => {
+        const params: Record<string, string | number> = {
+          curriculum_subject_id: Number(item.curriculum_subject_id),
+          education_level: level,
+          learning_mode: mode,
+        };
+        if (grade) params.grade = grade;
+        if (durationHours) params.duration_hours = Number(durationHours);
+        if (item.schedule_start_date) params.schedule_start_date = item.schedule_start_date;
+        if (item.weekdays.length) params.weekdays = item.weekdays.join(",");
+        if (item.session_count > 0) params.session_count = item.session_count;
+        if (item.schedule_time) params.current_time = item.schedule_time;
+        if (mode === "offline" && confirmedOfflineCoords) {
+          params.latitude = confirmedOfflineCoords.latitude;
+          params.longitude = confirmedOfflineCoords.longitude;
+        }
+        return { subjectKey: item.key, params };
+      });
+  }, [
+    step,
+    level,
+    grade,
+    mode,
+    durationHours,
+    isOfflineLocationConfirmed,
+    confirmedOfflineCoords,
+    subjects,
+  ]);
+
+  const recommendationQueryKey = useMemo(
+    () => (recommendationQueries.length ? JSON.stringify({ isGuest, queries: recommendationQueries }) : ""),
+    [isGuest, recommendationQueries],
+  );
+
+  useEffect(() => {
+    if (!recommendationQueryKey) {
+      lastCompletedRecommendationKeyRef.current = "";
+      setRecommendationLoading({});
       return;
     }
+    if (recommendationQueryKey === lastCompletedRecommendationKeyRef.current) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const queries = recommendationQueries;
+    const endpoint = isGuest ? "/public/schedule-recommendations" : "/student/schedule-recommendations";
+
+    const timer = window.setTimeout(async () => {
+      setRecommendationLoading(
+        Object.fromEntries(queries.map((entry) => [entry.subjectKey, true])),
+      );
+      try {
+        const { default: http } = await import("@/lib/http");
+        const responses = await Promise.all(
+          queries.map(async (entry) => {
+            const response = await http.get<ScheduleRecommendationResponse>(endpoint, {
+              params: entry.params,
+              signal: controller.signal,
+            });
+            return [entry.subjectKey, response.data] as const;
+          }),
+        );
+        if (controller.signal.aborted) return;
+        lastCompletedRecommendationKeyRef.current = recommendationQueryKey;
+        setScheduleRecommendations((current) => ({
+          ...current,
+          ...Object.fromEntries(responses),
+        }));
+      } catch {
+        if (controller.signal.aborted) return;
+      } finally {
+        if (!controller.signal.aborted) {
+          setRecommendationLoading({});
+        }
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isGuest, recommendationQueries, recommendationQueryKey]);
+
+  useEffect(() => {
+    const controllers = manualRecommendationAbortRef.current;
+    return () => {
+      Object.values(controllers).forEach((controller) => controller.abort());
+    };
+  }, []);
+
+  const recommendSchedule = async (item: DraftSubject) => {
+    if (!guardConfirmedOfflineLocation()) return;
+    const params = buildRecommendationParams(item);
+    if (!params) {
+      notify.error("Pilih mapel, jenjang, dan mode belajar terlebih dahulu.");
+      return;
+    }
+    manualRecommendationAbortRef.current[item.key]?.abort();
+    const controller = new AbortController();
+    manualRecommendationAbortRef.current[item.key] = controller;
     setRecommendationLoading((current) => ({ ...current, [item.key]: true }));
     const { default: http, getApiError } = await import("@/lib/http");
+    const endpoint = isGuest ? "/public/schedule-recommendations" : "/student/schedule-recommendations";
     try {
-      const response = await http.post<ScheduleRecommendationResponse>("/student/schedule-recommendations", {
-        curriculum_subject_id: item.curriculum_subject_id,
-        education_level: level,
-        grade,
-        learning_mode: mode,
-        duration_hours: durationHours,
-        schedule_start_date: item.schedule_start_date,
-        weekdays: item.weekdays,
-        session_count: item.session_count,
-        current_time: item.schedule_time || undefined,
+      const response = await http.get<ScheduleRecommendationResponse>(endpoint, {
+        params,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       setScheduleRecommendations((current) => ({ ...current, [item.key]: response.data }));
+      if (recommendationQueryKey) {
+        lastCompletedRecommendationKeyRef.current = recommendationQueryKey;
+      }
     } catch (error) {
+      if (controller.signal.aborted) return;
       notify.error(getApiError(error, "Rekomendasi jadwal belum dapat dihitung."));
     } finally {
-      setRecommendationLoading((current) => ({ ...current, [item.key]: false }));
+      if (!controller.signal.aborted) {
+        setRecommendationLoading((current) => ({ ...current, [item.key]: false }));
+      }
     }
   };
   const applyScheduleRecommendation = (key: string, recommendation: ScheduleRecommendation) => {
@@ -982,6 +1214,7 @@ export default function PackageBuilder() {
     notify.success("Draf dilanjutkan.");
   };
   const submit = async () => {
+    if (!guardConfirmedOfflineLocation()) return;
     if (!draftValid || !quote) {
       notify.error("Lengkapi pembagian sesi dan jadwal terlebih dahulu.");
       return;
@@ -1084,6 +1317,10 @@ export default function PackageBuilder() {
   const participantDiscountPercent = participantCount > 1 ? Number(participantDiscounts[String(participantCount)] || 0) : 0;
   const activeStepIndex = step;
   const moveStep = (next: number) => {
+    if (next > step && step === 2 && mode === "offline" && !isOfflineLocationConfirmed) {
+      guardConfirmedOfflineLocation();
+      return;
+    }
     if (next > step && !completedSteps[step]) {
       notify.error([!learningPath ? "Pilih jalur belajar terlebih dahulu." : learningPath === "program" && !availablePrograms.length ? "Belum ada program untuk jenjang dan tingkat ini. Ubah pilihan atau pilih Mata pelajaran." : "Lengkapi pilihan paket, jenjang, metode, dan peserta.", learningPath === "program" && !learningProgram ? "Pilih program pada tahap mapel terlebih dahulu." : learningProgram ? "Pilih mapel program dan alokasikan seluruh sesi." : "Pilih bab atau tulis materi setiap mapel, lalu alokasikan seluruh sesi.", "Lengkapi jadwal dan lokasi belajar."][step] || "Lengkapi tahap ini dahulu.");
       return;
@@ -1093,6 +1330,18 @@ export default function PackageBuilder() {
     if (scrollRoot) scrollRoot.scrollTo({ top: 0, behavior: "smooth" });
     else window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  const offlineLocationWarningBanner = mode === "offline" && !isOfflineLocationConfirmed ? (
+    <div
+      role="alert"
+      data-testid="offline-location-warning-banner"
+      className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-100/90 px-4 py-3 text-sm font-bold text-amber-950"
+    >
+      <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+      <p className="min-w-0 leading-5">
+        Anda memilih kelas Offline. Pilih dan konfirmasi titik lokasi belajar di peta terlebih dahulu.
+      </p>
+    </div>
+  ) : null;
   if (loading) {
     return (
       <PackageBuilderShell guest={isGuest} title={renewalId ? "Perpanjang Paket" : "Pilih Paket Belajar"}>
@@ -1294,6 +1543,12 @@ export default function PackageBuilder() {
           </div>
           {learningPath === "program" && <p className="mt-3 text-xs font-semibold text-slate-600">Jenjang dan tingkat yang ditampilkan hanya yang memiliki program aktif. Misalnya TKA dapat khusus SMA, sedangkan program lintas usia dapat tersedia di Umum atau beberapa jenjang.</p>}
 
+          {mode === "offline" && !isOfflineLocationConfirmed && (
+            <div className="mt-4">
+              {offlineLocationWarningBanner}
+            </div>
+          )}
+
           {mode === "offline" && !isGuest && (
             <div className={`mt-5 rounded-2xl border p-4 sm:p-5 ${hasOfflineLocation ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
               <div className="flex min-w-0 items-start gap-3">
@@ -1462,47 +1717,182 @@ export default function PackageBuilder() {
                       <button
                         type="button"
                         onClick={() => void recommendSchedule(item)}
-                        disabled={Boolean(recommendationLoading[item.key]) || !item.curriculum_subject_id || !level || !grade || !mode || !durationHours || !item.schedule_start_date || !item.weekdays.length}
+                        disabled={Boolean(recommendationLoading[item.key]) || !item.curriculum_subject_id || !level || !mode}
                         className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {recommendationLoading[item.key] ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
                         {recommendationLoading[item.key] ? "Menghitung..." : "Cari jam terbaik"}
                       </button>
                     </div>
-                    {scheduleRecommendations[item.key] && (
-                      <div className="mt-4 space-y-2">
-                        <p className="text-xs font-semibold leading-5 text-violet-800">{scheduleRecommendations[item.key].message}</p>
-                        {scheduleRecommendations[item.key].recommendations.map((recommendation) => {
-                          const label = recommendation.availability === "very_high"
-                            ? "Sangat tinggi"
-                            : recommendation.availability === "high"
-                              ? "Tinggi"
-                              : recommendation.availability === "limited"
-                                ? "Terbatas"
-                                : "Belum tersedia";
-                          return (
-                            <div key={recommendation.time} className="flex flex-col gap-2 rounded-xl border border-violet-100 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-                              <div>
-                                <p className="text-sm font-black text-slate-900">{recommendation.time} WIB <span className="text-violet-700">· Peluang {label}</span></p>
-                                <p className="mt-0.5 text-xs font-semibold text-slate-500">
-                                  {recommendation.candidate_count > 0
-                                    ? `Sekitar ${recommendation.candidate_count} guru berpotensi memenuhi seluruh sesi.`
-                                    : "Belum terlihat guru untuk seluruh rangkaian sesi pada jam ini."}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={recommendation.candidate_count < 1}
-                                onClick={() => applyScheduleRecommendation(item.key, recommendation)}
-                                className="min-h-10 rounded-xl border border-violet-200 px-3 text-xs font-black text-violet-800 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                Gunakan jam ini
-                              </button>
-                            </div>
-                          );
-                        })}
+                    {mode === "offline" && !isOfflineLocationConfirmed && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                        <span>Konfirmasi titik lokasi belajar di peta terlebih dahulu untuk memeriksa jangkauan tutor offline dan rekomendasi jam.</span>
+                        <button
+                          type="button"
+                          onClick={focusOfflineLocationPicker}
+                          className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-black text-amber-900 hover:bg-amber-100"
+                        >
+                          Buka Peta Lokasi
+                        </button>
                       </div>
                     )}
+                    {scheduleRecommendations[item.key] && (() => {
+                      const rec = scheduleRecommendations[item.key];
+                      const maxRadiusKm = Number(rec.max_radius_km || 12);
+                      const nearbyTutorCount = Number(rec.nearby_tutor_count ?? 0);
+                      const availableSlots = Array.isArray(rec.slots)
+                        ? rec.slots
+                        : (rec.recommendations || []).filter((candidate) => candidate.candidate_count > 0);
+
+                      if (nearbyTutorCount === 0) {
+                        return (
+                          <div
+                            role="alert"
+                            data-testid="offline-coverage-empty"
+                            className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-950"
+                          >
+                            <div className="flex items-start gap-3">
+                              <AlertTriangle size={19} className="mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-black text-rose-950">
+                                  {mode === "offline"
+                                    ? `Belum ada tutor aktif dalam radius ${maxRadiusKm} km`
+                                    : "Belum ada tutor aktif untuk kombinasi ini"}
+                                </p>
+                                <p className="mt-1 text-xs font-medium leading-5 text-rose-800">
+                                  {mode === "offline"
+                                    ? `Saat ini belum ada tutor aktif yang menjangkau titik lokasi terkonfirmasi dalam radius ${maxRadiusKm} km untuk mata pelajaran dan jenjang ini.`
+                                    : "Saat ini belum ada tutor aktif untuk mata pelajaran dan jenjang yang dipilih."}
+                                </p>
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  {mode === "offline" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        data-testid="switch-to-online-btn"
+                                        onClick={switchToOnlineMode}
+                                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-black text-white shadow-sm transition hover:bg-indigo-700"
+                                      >
+                                        <Laptop size={14} aria-hidden="true" />
+                                        <span>Beralih ke Kelas Online</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={focusOfflineLocationPicker}
+                                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-bold text-rose-800 transition hover:bg-rose-100"
+                                      >
+                                        <MapPin size={14} aria-hidden="true" />
+                                        <span>Sesuaikan Titik di Peta</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (availableSlots.length === 0) {
+                        return (
+                          <div
+                            role="status"
+                            data-testid="offline-slots-full"
+                            className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950"
+                          >
+                            <div className="flex items-start gap-3">
+                              <AlertCircle size={19} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-black text-amber-950">
+                                  {nearbyTutorCount} tutor {mode === "offline" ? "offline " : ""}menjangkau area ini, tetapi jadwal pada tanggal pilihan sedang penuh
+                                </p>
+                                {rec.nearest_available_date ? (
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    <p className="text-xs font-semibold leading-5 text-amber-900">
+                                      Tanggal terdekat yang tersedia:{" "}
+                                      <span className="font-black">
+                                        {formatWibDate(rec.nearest_available_date, { dateStyle: "full" })}
+                                      </span>
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateSubject(item.key, { schedule_start_date: rec.nearest_available_date || item.schedule_start_date })}
+                                      className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-black text-amber-900 transition hover:bg-amber-100"
+                                    >
+                                      Gunakan tanggal ini
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-xs font-medium leading-5 text-amber-800">
+                                    Coba pilih tanggal atau hari lain untuk melihat jam yang tersedia.
+                                  </p>
+                                )}
+                                <p className="mt-2 flex items-start gap-1.5 text-xs font-medium leading-5 text-slate-700">
+                                  <ShieldCheck size={15} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                                  <span>
+                                    Kamu tetap dapat memilih jam kustom sesuai kebutuhan — pencarian tutor tetap dilindungi batas pencocokan 60 menit dan jaminan refund 100%.
+                                  </span>
+                                </p>
+                                {mode === "offline" && (
+                                  <div className="mt-3 flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      data-testid="switch-to-online-btn"
+                                      onClick={switchToOnlineMode}
+                                      className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-black text-white shadow-sm transition hover:bg-indigo-700"
+                                    >
+                                      <Laptop size={14} aria-hidden="true" />
+                                      <span>Beralih ke Kelas Online</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="mt-4 space-y-2" data-testid="schedule-recommendations-list">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold leading-5 text-violet-800">{rec.message}</p>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                              <CheckCircle2 size={12} aria-hidden="true" />
+                              {nearbyTutorCount} tutor aktif{mode === "offline" ? ` dalam ${maxRadiusKm} km` : ""}
+                            </span>
+                          </div>
+                          {availableSlots.map((recommendation) => {
+                            const label = recommendation.availability === "very_high"
+                              ? "Sangat tinggi"
+                              : recommendation.availability === "high"
+                                ? "Tinggi"
+                                : recommendation.availability === "limited"
+                                  ? "Terbatas"
+                                  : "Belum tersedia";
+                            return (
+                              <div key={recommendation.time} className="flex flex-col gap-2 rounded-xl border border-violet-100 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                  <p className="text-sm font-black text-slate-900">{recommendation.time} WIB <span className="text-violet-700">· Peluang {label}</span></p>
+                                  <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                                    {recommendation.candidate_count > 0
+                                      ? `Sekitar ${recommendation.candidate_count} guru berpotensi memenuhi seluruh sesi.`
+                                      : "Belum terlihat guru untuk seluruh rangkaian sesi pada jam ini."}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={recommendation.candidate_count < 1}
+                                  onClick={() => applyScheduleRecommendation(item.key, recommendation)}
+                                  className="min-h-10 rounded-xl border border-violet-200 px-3 text-xs font-black text-violet-800 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  Gunakan jam ini
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="mt-4 rounded-2xl bg-indigo-50 p-4 text-sm text-indigo-900">
                     <p className="font-black">{item.subject_name || `Mapel ${subjectIndex + 1}`} · {item.schedules.length} pertemuan otomatis</p>
@@ -1552,7 +1942,99 @@ export default function PackageBuilder() {
           </> : <p className="rounded-2xl border border-dashed border-orange-200 bg-white p-4 text-sm font-semibold text-slate-600">Pilih program di atas untuk melihat mapel yang tersedia.</p>}
         </section>
 
-        {isGuest && mode === "offline" && <div hidden={step !== 2}><GuestOrderIdentity section="location" name={guestName} email={guestEmail} phone={guestPhone} mode={mode} location={guestLocation} onIdentityChange={(field, value) => { if (field === "name") setGuestName(value); else if (field === "email") setGuestEmail(value); else setGuestPhone(value); }} onLocationChange={setGuestLocation} /></div>}
+        {isGuest && mode === "offline" && (
+          <div hidden={step !== 2}>
+            <GuestOrderIdentity
+              section="location"
+              name={guestName}
+              email={guestEmail}
+              phone={guestPhone}
+              mode={mode}
+              location={guestLocation}
+              locationConfirmed={isOfflineLocationConfirmed}
+              locationWarningBanner={offlineLocationWarningBanner}
+              locationSectionRef={offlineLocationSectionRef}
+              onIdentityChange={(field, value) => { if (field === "name") setGuestName(value); else if (field === "email") setGuestEmail(value); else setGuestPhone(value); }}
+              onLocationChange={setGuestLocation}
+              onLocationDraftChange={handleOfflineDraftChange}
+              onLocationConfirm={handleOfflineConfirm}
+            />
+          </div>
+        )}
+
+        {!isGuest && mode === "offline" && (
+          <div
+            id="offline-location-picker"
+            ref={offlineLocationSectionRef}
+            tabIndex={-1}
+            hidden={step !== 2}
+            className="rounded-[2rem] border border-amber-200 bg-amber-50 p-5 shadow-sm outline-none sm:p-7"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-black text-amber-950">Lokasi kelas tatap muka</h3>
+                <p className="mt-1 text-sm leading-6 text-amber-900">
+                  {studentProfile?.latitude != null && studentProfile?.longitude != null
+                    ? "Titik lokasi profilmu sudah diisi otomatis. Kamu tetap dapat menggeser pin untuk pesanan ini."
+                    : "Pilih dan konfirmasi titik lokasi belajar agar sistem dapat memeriksa tutor offline di sekitarmu."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openLocationSetup}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 text-xs font-black text-amber-900 hover:bg-amber-100"
+              >
+                <MapPin size={15} />
+                <span>Kelola di Profil</span>
+              </button>
+            </div>
+            <label className="mt-3 block text-sm font-bold text-slate-700">
+              Alamat belajar
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={studentOrderLocation.address}
+                onChange={(event) => setStudentOrderLocation((current) => ({ ...current, address: event.target.value }))}
+                className="form-field mt-2"
+                placeholder="Jalan, nomor, kelurahan, kota"
+              />
+            </label>
+            <div className="mt-4 space-y-3">
+              {offlineLocationWarningBanner}
+              <MapLocationPicker
+                latitude={studentOrderLocation.latitude}
+                longitude={studentOrderLocation.longitude}
+                accent="amber"
+                testIdPrefix="student-map"
+                helperText="Klik langsung pada peta, cari lokasi, atau geser pin lalu tekan Konfirmasi Titik Lokasi untuk pesanan ini."
+                onChange={({ latitude, longitude, mapsLink }) => {
+                  setStudentOrderLocation((current) => ({ ...current, latitude, longitude, maps_link: mapsLink }));
+                  handleOfflineDraftChange({ latitude, longitude });
+                }}
+                onConfirm={({ latitude, longitude }) => {
+                  setStudentOrderLocation((current) => ({
+                    ...current,
+                    latitude,
+                    longitude,
+                    maps_link: buildGoogleMapsUrl(latitude, longitude),
+                  }));
+                  handleOfflineConfirm({ latitude, longitude });
+                }}
+                onApplySuggestedAddress={(suggestedAddress) => setStudentOrderLocation((current) => ({ ...current, address: suggestedAddress }))}
+              />
+              {isOfflineLocationConfirmed && confirmedOfflineCoords && (
+                <p
+                  role="status"
+                  data-testid="student-location-confirmed-status"
+                  className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
+                >
+                  <CheckCircle2 size={15} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>Titik lokasi terkonfirmasi untuk pesanan ini</span>
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         <section className={step === 3 ? "render-auto-tall grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_360px]" : "hidden"}>
           <div className="min-w-0 overflow-hidden rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-7">
@@ -1625,7 +2107,16 @@ export default function PackageBuilder() {
                 </ul>
               </div>
             )}
-            <button data-tour="package-review-order" type="button" disabled={!draftValid || !quote || submitting} onClick={() => setSummaryOpen(true)} className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white font-black text-slate-950 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40">
+            <button
+              data-tour="package-review-order"
+              type="button"
+              disabled={!draftValid || !quote || submitting}
+              onClick={() => {
+                if (!guardConfirmedOfflineLocation()) return;
+                setSummaryOpen(true);
+              }}
+              className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white font-black text-slate-950 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
               <FileCheck2 size={18} />
               Periksa Pesanan
             </button>
