@@ -64,7 +64,7 @@ class PaymentJourneyDemoTest extends TestCase
 
         foreach ([1, 2] as $participants) {
             Carbon::setTestNow(Carbon::parse('2026-09-19 09:00:00', 'Asia/Jakarta'));
-            $email = "demo-privat-{$participants}@example.test";
+            $email = "demo-privat-{$participants}@gmail.com";
             $order = $this->createGuestPrivateOrder($email, $participants);
             $student = $order->user;
             $sessionId = "ps-demo-order-{$order->id}";
@@ -166,7 +166,7 @@ class PaymentJourneyDemoTest extends TestCase
 
     public function test_localhost_status_sync_settles_private_package_when_webhook_cannot_reach_localhost(): void
     {
-        $order = $this->createGuestPrivateOrder('demo-sync@example.test', 1);
+        $order = $this->createGuestPrivateOrder('demo-sync@gmail.com', 1);
         $student = $order->user;
         $sessionId = "ps-demo-order-{$order->id}";
         $this->fakeSession();
@@ -193,7 +193,7 @@ class PaymentJourneyDemoTest extends TestCase
 
     public function test_wrong_amount_or_missing_webhook_token_never_marks_private_order_paid(): void
     {
-        $order = $this->createGuestPrivateOrder('demo-rejected@example.test', 1);
+        $order = $this->createGuestPrivateOrder('demo-rejected@gmail.com', 1);
         $sessionId = "ps-demo-order-{$order->id}";
         $this->fakeSession();
         Sanctum::actingAs($order->user);

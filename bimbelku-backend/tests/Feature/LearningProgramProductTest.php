@@ -74,18 +74,18 @@ class LearningProgramProductTest extends TestCase
             ];
         })->all();
         $payload = [
-            'name' => 'Pemesan TKA', 'email' => 'tka@example.test', 'phone' => '081234567890',
+            'name' => 'Pemesan TKA', 'email' => 'tka@gmail.com', 'phone' => '081234567890',
             'learning_program_id' => $programId, 'package_plan_id' => $plan->id,
             'education_level' => 'SMA', 'grade' => 'Kelas 12', 'learning_mode' => 'online',
             'duration_hours' => 2, 'subjects' => $lines,
         ];
         $shortCode = $this->postJson('/api/guest/packages', [
-            ...$payload, 'email' => 'short-tka@example.test', 'package_plan_id' => $shortPlan->id,
+            ...$payload, 'email' => 'short-tka@gmail.com', 'package_plan_id' => $shortPlan->id,
             'subjects' => array_slice($lines, 0, 2),
         ])->assertCreated()->json('code');
         $this->assertCount(2, GuestPackageOrder::query()->where('code', $shortCode)->firstOrFail()->payload['subjects']);
         $singleCode = $this->postJson('/api/guest/packages', [
-            ...$payload, 'email' => 'single-tka@example.test', 'package_plan_id' => $singlePlan->id,
+            ...$payload, 'email' => 'single-tka@gmail.com', 'package_plan_id' => $singlePlan->id,
             'subjects' => array_slice($lines, 0, 1),
         ])->assertCreated()->json('code');
         $this->assertCount(1, GuestPackageOrder::query()->where('code', $singleCode)->firstOrFail()->payload['subjects']);
@@ -126,7 +126,7 @@ class LearningProgramProductTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('subjects.0.learning_goal');
 
         auth()->forgetGuards();
-        $student = User::factory()->create(['role' => 'student', 'status' => 'active', 'email' => 'tka@example.test', 'email_verified_at' => now()]);
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active', 'email' => 'tka@gmail.com', 'email_verified_at' => now()]);
         Sanctum::actingAs($student);
         $packageId = $this->postJson("/api/guest/packages/{$code}/claim")->assertOk()->json('data.id');
         $package = LearningPackage::query()->findOrFail($packageId);

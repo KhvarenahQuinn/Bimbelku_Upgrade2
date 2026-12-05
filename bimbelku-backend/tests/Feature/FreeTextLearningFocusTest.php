@@ -44,7 +44,7 @@ class FreeTextLearningFocusTest extends TestCase
     private function payload(): array
     {
         return [
-            'name' => 'Murid Fokus', 'email' => 'focus@example.test', 'phone' => '081234567890',
+            'name' => 'Murid Fokus', 'email' => 'focus@gmail.com', 'phone' => '081234567890',
             'package_plan_id' => PackagePlan::query()->where('slug', 'coba-belajar')->firstOrFail()->id,
             'education_level' => 'SMP', 'grade' => 'Kelas 7', 'learning_mode' => 'online',
             'duration_hours' => 2,
@@ -132,7 +132,7 @@ class FreeTextLearningFocusTest extends TestCase
         $packageId = $this->postJson("/api/guest/packages/{$code}/claim")->assertOk()->json('data.id');
         $this->assertDatabaseHas('package_subjects', ['learning_package_id' => $packageId, 'chapter' => $chapter->title, 'learning_goal' => null]);
         $this->assertDatabaseHas('package_chapters', ['curriculum_chapter_id' => $chapter->id, 'title' => $chapter->title]);
-        $payload['email'] = 'chapter-note@example.test';
+        $payload['email'] = 'chapter-note@gmail.com';
         $payload['subjects'][0]['learning_goal'] = ' Fokus bagian yang sulit ';
         $noteCode = $this->postJson('/api/guest/packages', $payload)->assertCreated()->json('code');
         $this->assertSame('Fokus bagian yang sulit', GuestPackageOrder::where('code', $noteCode)->firstOrFail()->payload['subjects'][0]['learning_goal']);
