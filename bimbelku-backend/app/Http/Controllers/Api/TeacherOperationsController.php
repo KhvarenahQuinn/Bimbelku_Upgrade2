@@ -147,11 +147,11 @@ class TeacherOperationsController extends Controller
                 'subject' => $rating->booking?->bookingRequest?->subject_name,
                 'rating' => (int) $rating->rating,
                 'review' => $rating->review,
-                'created_at' => $rating->created_at,
+                'created_at' => $rating->created_at?->toIso8601String(),
             ]);
 
         return response()->json([
-            'suspended_until' => $profile->suspended_until,
+            'suspended_until' => $profile->suspended_until?->toIso8601String(),
             'rating' => [
                 'average' => round((float) $ratings->avg('rating'), 1),
                 'count' => $ratings->count(),
@@ -183,8 +183,8 @@ class TeacherOperationsController extends Controller
                 'account_name' => $item->account_name,
                 'status' => $item->status,
                 'review_notes' => $item->review_notes,
-                'requested_at' => $item->requested_at,
-                'processed_at' => $item->processed_at,
+                'requested_at' => $item->requested_at?->toIso8601String(),
+                'processed_at' => $item->processed_at?->toIso8601String(),
             ]));
     }
 

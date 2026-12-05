@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BookingRequest;
+use App\Models\MatchingOperationLog;
 use App\Models\Setting;
 use App\Models\TeacherOffer;
 use App\Models\User;
@@ -131,7 +132,8 @@ class AdminMatchingController extends Controller
             'packageSubject.package:id,student_id,status,total_sessions,used_sessions',
             'matchingOperationLogs' => fn ($logs) => $logs
                 ->with('actor:id,name,email')
-                ->latest('created_at'),
+                ->latest('created_at')
+                ->latest('id'),
         ]);
 
         return response()->json([
@@ -147,11 +149,11 @@ class AdminMatchingController extends Controller
                         ->candidateSummaries($bookingRequest)
                         ->count(),
                     'operation_history' => $bookingRequest->matchingOperationLogs
-                        ->map(fn ($log) => [
+                        ->map(fn (MatchingOperationLog $log) => [
                             'id' => $log->id,
                             'action' => $log->action,
                             'action_label' => $this->operationLabel($log->action),
-                            'reason' => $log->reason,
+                            'reason' => $this->formatOperationReason($log),
                             'before_state' => $log->before_state,
                             'after_state' => $log->after_state,
                             'metadata' => $log->metadata,
@@ -160,7 +162,7 @@ class AdminMatchingController extends Controller
                                 'name' => $log->actor->name,
                                 'email' => $log->actor->email,
                             ] : null,
-                            'created_at' => $log->created_at?->toIso8601String(),
+                            'created_at' => $this->serializeOperationTimestamp($log, $bookingRequest),
                         ])
                         ->values(),
                     'schedule' => [
@@ -190,9 +192,9 @@ class AdminMatchingController extends Controller
                             'status' => $offer->status,
                             'status_label' => $this->offerStatusLabel($offer->status),
                             'distance_km' => $offer->distance_km,
-                            'offered_at' => $offer->offered_at?->toIso8601String(),
-                            'expires_at' => $offer->expires_at?->toIso8601String(),
-                            'responded_at' => $offer->responded_at?->toIso8601String(),
+                            'offered_at' => $this->toJakartaIso8601($offer->offered_at),
+                            'expires_at' => $this->toJakartaIso8601($offer->expires_at),
+                            'responded_at' => $this->toJakartaIso8601($offer->responded_at),
                             'rejection_reason' => $offer->rejection_reason,
                             'is_overdue' => $offer->status === 'pending'
                                 && $offer->expires_at?->isPast(),
@@ -423,7 +425,7 @@ class AdminMatchingController extends Controller
         $searchAgeSeconds = $matchingService->searchAgeSeconds($bookingRequest);
         $scheduledAt = $this->scheduledAt($bookingRequest);
         $isPastScheduled = $scheduledAt !== null && now()->gte($scheduledAt);
-        $attention = $this->attentionReason($bookingRequest, $activeOffer, $searchDeadline);
+        $attention = $this->attentionReason($bookingRequest, $activeOffer, $searchDeadline, $scheduledAt);
 
         return [
             'id' => $bookingRequest->id,
@@ -437,18 +439,18 @@ class AdminMatchingController extends Controller
             'grade' => $bookingRequest->grade,
             'learning_mode' => $bookingRequest->learning_mode,
             'class_type' => 'private',
-            'scheduled_at' => $scheduledAt?->toIso8601String(),
+            'scheduled_at' => $this->toJakartaIso8601($scheduledAt),
             'is_past_scheduled_at' => $isPastScheduled,
             'status' => $bookingRequest->status,
             'status_label' => $this->statusLabel($bookingRequest->status),
             'status_description' => $this->statusDescription($bookingRequest),
             'search_radius_km' => $bookingRequest->learning_mode === 'offline' ? (int) $bookingRequest->search_radius_km : null,
             'matching_attempts' => (int) $bookingRequest->matching_attempts,
-            'search_started_at' => $startedAt->toIso8601String(),
-            'search_expires_at' => $searchDeadline->toIso8601String(),
+            'search_started_at' => $this->toJakartaIso8601($startedAt),
+            'search_expires_at' => $this->toJakartaIso8601($searchDeadline),
             'search_window_minutes' => $matchingService->searchWindowMinutes(),
-            'teacher_response_deadline' => $bookingRequest->teacher_response_deadline?->toIso8601String(),
-            'next_matching_at' => $bookingRequest->next_matching_at?->toIso8601String(),
+            'teacher_response_deadline' => $this->toJakartaIso8601($bookingRequest->teacher_response_deadline),
+            'next_matching_at' => $this->toJakartaIso8601($bookingRequest->next_matching_at),
             'active_offer_count' => $activeOffers->count(),
             // Active-search duration is capped by the same one-hour window the
             // engine enforces, so old multi-day rows cannot render "2 hari".
@@ -484,8 +486,8 @@ class AdminMatchingController extends Controller
                 'teacher_id' => $activeOffer->teacher_id,
                 'teacher_name' => $activeOffer->teacher?->name ?? 'Tutor',
                 'distance_km' => $activeOffer->distance_km,
-                'offered_at' => $activeOffer->offered_at?->toIso8601String(),
-                'expires_at' => $activeOffer->expires_at?->toIso8601String(),
+                'offered_at' => $this->toJakartaIso8601($activeOffer->offered_at),
+                'expires_at' => $this->toJakartaIso8601($activeOffer->expires_at),
                 'is_overdue' => $activeOffer->expires_at?->isPast() ?? false,
             ] : null,
             'active_offers' => $activeOffers->map(fn (TeacherOffer $offer) => [
@@ -493,8 +495,8 @@ class AdminMatchingController extends Controller
                 'teacher_id' => $offer->teacher_id,
                 'teacher_name' => $offer->teacher?->name ?? 'Tutor',
                 'distance_km' => $offer->distance_km,
-                'offered_at' => $offer->offered_at?->toIso8601String(),
-                'expires_at' => $offer->expires_at?->toIso8601String(),
+                'offered_at' => $this->toJakartaIso8601($offer->offered_at),
+                'expires_at' => $this->toJakartaIso8601($offer->expires_at),
                 'is_overdue' => false,
             ])->values(),
             'offer_totals' => [
@@ -540,27 +542,76 @@ class AdminMatchingController extends Controller
 
         return [
             'scheduler_healthy' => $heartbeat?->gte(now()->subMinutes(3)) ?? false,
-            'last_heartbeat_at' => $heartbeat?->toIso8601String(),
+            'last_heartbeat_at' => $this->toJakartaIso8601($heartbeat),
         ];
     }
 
     private function attentionReason(
         BookingRequest $bookingRequest,
         ?TeacherOffer $activeOffer,
-        ?Carbon $searchDeadline = null
+        ?Carbon $searchDeadline = null,
+        ?Carbon $scheduledAt = null
     ): ?string {
+        $scheduledAt ??= $this->scheduledAt($bookingRequest);
+        $isPastScheduled = $scheduledAt !== null && now()->gte($scheduledAt);
+        $windowExpired = $searchDeadline?->isPast() ?? false;
+        $isOffline = $bookingRequest->learning_mode === 'offline';
+        $hasNextRadius = $isOffline && $this->nextRadiusValue((int) $bookingRequest->search_radius_km) !== null;
+
         if ($bookingRequest->status === 'no_teacher') {
-            return $bookingRequest->learning_mode === 'offline'
-                ? "Belum ada tutor yang cocok pada radius {$bookingRequest->search_radius_km} km."
+            $offers = $bookingRequest->offers;
+            $hasSentOffers = $offers->isNotEmpty();
+            $hasAcceptedOffer = $offers->contains('status', 'accepted');
+            $hasDeclinedOrExpiredOffer = $offers->contains(
+                fn (TeacherOffer $offer) => in_array($offer->status, ['rejected', 'expired'], true)
+            );
+
+            if ($hasSentOffers && ! $hasAcceptedOffer && $hasDeclinedOrExpiredOffer) {
+                if ($isPastScheduled) {
+                    return 'Semua penawaran otomatis ditolak atau kedaluwarsa dan waktu mulai kelas sudah terlewati. Admin dapat meninjau riwayat penawaran atau membatalkan pencarian.';
+                }
+
+                if ($hasNextRadius) {
+                    return $windowExpired
+                        ? 'Batas pencarian otomatis berakhir dan semua penawaran ditolak atau kedaluwarsa. Admin dapat meninjau riwayat penawaran, memperluas radius pencarian, atau menetapkan tutor manual jika ada kandidat yang layak.'
+                        : 'Semua penawaran saat ini ditolak atau kedaluwarsa. Admin dapat meninjau riwayat penawaran, memperluas radius pencarian, atau menetapkan tutor manual jika ada kandidat yang layak.';
+                }
+
+                return $windowExpired
+                    ? 'Batas pencarian otomatis berakhir dan semua penawaran ditolak atau kedaluwarsa. Admin dapat meninjau riwayat penawaran atau menetapkan tutor manual jika ada kandidat yang layak.'
+                    : 'Semua penawaran otomatis ditolak atau kedaluwarsa. Admin dapat meninjau riwayat penawaran atau menetapkan tutor manual jika ada kandidat yang layak.';
+            }
+
+            if ($isPastScheduled) {
+                return $isOffline
+                    ? "Belum ada tutor yang cocok pada radius {$bookingRequest->search_radius_km} km hingga waktu mulai kelas terlewati. Admin dapat membatalkan pencarian."
+                    : 'Belum ada tutor online yang cocok hingga waktu mulai kelas terlewati. Admin dapat membatalkan pencarian.';
+            }
+
+            if ($hasNextRadius) {
+                return $windowExpired
+                    ? "Batas pencarian otomatis berakhir tanpa tutor yang cocok pada radius {$bookingRequest->search_radius_km} km. Admin dapat memperluas radius pencarian."
+                    : "Belum ada tutor yang cocok pada radius {$bookingRequest->search_radius_km} km. Admin dapat memperluas radius pencarian.";
+            }
+
+            if ($isOffline) {
+                return $windowExpired
+                    ? "Batas pencarian otomatis berakhir dan belum ada tutor yang cocok hingga radius {$bookingRequest->search_radius_km} km."
+                    : "Belum ada tutor yang cocok pada radius {$bookingRequest->search_radius_km} km.";
+            }
+
+            return $windowExpired
+                ? 'Batas pencarian otomatis berakhir tanpa tutor online yang cocok pada jadwal dan kebutuhan ini.'
                 : 'Belum ada tutor online yang cocok pada jadwal dan kebutuhan ini.';
         }
 
         if ($bookingRequest->status === 'expired') {
-            return 'Batas pencarian atau waktu mulai kelas telah terlewati.';
+            return $isPastScheduled
+                ? 'Batas pencarian dan waktu mulai kelas telah terlewati. Admin dapat membatalkan pencarian.'
+                : 'Batas waktu pencarian tutor telah berakhir.';
         }
 
         $searching = in_array($bookingRequest->status, ['matching', 'teacher_pending'], true);
-        $windowExpired = $searchDeadline?->isPast() ?? false;
 
         // The 60-minute window owns the search. While it is still running the
         // engine may dispatch another wave, so an expired offer on its own is
@@ -668,6 +719,82 @@ class AdminMatchingController extends Controller
         }
 
         return true;
+    }
+
+    private function toJakartaIso8601(?Carbon $value): ?string
+    {
+        if (! $value) {
+            return null;
+        }
+
+        return $value->copy()
+            ->timezone(config('app.timezone', 'Asia/Jakarta'))
+            ->toIso8601String();
+    }
+
+    private function serializeOperationTimestamp(
+        MatchingOperationLog $log,
+        BookingRequest $bookingRequest
+    ): ?string {
+        $tz = config('app.timezone', 'Asia/Jakarta');
+        $createdAt = $log->created_at?->copy()->timezone($tz);
+        if (! $createdAt) {
+            return null;
+        }
+
+        // Legacy rows written before MatchingOperationLog populated created_at
+        // via PHP relied on database CURRENT_TIMESTAMP (UTC) and were then
+        // hydrated as Asia/Jakarta (7 hours behind). Detect that shift against
+        // the parent booking request's earliest timestamp and restore WIB.
+        $raw = $log->getRawOriginal('created_at');
+        $reference = collect([
+            $bookingRequest->created_at,
+            $bookingRequest->search_started_at,
+        ])
+            ->filter(fn ($ts) => $ts instanceof Carbon)
+            ->map(fn (Carbon $ts) => $ts->copy()->timezone($tz))
+            ->sortBy(fn (Carbon $ts) => $ts->timestamp)
+            ->first();
+
+        if (is_string($raw) && $raw !== '' && $reference instanceof Carbon) {
+            if ($createdAt->lt($reference->copy()->subMinutes(5))) {
+                $asUtcInJakarta = Carbon::parse($raw, 'UTC')->timezone($tz);
+                if (
+                    $asUtcInJakarta->gte($reference->copy()->subMinutes(5))
+                    && $asUtcInJakarta->lte(now($tz)->addMinutes(5))
+                ) {
+                    return $asUtcInJakarta->toIso8601String();
+                }
+            }
+        }
+
+        return $createdAt->toIso8601String();
+    }
+
+    private function formatOperationReason(MatchingOperationLog $log): ?string
+    {
+        $reason = trim((string) ($log->reason ?? ''));
+
+        if ($log->action === 'matching_exhausted') {
+            if ($reason === '' || preg_match('/\bkamu\b/i', $reason) === 1) {
+                return 'Batas waktu pencarian tutor telah berakhir tanpa tutor yang menyetujui penawaran. Sistem menghentikan pencarian otomatis.';
+            }
+
+            return $reason;
+        }
+
+        if ($log->action === 'waiting_for_availability' && preg_match('/\bkamu\b/i', $reason) === 1) {
+            $code = (string) ($log->metadata['code'] ?? '');
+
+            return match ($code) {
+                'all_candidates_contacted', 'all_contacted' => 'Semua kandidat tutor yang cocok pada jadwal ini sudah dikirimi penawaran dan belum ada yang menyetujui.',
+                'no_available_schedule', 'schedule_conflict' => 'Terdapat tutor yang sesuai mata pelajaran, namun belum ada yang tersedia pada seluruh jadwal permintaan.',
+                'no_tutor_in_radius', 'radius_exhausted' => 'Belum ada tutor yang memenuhi syarat pada radius pencarian saat ini.',
+                default => 'Belum ada kandidat tutor yang tersedia saat ini. Sistem menunggu ketersediaan baru atau tindak lanjut admin.',
+            };
+        }
+
+        return $reason !== '' ? $reason : null;
     }
 
     private function scheduledAt(BookingRequest $bookingRequest): ?Carbon

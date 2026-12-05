@@ -86,7 +86,7 @@ class TeacherMatchingService
                     'booking_request_id' => $bookingRequest->id,
                     'actor_id' => null,
                     'action' => 'matching_exhausted',
-                    'reason' => $failure['message'],
+                    'reason' => 'Batas waktu pencarian tutor telah berakhir tanpa tutor yang menyetujui penawaran. Sistem menghentikan pencarian otomatis.',
                     'before_state' => ['status' => $bookingRequest->status, 'search_radius_km' => (int) $bookingRequest->search_radius_km],
                     'after_state' => ['status' => 'no_teacher', 'search_radius_km' => (int) $bookingRequest->search_radius_km],
                     'metadata' => $failure,
@@ -210,33 +210,48 @@ class TeacherMatchingService
                 ->where('action', 'waiting_for_availability')
                 ->when($offerCycleResetAt, fn ($query) => $query->where('created_at', '>=', $offerCycleResetAt))
                 ->exists();
+            $nextRadiusKm = $automaticRadius ?? $previousRadius;
+            $latestLog = $bookingRequest->matchingOperationLogs()
+                ->latest('created_at')
+                ->latest('id')
+                ->first();
+            $isDuplicateWaitingLog = $latestLog !== null
+                && $latestLog->action === 'waiting_for_availability'
+                && $automaticRadius === null
+                && (string) ($latestLog->metadata['code'] ?? '') === (string) ($failure['code'] ?? '')
+                && (int) ($latestLog->after_state['search_radius_km'] ?? -1) === $nextRadiusKm
+                && trim((string) $latestLog->reason) === trim((string) ($failure['message'] ?? ''));
+
+            $beforeStatus = $bookingRequest->status;
             $this->updateRequestGroup($bookingRequest, [
                 'status' => 'no_teacher',
                 'matched_teacher_id' => null,
                 'teacher_response_deadline' => null,
                 'next_matching_at' => $nextMatchingAt,
-                'search_radius_km' => $automaticRadius ?? $previousRadius,
+                'search_radius_km' => $nextRadiusKm,
             ]);
 
-            MatchingOperationLog::create([
-                'booking_request_id' => $bookingRequest->id,
-                'actor_id' => null,
-                'action' => 'waiting_for_availability',
-                'reason' => $failure['message'],
-                'before_state' => [
-                    'status' => 'matching',
-                    'search_radius_km' => (int) $bookingRequest->search_radius_km,
-                ],
-                'after_state' => [
-                    'status' => 'no_teacher',
-                    'search_radius_km' => $automaticRadius ?? $previousRadius,
-                ],
-                'metadata' => [
-                    ...$failure,
-                    'automatic_radius_from_km' => $automaticRadius ? $previousRadius : null,
-                    'automatic_radius_to_km' => $automaticRadius,
-                ],
-            ]);
+            if (! $isDuplicateWaitingLog) {
+                MatchingOperationLog::create([
+                    'booking_request_id' => $bookingRequest->id,
+                    'actor_id' => null,
+                    'action' => 'waiting_for_availability',
+                    'reason' => $failure['message'],
+                    'before_state' => [
+                        'status' => $beforeStatus,
+                        'search_radius_km' => $previousRadius,
+                    ],
+                    'after_state' => [
+                        'status' => 'no_teacher',
+                        'search_radius_km' => $nextRadiusKm,
+                    ],
+                    'metadata' => [
+                        ...$failure,
+                        'automatic_radius_from_km' => $automaticRadius ? $previousRadius : null,
+                        'automatic_radius_to_km' => $automaticRadius,
+                    ],
+                ]);
+            }
 
             if ($firstWaitingNotice) {
                 Notification::updateOrCreate(
@@ -343,7 +358,9 @@ class TeacherMatchingService
                     'status' => $updatedRequest->status,
                     'search_radius_km' => (int) $updatedRequest->search_radius_km,
                     'matched_teacher_id' => null,
-                    'teacher_response_deadline' => $latestDeadline,
+                    'teacher_response_deadline' => $latestDeadline
+                        ? Carbon::parse($latestDeadline, config('app.timezone', 'Asia/Jakarta'))->toIso8601String()
+                        : null,
                     'search_expires_at' => $this->searchDeadline($updatedRequest)->toIso8601String(),
                     'package_status' => $updatedRequest->packageSubject?->package?->status,
                 ],
@@ -521,7 +538,9 @@ class TeacherMatchingService
                         'status' => $updatedRequest->status,
                         'search_radius_km' => (int) $updatedRequest->search_radius_km,
                         'matched_teacher_id' => null,
-                        'teacher_response_deadline' => $otherDeadline,
+                        'teacher_response_deadline' => $otherDeadline
+                            ? Carbon::parse($otherDeadline, config('app.timezone', 'Asia/Jakarta'))->toIso8601String()
+                            : null,
                         'search_expires_at' => $this->searchDeadline($updatedRequest)->toIso8601String(),
                         'package_status' => $updatedRequest->packageSubject?->package?->status,
                     ],

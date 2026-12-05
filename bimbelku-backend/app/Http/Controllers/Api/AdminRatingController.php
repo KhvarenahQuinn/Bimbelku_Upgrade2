@@ -25,7 +25,9 @@ class AdminRatingController extends Controller
                     'id' => $r->id,
                     'rating' => $r->rating,
                     'review' => $r->review,
-                    'created_at' => $r->created_at->format('d M Y, H:i'),
+                    'created_at' => $r->created_at?->copy()
+                        ->timezone(config('app.timezone', 'Asia/Jakarta'))
+                        ->toIso8601String(),
                     'student_name' => $r->student ? $r->student->name : 'User Terhapus',
                     'student_email' => $r->student ? $r->student->email : '-',
                     'teacher_name' => $r->teacher ? $r->teacher->name : 'User Terhapus',

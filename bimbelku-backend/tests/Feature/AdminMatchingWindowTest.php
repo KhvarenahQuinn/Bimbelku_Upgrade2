@@ -182,6 +182,196 @@ class AdminMatchingWindowTest extends TestCase
         ]);
     }
 
+    public function test_structural_declines_are_excluded_from_manual_eligible_count_and_attention_copy_distinguishes_sent_offers(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-30 10:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $teacher = $this->makeEligibleTeacher();
+        [, , $request] = $this->makePackageSearch($student);
+        $request->update([
+            'status' => 'no_teacher',
+            'search_started_at' => now()->subMinutes(10),
+        ]);
+
+        Sanctum::actingAs($admin);
+
+        // Zero offers sent (online, active search window) -> "Belum ada tutor online yang cocok..."
+        $this->getJson("/api/admin/tutor-searches/{$request->id}")
+            ->assertOk()
+            ->assertJsonPath('data.manual_candidate_count', 1)
+            ->assertJsonPath('data.attention_reason', 'Belum ada tutor online yang cocok pada jadwal dan kebutuhan ini.');
+
+        // Offer rejected for structural reason ('schedule') -> excluded from manual_candidate_count (0)
+        // and online attention copy never tells admin to expand radius or click unavailable cancel button.
+        TeacherOffer::create([
+            'booking_request_id' => $request->id,
+            'teacher_id' => $teacher->id,
+            'status' => 'rejected',
+            'offered_at' => now()->subMinutes(8),
+            'expires_at' => now()->addMinutes(12),
+            'responded_at' => now()->subMinutes(5),
+            'rejection_reason' => 'schedule',
+        ]);
+
+        $this->getJson("/api/admin/tutor-searches/{$request->id}")
+            ->assertOk()
+            ->assertJsonPath('data.automatic_candidate_count', 1)
+            ->assertJsonPath('data.manual_candidate_count', 0)
+            ->assertJsonPath(
+                'data.attention_reason',
+                'Semua penawaran otomatis ditolak atau kedaluwarsa. Admin dapat meninjau riwayat penawaran atau menetapkan tutor manual jika ada kandidat yang layak.'
+            );
+
+        $this->getJson("/api/admin/tutor-searches/{$request->id}/candidates")
+            ->assertOk()
+            ->assertJsonPath('count', 0);
+
+        // Non-structural decline ('personal') remains eligible for manual assignment with consent.
+        $personalTeacher = $this->makeEligibleTeacher();
+        TeacherOffer::create([
+            'booking_request_id' => $request->id,
+            'teacher_id' => $personalTeacher->id,
+            'status' => 'rejected',
+            'offered_at' => now()->subMinutes(6),
+            'expires_at' => now()->addMinutes(14),
+            'responded_at' => now()->subMinutes(4),
+            'rejection_reason' => 'personal',
+        ]);
+
+        $this->getJson("/api/admin/tutor-searches/{$request->id}")
+            ->assertOk()
+            ->assertJsonPath('data.manual_candidate_count', 1);
+    }
+
+    public function test_operation_log_timestamps_use_jakarta_timezone_and_admin_perspective_copy(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-30 16:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        [, , $request] = $this->makePackageSearch($student);
+        $request->update([
+            'status' => 'no_teacher',
+            'search_started_at' => Carbon::parse('2026-09-30 14:26:00', 'Asia/Jakarta'),
+            'search_expires_at' => Carbon::parse('2026-09-30 15:26:00', 'Asia/Jakarta'),
+        ]);
+
+        // New log created via Eloquent automatically uses Asia/Jakarta now().
+        $newLog = MatchingOperationLog::create([
+            'booking_request_id' => $request->id,
+            'actor_id' => null,
+            'action' => 'offers_dispatched',
+            'reason' => 'Mesin pencocokan mengirim penawaran otomatis ke 1 tutor.',
+            'metadata' => ['offer_count' => 1],
+        ]);
+
+        // Simulate legacy UTC-written rows when search started at 14:26:00 WIB:
+        // 07:27:00 UTC (14:27 WIB) and 08:27:00 UTC (15:27 WIB, 5h59m before 14:26).
+        $legacyEarlyId = \Illuminate\Support\Facades\DB::table('matching_operation_logs')->insertGetId([
+            'booking_request_id' => $request->id,
+            'actor_id' => null,
+            'action' => 'waiting_for_availability',
+            'reason' => 'Belum ada kandidat tutor yang tersedia.',
+            'created_at' => '2026-09-30 07:27:00',
+        ]);
+        $legacyExhaustedId = \Illuminate\Support\Facades\DB::table('matching_operation_logs')->insertGetId([
+            'booking_request_id' => $request->id,
+            'actor_id' => null,
+            'action' => 'matching_exhausted',
+            'reason' => 'Batas waktu pencarian tutor telah berakhir. Kamu dapat mengubah jadwal, mencoba pencarian sesuai opsi yang tersedia, atau membatalkan pesanan.',
+            'created_at' => '2026-09-30 08:27:00',
+        ]);
+
+        Sanctum::actingAs($admin);
+
+        $response = $this->getJson("/api/admin/tutor-searches/{$request->id}")
+            ->assertOk();
+
+        $history = collect($response->json('data.operation_history'));
+        $serializedNew = $history->firstWhere('id', $newLog->id);
+        $serializedEarly = $history->firstWhere('id', $legacyEarlyId);
+        $serializedExhausted = $history->firstWhere('id', $legacyExhaustedId);
+
+        $this->assertSame('2026-09-30T16:00:00+07:00', $serializedNew['created_at']);
+        $this->assertSame('2026-09-30T14:27:00+07:00', $serializedEarly['created_at']);
+        $this->assertSame('2026-09-30T15:27:00+07:00', $serializedExhausted['created_at']);
+        $this->assertStringNotContainsString('Kamu', (string) $serializedExhausted['reason']);
+        $this->assertStringContainsString('Batas waktu pencarian tutor telah berakhir', (string) $serializedExhausted['reason']);
+    }
+
+    public function test_consecutive_identical_waiting_logs_are_deduplicated_and_attention_copy_is_contextual(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-30 10:00:00', 'Asia/Jakarta'));
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        [, , $onlineRequest] = $this->makePackageSearch($student);
+        $onlineRequest->update([
+            'search_started_at' => now(),
+            'search_expires_at' => now()->addHour(),
+        ]);
+
+        $matchingService = app(TeacherMatchingService::class);
+        $matchingService->dispatchNextOffer($onlineRequest->fresh());
+        Carbon::setTestNow(now()->addMinutes(31));
+        $matchingService->dispatchNextOffer($onlineRequest->fresh());
+
+        $this->assertSame(
+            1,
+            $onlineRequest->matchingOperationLogs()->where('action', 'waiting_for_availability')->count()
+        );
+
+        // Offline search starts at 3 km -> auto-expands to 5 km (logged),
+        // then manual/same-state sweep without radius change does not duplicate.
+        [, , $offlineRequest] = $this->makePackageSearch($student);
+        $offlineRequest->update([
+            'learning_mode' => 'offline',
+            'search_radius_km' => 12,
+            'search_started_at' => now()->subMinutes(40),
+            'search_expires_at' => now()->addMinutes(20),
+            'scheduled_date' => '2026-10-01',
+            'start_time' => '14:00:00',
+            'end_time' => '15:00:00',
+        ]);
+        $matchingService->dispatchNextOffer($offlineRequest->fresh());
+        Carbon::setTestNow(now()->addMinutes(31));
+        $offlineRequest->update(['next_matching_at' => now()->subMinute()]);
+        $matchingService->dispatchNextOffer($offlineRequest->fresh());
+
+        $this->assertSame(
+            1,
+            $offlineRequest->matchingOperationLogs()->where('action', 'waiting_for_availability')->count()
+        );
+
+        Sanctum::actingAs($admin);
+
+        // Online expired search window (before scheduled time) does NOT mention radius expansion or cancel.
+        $onlineRequest->update([
+            'status' => 'no_teacher',
+            'search_started_at' => now()->subHours(2),
+            'search_expires_at' => now()->subHour(),
+            'scheduled_date' => now()->addDay()->toDateString(),
+        ]);
+        $onlineAttention = (string) $this->getJson("/api/admin/tutor-searches/{$onlineRequest->id}")
+            ->assertOk()
+            ->json('data.attention_reason');
+        $this->assertStringContainsString('Batas pencarian otomatis berakhir', $onlineAttention);
+        $this->assertStringNotContainsString('memperluas', $onlineAttention);
+        $this->assertStringNotContainsString('membatalkan', $onlineAttention);
+
+        // Offline search with next radius (3 km -> 5 km) and expired window mentions expanding radius.
+        $offlineRequest->update([
+            'status' => 'no_teacher',
+            'search_radius_km' => 3,
+            'search_started_at' => now()->subHours(2),
+            'search_expires_at' => now()->subHour(),
+            'scheduled_date' => now()->addDay()->toDateString(),
+        ]);
+        $offlineAttention = (string) $this->getJson("/api/admin/tutor-searches/{$offlineRequest->id}")
+            ->assertOk()
+            ->json('data.attention_reason');
+        $this->assertStringContainsString('memperluas radius pencarian', $offlineAttention);
+    }
+
     private function makeEligibleTeacher(): User
     {
         $teacher = User::factory()->create(['role' => 'teacher', 'status' => 'active']);
@@ -213,7 +403,7 @@ class AdminMatchingWindowTest extends TestCase
     {
         $plan = PackagePlan::create([
             'name' => 'Paket Uji Jendela Pencarian',
-            'slug' => 'uji-jendela-pencarian',
+            'slug' => 'uji-jendela-pencarian-'.uniqid(),
             'session_count' => 1,
             'validity_days' => 30,
             'maximum_subjects' => 1,

@@ -147,7 +147,7 @@ class GuestPackageOrderController extends Controller
             'status' => $guest->status,
             'quoted_total_amount' => (float) $guest->quoted_total_amount,
             'email_hint' => $this->maskedEmail($guest->email),
-            'expires_at' => $guest->expires_at,
+            'expires_at' => $guest->expires_at?->toIso8601String(),
             'summary' => [
                 'package_name' => $planName,
                 'education_level' => $payload['education_level'] ?? null,
@@ -192,8 +192,8 @@ class GuestPackageOrderController extends Controller
             'data' => $orders->map(fn (GuestPackageOrder $order) => [
                 'code' => $order->code,
                 'quoted_total_amount' => $order->quoted_total_amount,
-                'expires_at' => $order->expires_at,
-                'created_at' => $order->created_at,
+                'expires_at' => $order->expires_at?->toIso8601String(),
+                'created_at' => $order->created_at?->toIso8601String(),
             ])->values(),
         ]);
     }

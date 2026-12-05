@@ -87,12 +87,12 @@ class TeacherController extends Controller
             'payout_channel_code' => $inferredChannel,
             'payout_channel_options' => XenditPayoutChannelCatalog::options(),
             'payout_verification_method' => $profile->payout_verification_method ?? 'otp',
-            'payout_verification_method_updated_at' => $profile->payout_verification_method_updated_at,
+            'payout_verification_method_updated_at' => $profile->payout_verification_method_updated_at?->toIso8601String(),
             'account_number' => $profile->account_number,
             'account_name' => $profile->account_name,
-            'bank_account_changed_at' => $profile->bank_account_changed_at,
-            'payout_hold_until' => $profile->payout_hold_until,
-            'verified_at' => $profile->verified_at,
+            'bank_account_changed_at' => $profile->bank_account_changed_at?->toIso8601String(),
+            'payout_hold_until' => $profile->payout_hold_until?->toIso8601String(),
+            'verified_at' => $profile->verified_at?->toIso8601String(),
             'verification_stage' => $profile->verification_stage,
             'verification_notes' => $profile->verification_notes,
             'subjects' => $profile->subjects,
@@ -903,7 +903,7 @@ class TeacherController extends Controller
             ->map(fn (Booking $booking) => [
                 'id' => $booking->id,
                 'subject' => $booking->bookingRequest?->subject_name ?? 'Bimbingan',
-                'completed_at' => $booking->completed_at,
+                'completed_at' => $booking->completed_at?->toIso8601String(),
                 'gross_amount' => (float) $booking->gross_amount,
                 'commission_amount' => max(0, (float) $booking->gross_amount - (float) $booking->teacher_net_amount),
                 'net_amount' => round(max(0, (float) $booking->teacher_net_amount - (float) $booking->teacher_paid_amount - (float) $booking->teacher_reserved_amount), 2),
@@ -926,7 +926,10 @@ class TeacherController extends Controller
             'id' => $payout->id,
             'period' => $payout->period,
             'amount' => $payout->amount,
-            'transfer_date' => $payout->created_at->translatedFormat('d M Y'),
+            'created_at' => $payout->created_at?->toIso8601String(),
+            'transfer_date' => $payout->created_at?->copy()
+                ->timezone(config('app.timezone', 'Asia/Jakarta'))
+                ->translatedFormat('d M Y'),
             'total_students' => $payout->total_classes,
             'status' => 'Lunas',
             'proof_url' => $payout->proof_url ? "payouts/{$payout->id}/proof" : null,
@@ -969,7 +972,7 @@ class TeacherController extends Controller
                     ? str_repeat('•', max(0, strlen(preg_replace('/\D+/', '', $profile->account_number)) - 4))
                         .substr(preg_replace('/\D+/', '', $profile->account_number), -4)
                     : null,
-                'payout_hold_until' => $profile?->payout_hold_until,
+                'payout_hold_until' => $profile?->payout_hold_until?->toIso8601String(),
             ],
             'payout_requests' => TeacherPayoutRequest::query()
                 ->where('teacher_id', $user->id)
@@ -984,13 +987,13 @@ class TeacherController extends Controller
                     'requested_amount' => (float) ($item->requested_amount ?? $item->net_amount),
                     'tax_amount' => (float) ($item->tax_amount ?? 0),
                     'status' => $item->status,
-                    'requested_at' => $item->requested_at,
-                    'processed_at' => $item->processed_at,
+                    'requested_at' => $item->requested_at?->toIso8601String(),
+                    'processed_at' => $item->processed_at?->toIso8601String(),
                     'review_notes' => $item->review_notes,
                 ]),
             'payout_verification' => [
                 'method' => $profile?->payout_verification_method ?? 'otp',
-                'updated_at' => $profile?->payout_verification_method_updated_at,
+                'updated_at' => $profile?->payout_verification_method_updated_at?->toIso8601String(),
             ],
         ]);
     }

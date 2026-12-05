@@ -29,7 +29,7 @@ class AdminAccountController extends Controller
                 'is_primary' => $user->isPrimaryAdmin(),
                 'is_primary_admin' => $user->isPrimaryAdmin(),
                 'admin_permissions' => $user->effectiveAdminPermissions(),
-                'created_at' => $user->created_at,
+                'created_at' => $user->created_at?->toIso8601String(),
             ]));
     }
 

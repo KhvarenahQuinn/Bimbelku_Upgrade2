@@ -15,6 +15,17 @@ use Illuminate\Support\Facades\DB;
 
 class TeacherAssignmentService
 {
+    public const STRUCTURAL_REJECTION_REASONS = [
+        'schedule',
+        'schedule_conflict',
+        'conflict',
+        'subject',
+        'material',
+        'capacity',
+        'location',
+        'too_far',
+    ];
+
     public function __construct(
         private readonly TeacherMatchingService $matchingService,
         private readonly PackageCheckoutService $packageCheckoutService,
@@ -31,6 +42,7 @@ class TeacherAssignmentService
 
         return $this->matchingService
             ->eligibleCandidates($bookingRequest)
+            ->reject(fn (User $teacher) => $this->hasStructuralRejection($teacher, $bookingRequest))
             ->filter(fn (User $teacher) => $this->eligibilityError($teacher, $bookingRequest) === null)
             ->filter(function (User $teacher) use ($search) {
                 if ($search === '') {
@@ -66,6 +78,25 @@ class TeacherAssignmentService
                 ];
             })
             ->values();
+    }
+
+    public function hasStructuralRejection(User $teacher, BookingRequest $bookingRequest): bool
+    {
+        $bookingRequest->loadMissing('offers');
+
+        return $bookingRequest->offers
+            ->where('teacher_id', $teacher->id)
+            ->where('status', 'rejected')
+            ->contains(function (TeacherOffer $offer): bool {
+                $reason = trim((string) ($offer->rejection_reason ?? ''));
+                if ($reason === '') {
+                    return false;
+                }
+
+                $code = strtolower(trim(explode(':', $reason, 2)[0]));
+
+                return in_array($code, self::STRUCTURAL_REJECTION_REASONS, true);
+            });
     }
 
     public function eligibilityError(User $teacher, BookingRequest $bookingRequest): ?string

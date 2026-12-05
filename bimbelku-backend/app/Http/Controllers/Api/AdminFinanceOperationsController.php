@@ -182,11 +182,11 @@ class AdminFinanceOperationsController extends Controller
                 'gateway_failure_code' => $refund->gateway_failure_code,
                 'gateway_failure_message' => $refund->gateway_failure_message,
                 'gateway_refund_id' => $refund->gateway_refund_id,
-                'gateway_submitted_at' => $refund->gateway_submitted_at,
-                'gateway_processed_at' => $refund->gateway_processed_at,
-                'last_reconciled_at' => $refund->last_reconciled_at,
+                'gateway_submitted_at' => $refund->gateway_submitted_at?->toIso8601String(),
+                'gateway_processed_at' => $refund->gateway_processed_at?->toIso8601String(),
+                'last_reconciled_at' => $refund->last_reconciled_at?->toIso8601String(),
                 'destination_method' => $refund->destination_method,
-                'destination_selected_at' => $refund->destination_selected_at,
+                'destination_selected_at' => $refund->destination_selected_at?->toIso8601String(),
                 'destination_selection_version' => (int) $refund->destination_selection_version,
                 'bank_destination' => [
                     'bank_name' => $bankName,
@@ -203,9 +203,9 @@ class AdminFinanceOperationsController extends Controller
                     'id' => $refund->processor->id,
                     'name' => $refund->processor->name,
                 ] : null,
-                'processed_at' => $refund->processed_at,
-                'created_at' => $refund->created_at,
-                'updated_at' => $refund->updated_at,
+                'processed_at' => $refund->processed_at?->toIso8601String(),
+                'created_at' => $refund->created_at?->toIso8601String(),
+                'updated_at' => $refund->updated_at?->toIso8601String(),
                 // Why the money is coming back and who carries the cost. The
                 // admin only executes what was decided in the case center.
                 'source_type' => $refund->source_type,
@@ -411,19 +411,19 @@ class AdminFinanceOperationsController extends Controller
             'payment_outstanding_amount' => (float) $order->payment_outstanding_amount,
             'payment_surplus_amount' => (float) $order->payment_surplus_amount,
             'payment_reconciliation_status' => $order->payment_reconciliation_status,
-            'top_up_due_at' => $order->top_up_due_at,
+            'top_up_due_at' => $order->top_up_due_at?->toIso8601String(),
             'payment_submissions' => $order->paymentSubmissions->map(fn ($submission) => [
                 'id' => $submission->id,
                 'sequence' => $submission->sequence,
                 'status' => $submission->status,
                 'received_amount' => $submission->received_amount !== null ? (float) $submission->received_amount : null,
                 'rejection_reason' => $submission->rejection_reason,
-                'verified_at' => $submission->verified_at,
+                'verified_at' => $submission->verified_at?->toIso8601String(),
                 'verifier' => $submission->verifier ? [
                     'id' => $submission->verifier->id,
                     'name' => $submission->verifier->name,
                 ] : null,
-                'created_at' => $submission->created_at,
+                'created_at' => $submission->created_at?->toIso8601String(),
             ])->values(),
             'status' => $order->status,
             'payment_proof' => $order->payment_proof_url,
@@ -432,7 +432,7 @@ class AdminFinanceOperationsController extends Controller
             'sender_account_number' => $order->sender_account_number,
             'payment_rejection_reason' => $order->payment_rejection_reason
                 ?? ($details['payment_rejection_reason'] ?? null),
-            'payment_submitted_at' => $order->payment_submitted_at,
+            'payment_submitted_at' => $order->payment_submitted_at?->toIso8601String(),
             'class_start_at' => $details['start_at'] ?? null,
             'is_cheap_class' => $isCheapClass,
             'cheap_class_status' => $cheapClass?->status,
@@ -442,7 +442,7 @@ class AdminFinanceOperationsController extends Controller
             'can_resubmit_if_rejected' => (bool) ($canResubmitIfRejected && ! $cheapClassCancelled),
             'will_refund_if_accepted' => (bool) ($order->status === 'submitted' && $refundReasonIfAccepted !== null),
             'refund_reason_if_accepted' => $order->status === 'submitted' ? $refundReasonIfAccepted : null,
-            'verified_at' => $order->verified_at,
+            'verified_at' => $order->verified_at?->toIso8601String(),
             'verifier' => $order->verifier ? [
                 'id' => $order->verifier->id,
                 'name' => $order->verifier->name,
@@ -453,9 +453,9 @@ class AdminFinanceOperationsController extends Controller
                 'amount' => (float) $order->refund->amount,
                 'reason' => $order->refund->reason,
                 'destination_method' => $order->refund->destination_method,
-                'processed_at' => $order->refund->processed_at,
+                'processed_at' => $order->refund->processed_at?->toIso8601String(),
             ] : null,
-            'updated_at' => $order->updated_at,
+            'updated_at' => $order->updated_at?->toIso8601String(),
         ];
     }
 }

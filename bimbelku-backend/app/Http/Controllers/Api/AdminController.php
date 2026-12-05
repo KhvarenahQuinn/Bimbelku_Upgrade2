@@ -342,8 +342,8 @@ class AdminController extends Controller
             'name' => $teacher->name,
             'email' => $teacher->email,
             'status' => $teacher->status,
-            'created_at' => $teacher->created_at,
-            'updated_at' => $teacher->updated_at,
+            'created_at' => $teacher->created_at?->toIso8601String(),
+            'updated_at' => $teacher->updated_at?->toIso8601String(),
             'subject' => $teacher->subjects->first()?->name,
             'levels' => $teacher->subjects->first()?->levels ?? [],
             'teaching_method' => $profile?->teaching_method,
@@ -725,7 +725,7 @@ class AdminController extends Controller
                 'sender_name' => $order->sender_name,
                 'sender_account_number' => $order->sender_account_number,
                 'status' => 'Menunggu Verifikasi',
-                'created_at' => $order->created_at,
+                'created_at' => $order->created_at?->toIso8601String(),
                 'scheduled_at' => $details['start_at'] ?? null,
                 'subject' => $subject,
                 'teacher_name' => $teacher,
@@ -1061,7 +1061,10 @@ class AdminController extends Controller
     {
         Carbon::setLocale('id');
         $currentGlobalFee = 20.0;
-        $history = Payout::with('user')->latest()->limit(200)->get()->map(function ($p) {
+        $tz = config('app.timezone', 'Asia/Jakarta');
+        $history = Payout::with('user')->latest()->limit(200)->get()->map(function ($p) use ($tz) {
+            $effectiveAt = ($p->processed_at ?? $p->created_at)?->copy()->timezone($tz);
+
             return [
                 'id' => $p->id,
                 'name' => $p->user?->name ?? 'Tutor',
@@ -1069,7 +1072,8 @@ class AdminController extends Controller
                 'grossAmount' => (float) ($p->gross_amount ?? 0),
                 'commissionAmount' => (float) ($p->commission_amount ?? 0),
                 'netAmount' => (float) $p->amount,
-                'transferDate' => ($p->processed_at ?? $p->created_at)->format('d M Y H:i'),
+                'createdAt' => $effectiveAt?->toIso8601String(),
+                'transferDate' => $effectiveAt?->format('d M Y H:i'),
                 'proof_url' => $p->proof_url ? "payouts/{$p->id}/proof" : null,
                 'bookingIds' => $p->booking_ids ?? ($p->booking_id ? [$p->booking_id] : []),
                 'status' => match ($p->status) {
@@ -1100,8 +1104,8 @@ class AdminController extends Controller
                 'status' => $payout->status === 'on_hold' ? 'Menunggu dokumen Xendit' : 'Sedang diproses',
                 'statusKey' => $payout->status,
                 'gatewayStatus' => $payout->gateway_status,
-                'gatewayLastCheckedAt' => $payout->gateway_last_checked_at,
-                'createdAt' => $payout->created_at,
+                'gatewayLastCheckedAt' => $payout->gateway_last_checked_at?->copy()->timezone($tz)->toIso8601String(),
+                'createdAt' => $payout->created_at?->copy()->timezone($tz)->toIso8601String(),
             ]);
 
         $sevenDaysAgo = Carbon::now()->subDays(7);
