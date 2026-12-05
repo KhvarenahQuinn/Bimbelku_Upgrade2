@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
-import { dateInputValue, formatWibDate, formatWibDateTime, formatWibTimeRange } from "@/lib/date";
+import { dateInputValue, formatWibDate, formatWibDateTime, formatWibTimeRange, parseJakartaInput } from "@/lib/date";
 
 type Subject = { id: number; name: string; education_levels: string[]; grades: string[] };
 type Chapter = { id: number; curriculum_subject_id: number; subject_name: string; education_level: string; grade: string; title: string };
@@ -122,17 +122,17 @@ export default function CheapClassManagement() {
   const finalTotal = form.use_custom_price ? Number(form.custom_price_per_student || 0) : normalTotal;
   const maximumWeekdays = Math.min(4, Number(form.session_count || 1));
   const firstSessionPreview = useMemo(() => {
-    const opensAt = new Date(`${form.registration_open_date}T${form.registration_open_time}:00`);
-    if (Number.isNaN(opensAt.getTime())) return null;
+    const opensAt = parseJakartaInput(`${form.registration_open_date}T${form.registration_open_time}:00`);
+    if (!opensAt) return null;
     const minimum = new Date(opensAt.getTime()
       + Number(form.registration_window_hours || 0) * 3_600_000
       + Number(form.registration_closes_before_minutes || 0) * 60_000);
     return firstEligibleSession(minimum, form.weekdays, form.start_time);
   }, [form.registration_closes_before_minutes, form.registration_open_date, form.registration_open_time, form.registration_window_hours, form.start_time, form.weekdays]);
-  const registrationOpensPreview = useMemo(() => {
-    const value = new Date(`${form.registration_open_date}T${form.registration_open_time}:00`);
-    return Number.isNaN(value.getTime()) ? null : value;
-  }, [form.registration_open_date, form.registration_open_time]);
+  const registrationOpensPreview = useMemo(
+    () => parseJakartaInput(`${form.registration_open_date}T${form.registration_open_time}:00`),
+    [form.registration_open_date, form.registration_open_time],
+  );
   const registrationDeadlinePreview = useMemo(() => registrationOpensPreview
     ? new Date(registrationOpensPreview.getTime() + Number(form.registration_window_hours || 0) * 3_600_000)
     : null, [form.registration_window_hours, registrationOpensPreview]);
@@ -150,8 +150,8 @@ export default function CheapClassManagement() {
     if (!form.start_time) return "Pilih jam belajar.";
     if (!form.weekdays.length) return "Pilih sedikitnya satu hari belajar.";
     if (form.weekdays.length > maximumWeekdays) return Number(form.session_count) === 1 ? "Paket 1 sesi hanya boleh memakai 1 hari belajar." : `Hari belajar maksimal ${maximumWeekdays}.`;
-    const opensAt = new Date(`${form.registration_open_date}T${form.registration_open_time}:00`);
-    if (Number.isNaN(opensAt.getTime())) return "Tanggal atau jam pembukaan belum benar.";
+    const opensAt = parseJakartaInput(`${form.registration_open_date}T${form.registration_open_time}:00`);
+    if (!opensAt) return "Tanggal atau jam pembukaan belum benar.";
     if (form.start_time >= "23:00") return "Sesi harus selesai pada hari yang sama. Pilih jam paling lambat 22.00.";
     if (opensAt.getTime() <= Date.now()) return "Waktu pembukaan sudah lewat. Pilih jam berikutnya.";
     if (!firstSessionPreview) return "Sesi pertama belum dapat dihitung dari hari belajar yang dipilih.";

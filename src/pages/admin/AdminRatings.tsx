@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDateTime } from "@/lib/date";
 import { API_BASE_URL } from "@/lib/http";
 import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
@@ -125,7 +126,7 @@ export default function AdminRatings() {
                                             </div>
                                             <div>
                                                 <p className="font-bold text-slate-900 text-sm">{item.student_name}</p>
-                                                <p className="text-xs text-slate-400">{item.created_at}</p>
+                                                <p className="text-xs text-slate-400">{formatWibDateTime(item.created_at)}</p>
                                             </div>
                                         </div>
                                     </td>

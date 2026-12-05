@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { formatWibDate, formatWibDateTime, formatWibTime } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, formatWibTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 
@@ -191,7 +191,12 @@ export default function TeacherCheapClasses({
         const actionSession = item.sessions.find((session) => session.status === "revision_requested") || item.sessions.find((session) => session.status === "report_required");
         const waitingSession = item.sessions.find((session) => session.status === "awaiting_admin_verification");
         const liveSession = item.sessions.find((session) => session.status === "in_progress");
-        const startableSession = item.sessions.find((session) => session.status === "scheduled" && new Date(session.starts_at).getTime() <= Date.now() + 10 * 60_000 && new Date(session.ends_at).getTime() > Date.now());
+        const startableSession = item.sessions.find((session) => {
+          if (session.status !== "scheduled") return false;
+          const startsMs = parseJakartaDateTime(session.starts_at)?.getTime();
+          const endsMs = parseJakartaDateTime(session.ends_at)?.getTime();
+          return startsMs != null && endsMs != null && startsMs <= Date.now() + 10 * 60_000 && endsMs > Date.now();
+        });
         return <article id={`cheap-class-${item.id}`} key={item.id} className="scroll-mt-24 rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div className="min-w-0"><p className="text-xs font-black uppercase tracking-widest text-indigo-600">Kelas Bersama · {item.session_count} sesi</p><h2 className="mt-2 break-words text-xl font-black text-slate-900">{item.subject_name}</h2><p className="mt-1 break-words text-sm font-bold text-slate-500">{item.education_level} · {item.grade} · {item.chapter}</p></div><span className={`self-start rounded-full px-3 py-1.5 text-xs font-black ${item.status === "confirmed" ? "bg-emerald-100 text-emerald-700" : item.status === "completed" ? "bg-slate-100 text-slate-600" : item.status === "cancelled" ? "bg-rose-50 text-rose-600" : "bg-indigo-50 text-indigo-700"}`}>{statusText[item.status] || item.status}</span></div>
           <div className="mt-5 grid gap-3 text-sm"><div className="flex gap-2 text-slate-700"><CalendarDays className="mt-0.5 shrink-0 text-indigo-500" size={17} /><div className="space-y-1 font-semibold">{item.sessions.map((session) => <p key={session.id} className={session.status === "completed" ? "text-slate-400" : ""}>Sesi {session.session_number}: {formatWibDateTime(session.starts_at, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}{` · ${sessionStatusLabel[session.status] || session.status}` }</p>)}</div></div><p className="flex gap-2 font-semibold text-slate-700"><Users className="text-indigo-500" size={17} />{item.confirmed_participants_count} peserta terkonfirmasi · minimum {item.minimum_participants}</p></div>

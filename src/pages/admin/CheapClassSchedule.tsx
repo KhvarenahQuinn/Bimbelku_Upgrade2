@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import http, { getApiError } from "@/lib/http";
-import { formatWibDate, formatWibDateTime, formatWibTimeRange } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, formatWibTimeRange, parseJakartaDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 
@@ -109,7 +109,11 @@ const statusText: Record<string, string> = {
 
 const teacherAttendanceText = (startsAt: string, checkedInAt?: string | null) => {
   if (!checkedInAt) return "Tutor belum absen";
-  const delayMinutes = Math.max(0, Math.round((new Date(checkedInAt).getTime() - new Date(startsAt).getTime()) / 60_000));
+  const checkedInMs = parseJakartaDateTime(checkedInAt)?.getTime();
+  const startsMs = parseJakartaDateTime(startsAt)?.getTime();
+  const delayMinutes = checkedInMs != null && startsMs != null
+    ? Math.max(0, Math.round((checkedInMs - startsMs) / 60_000))
+    : 0;
   return `${dateTime(checkedInAt)} · ${delayMinutes > 0 ? `terlambat ${delayMinutes} menit` : "tepat waktu"}`;
 };
 

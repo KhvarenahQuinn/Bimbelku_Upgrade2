@@ -23,7 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { formatWibDate, formatWibDateTime } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
 
@@ -339,7 +339,8 @@ function OfferCard({
   onReject: () => void;
 }) {
   const request = offer.booking_request;
-  const remaining = Math.max(0, new Date(offer.expires_at).getTime() - now);
+  const expiresMs = parseJakartaDateTime(offer.expires_at)?.getTime() ?? 0;
+  const remaining = Math.max(0, expiresMs - now);
   const totalSeconds = Math.floor(remaining / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);

@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDateTime } from "@/lib/date";
 import { formatStatusLabel } from "@/lib/statusLabels";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -259,10 +260,7 @@ function Document({ icon: Icon, label, url, optional, onOpen }: { icon: typeof I
 }
 
 function formatTimestamp(value: string | null | undefined) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
+  return formatWibDateTime(value, { fallback: "-" });
 }
 
 function stageLabel(stage?: Teacher["verification_stage"]) {

@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import PasswordInput from "@/components/PasswordInput";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import { isValidAccountNumber, sanitizeDigits } from "@/lib/validation";
 
@@ -274,7 +274,7 @@ export function TeacherBankSettings({ onSaved, payoutAmount, payoutAvailable = f
                      </div>
                   )}
 
-                  {payoutHoldUntil && new Date(payoutHoldUntil) > new Date() && (
+                  {payoutHoldUntil && (parseJakartaDateTime(payoutHoldUntil)?.getTime() ?? 0) > Date.now() && (
                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
                         Pencairan berikutnya ditahan sampai {formatWibDateTime(payoutHoldUntil, { dateStyle: "medium", timeStyle: "short" })} setelah perubahan rekening.
                      </div>

@@ -41,7 +41,7 @@ import {
   formatWibDateTime,
   formatWibTimeRange,
   jakartaIsoWeekday,
-  parseJakartaDateTime,
+  parseJakartaInput,
   toJakartaDateInput,
 } from "@/lib/date";
 import LearningFocusPicker, { type LearningFocusMode } from "@/components/LearningFocusPicker";
@@ -182,7 +182,7 @@ const earliestScheduleDate = (time: string, leadHours = 24) => {
   const threshold = new Date(Date.now() + leadHours * 60 * 60 * 1000);
   const thresholdDate = toJakartaDateInput(threshold);
   const [hourText = "00", minuteText = "00"] = time.split(":");
-  const candidate = parseJakartaDateTime(
+  const candidate = parseJakartaInput(
     `${thresholdDate}T${hourText.padStart(2, "0")}:${minuteText.padStart(2, "0")}`,
   );
   if (candidate && candidate.getTime() < threshold.getTime()) {
@@ -209,14 +209,14 @@ const preferredSlotTime = (slots: TimeSlot[], durationHours: DurationHours) => {
 };
 
 const timeRange = (value: string, durationHours: DurationHours) => {
-  const start = parseJakartaDateTime(value);
+  const start = parseJakartaInput(value);
   if (!start) return "--.--";
   const end = new Date(start.getTime() + durationHours * 3_600_000);
   return formatWibTimeRange(start, end, { withWib: false });
 };
 
 const fullSchedule = (value: string, durationHours: DurationHours) => {
-  const start = parseJakartaDateTime(value);
+  const start = parseJakartaInput(value);
   if (!start) return "-";
   const end = new Date(start.getTime() + durationHours * 3_600_000);
   return formatWibTimeRange(start, end, { includeDate: true, withWib: true });
@@ -435,7 +435,7 @@ export default function PackageBuilder() {
   const subjectsAreUnique = new Set(selectedSubjectIds).size === selectedSubjectIds.length;
   const scheduleTimestamps = subjects.flatMap((item) => item.schedules).filter(Boolean);
   const sortedScheduleStarts = scheduleTimestamps
-    .map((value) => new Date(value).getTime())
+    .map((value) => parseJakartaInput(value)?.getTime() ?? Number.NaN)
     .filter(Number.isFinite)
     .sort((a, b) => a - b);
   const schedulesDoNotOverlap = sortedScheduleStarts.every((start, index) =>
@@ -443,9 +443,10 @@ export default function PackageBuilder() {
   );
   const scheduleDates = scheduleTimestamps
     .map((value) => {
-      const date = new Date(value);
-      date.setHours(0, 0, 0, 0);
-      return date.getTime();
+      const parsed = parseJakartaInput(value);
+      const dayText = parsed ? toJakartaDateInput(parsed) : "";
+      if (!dayText) return Number.NaN;
+      return new Date(`${dayText}T00:00:00Z`).getTime();
     })
     .filter(Number.isFinite);
   const scheduleRangeDays = scheduleDates.length
@@ -1209,13 +1210,13 @@ export default function PackageBuilder() {
     setMode(pendingDraft.mode);
     setDurationHours(restoredDuration);
     const allowedRestoredDays = new Set(normalizeWeekdays(pendingDraft.subjects.flatMap((item) =>
-      Array.isArray(item.weekdays) && item.weekdays.length ? item.weekdays : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(schedule))),
+      Array.isArray(item.weekdays) && item.weekdays.length ? item.weekdays : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(parseJakartaInput(schedule)))),
     ), maxWeekdaysForSessions(savedPlan.session_count)));
     setSubjects(pendingDraft.subjects.map((item, index) => {
       const restoredDays = normalizeWeekdays(
         Array.isArray(item.weekdays) && item.weekdays.length
           ? item.weekdays
-          : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(schedule))),
+          : (item.schedules || []).map((schedule) => jakartaIsoWeekday(toJakartaDateInput(parseJakartaInput(schedule)))),
       ).filter((day) => allowedRestoredDays.has(day));
       const candidateTime = item.schedule_time?.slice(3, 5) === "00" ? item.schedule_time : restoredDefaultTime;
       const restoredTime = timeSlots.some((slot) => slot.start_time.slice(0, 5) === candidateTime)
@@ -1235,13 +1236,13 @@ export default function PackageBuilder() {
       };
       const savedSchedulesAreValid = restored.schedules.length === restored.session_count
         && restored.schedules.every((schedule) => {
-          const date = parseJakartaDateTime(schedule);
+          const date = parseJakartaInput(schedule);
           return Boolean(date)
             && timeSlots.some((slot) => slot.start_time.slice(0, 5) === schedule.slice(11, 16) && slotSupportsDuration(schedule.slice(11, 16), restoredDuration))
-            && restored.weekdays.includes(jakartaIsoWeekday(toJakartaDateInput(schedule)));
+            && restored.weekdays.includes(jakartaIsoWeekday(toJakartaDateInput(date)));
         });
       return savedSchedulesAreValid
-        ? { ...restored, schedules: [...restored.schedules].sort((a, b) => (parseJakartaDateTime(a)?.getTime() ?? 0) - (parseJakartaDateTime(b)?.getTime() ?? 0)) }
+        ? { ...restored, schedules: [...restored.schedules].sort((a, b) => (parseJakartaInput(a)?.getTime() ?? 0) - (parseJakartaInput(b)?.getTime() ?? 0)) }
         : rebuildSchedules(restored);
     }));
     setPromoCode(pendingDraft.promo_code || "");
@@ -2058,7 +2059,7 @@ export default function PackageBuilder() {
                   <div className="mt-4 rounded-2xl bg-indigo-50 p-4 text-sm text-indigo-900">
                     <p className="font-black">{item.subject_name || `Mapel ${subjectIndex + 1}`} · {item.schedules.length} pertemuan otomatis</p>
                     <p className="mt-1 text-xs font-medium leading-5 text-indigo-700">
-                      {item.schedules.length ? `${item.weekdays.map((day) => WEEKDAYS.find((option) => option.value === day)?.label).filter(Boolean).join(", ")} · ${formatWibDate(item.schedules[0], { dateStyle: "medium" })} sampai ${formatWibDate(item.schedules[item.schedules.length - 1], { dateStyle: "medium" })}. Jam tiap pertemuan dapat diubah di bawah.` : "Jadwal belum dipilih."}
+                      {item.schedules.length ? `${item.weekdays.map((day) => WEEKDAYS.find((option) => option.value === day)?.label).filter(Boolean).join(", ")} · ${formatWibDate(parseJakartaInput(item.schedules[0]), { dateStyle: "medium" })} sampai ${formatWibDate(parseJakartaInput(item.schedules[item.schedules.length - 1]), { dateStyle: "medium" })}. Jam tiap pertemuan dapat diubah di bawah.` : "Jadwal belum dipilih."}
                     </p>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-xs font-black">Lihat atau ubah tanggal dan jam tiap pertemuan</summary>
@@ -2074,7 +2075,7 @@ export default function PackageBuilder() {
                               onChange={(event) => {
                                 const nextSchedules = [...item.schedules];
                                 nextSchedules[index] = `${event.target.value}T${schedule.slice(11, 16)}`;
-                                nextSchedules.sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+                                nextSchedules.sort((a, b) => (parseJakartaInput(a)?.getTime() ?? 0) - (parseJakartaInput(b)?.getTime() ?? 0));
                                 updateSubject(item.key, { schedules: nextSchedules });
                               }}
                               className="min-h-10 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-bold text-slate-700"
@@ -2084,7 +2085,7 @@ export default function PackageBuilder() {
                               <div className="mt-2"><TimeSlotOptions value={schedule.slice(11, 16)} options={availableTimeSlots} onChoose={(time) => {
                                 const nextSchedules = [...item.schedules];
                                 nextSchedules[index] = `${schedule.slice(0, 10)}T${time}`;
-                                nextSchedules.sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+                                nextSchedules.sort((a, b) => (parseJakartaInput(a)?.getTime() ?? 0) - (parseJakartaInput(b)?.getTime() ?? 0));
                                 updateSubject(item.key, { schedules: nextSchedules });
                               }} /></div>
                             </details>

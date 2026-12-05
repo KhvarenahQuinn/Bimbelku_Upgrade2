@@ -1,4 +1,4 @@
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import { formatEvidenceStateLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -423,8 +423,10 @@ function CaseDetail({ type, item }: { type: CaseType; item: any }) {
   const booking = type === "dispute" ? item.booking : type === "completion" ? item : item.booking;
   const startedAt = booking?.session_started_at || booking?.student_confirmed_at;
   const endedAt = booking?.session_ended_at;
-  const durationMinutes = startedAt && endedAt
-    ? Math.max(0, Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 60000))
+  const startedMs = parseJakartaDateTime(startedAt)?.getTime();
+  const endedMs = parseJakartaDateTime(endedAt)?.getTime();
+  const durationMinutes = startedMs != null && endedMs != null
+    ? Math.max(0, Math.round((endedMs - startedMs) / 60000))
     : booking?.latest_learning_progress_report?.actual_duration_minutes;
   const progressReport = booking?.latest_learning_progress_report || item.latest_learning_progress_report;
 

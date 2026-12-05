@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Banknote, CheckCircle2, Clock3, Landmark, Loader2, LockKeyhole, RefreshCw, Send, ShieldAlert, WalletCards } from "lucide-react";
 import TeacherLayout from "@/components/TeacherLayout";
 import { Button } from "@/components/ui/button";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { useNavigate } from "react-router-dom";
 
@@ -36,7 +36,7 @@ export default function TeacherSalary() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const heldByBankChange = Boolean(data?.bank.payout_hold_until && new Date(data.bank.payout_hold_until).getTime() > Date.now());
+  const heldByBankChange = Boolean(data?.bank.payout_hold_until && (parseJakartaDateTime(data.bank.payout_hold_until)?.getTime() ?? 0) > Date.now());
   const numericAmount = useMemo(() => Number(amount.replace(/[^0-9]/g, "")) || 0, [amount]);
   const belowMinimum = Boolean(data && numericAmount < MINIMUM);
   const exceedsAvailable = Boolean(data && numericAmount > data.balances.available);

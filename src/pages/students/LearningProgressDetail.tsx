@@ -21,7 +21,7 @@ import {
 import LearningSessionHub from "@/components/LearningSessionHub";
 import StudentLayout from "@/components/StudentLayout";
 import { Button } from "@/components/ui/button";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 import { notify } from "@/lib/notify";
 import {
@@ -175,7 +175,7 @@ function PackageProgressDetail({ item, classes, onOpenReport }: { item: StudentP
   const subjectIds = new Set((item.subjects || []).map((subject) => subject.id));
   const relatedClasses = classes
     .filter((row) => row.package_subject_id && subjectIds.has(row.package_subject_id))
-    .sort((a, b) => new Date(b.start_at).getTime() - new Date(a.start_at).getTime());
+    .sort((a, b) => (parseJakartaDateTime(b.start_at)?.getTime() ?? 0) - (parseJakartaDateTime(a.start_at)?.getTime() ?? 0));
   const reports = relatedClasses.filter((row) => row.workspace?.latest_report);
 
   return (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, CalendarX2, Loader2, Monitor, MapPin } from "lucide-react";
+import { formatWibDate, formatWibDateTime } from "@/lib/date";
 import http, { getApiError } from "@/lib/http";
 
 type Range = { start_time: string; end_time: string };
@@ -9,8 +10,8 @@ type ScheduleResponse = {
   upcoming_bookings: Array<{ id: number; subject_name: string; student_name: string; learning_mode: "online" | "offline"; status: string; start_at: string; end_at: string }>;
 };
 
-const dateTime = (value: string) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(new Date(value));
-const date = (value: string) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeZone: "Asia/Jakarta" }).format(new Date(value + "T00:00:00+07:00"));
+const dateTime = (value: string) => formatWibDateTime(value);
+const date = (value: string) => formatWibDate(value, { dateStyle: "medium" });
 
 export default function TeacherScheduleAdminPanel({ teacherId }: { teacherId: number }) {
   const [data, setData] = useState<ScheduleResponse | null>(null);

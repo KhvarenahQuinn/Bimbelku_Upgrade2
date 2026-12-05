@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Bell, ChevronRight, CircleHelp, FileText, Landmark, Loader2, ShieldCheck, UserRound } from "lucide-react";
 import TeacherLayout from "@/components/TeacherLayout";
 import LogoutButton from "@/components/LogoutButton";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import { getCached } from "@/lib/http";
 
 type ProfileData = {
@@ -74,7 +74,7 @@ export default function TeacherAccount() {
                       ? `${data?.profile?.bank_name} · ••••${String(data?.profile?.account_number).replace(/\D+/g, "").slice(-4)}`
                       : "Rekening belum lengkap. Rekening disimpan saat pertama kali mencairkan dana."}
                   </p>
-                  {data?.profile?.payout_hold_until && new Date(data.profile.payout_hold_until).getTime() > Date.now() && (
+                  {data?.profile?.payout_hold_until && (parseJakartaDateTime(data.profile.payout_hold_until)?.getTime() ?? 0) > Date.now() && (
                     <p className="mt-1 text-xs font-bold text-amber-700">Pencairan ditahan sampai {formatWibDateTime(data.profile.payout_hold_until)}.</p>
                   )}
                 </div>

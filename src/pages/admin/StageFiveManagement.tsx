@@ -1,5 +1,5 @@
 import { notify } from "@/lib/notify";
-import { parseJakartaDateTime, toJakartaDateTimeInput } from "@/lib/date";
+import { parseJakartaInput, toJakartaDateTimeInput } from "@/lib/date";
 import { formatAudienceLabel, formatContextLabel } from "@/lib/statusLabels";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -444,7 +444,7 @@ function TimeSlotManager({ items, changed }: { items: TimeSlot[]; changed: () =>
 }
 function counts(tab: Tab, plans: Plan[], promotions: Promotion[], banners: Banner[], tutorials: Tutorial[]) { return tab === "plans" ? plans.length : tab === "promotions" ? promotions.length : tab === "banners" ? banners.length : tutorials.length; }
 function toLocal(value?: string | null) { return toJakartaDateTimeInput(value); }
-function toApiDateTime(value?: string | null) { if (!value) return null; const date = parseJakartaDateTime(value); return date ? date.toISOString() : value; }
+function toApiDateTime(value?: string | null) { if (!value) return null; const date = parseJakartaInput(value); return date ? date.toISOString() : value; }
 function withTimezoneAwareWindow<T extends { starts_at?: string | null; ends_at?: string | null }>(item: T): T {
   return { ...item, starts_at: toApiDateTime(item.starts_at), ends_at: toApiDateTime(item.ends_at) };
 }

@@ -1,5 +1,5 @@
 import { notify } from "@/lib/notify";
-import { formatWibDate, formatWibDateTime, toJakartaDateTimeInput } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, parseJakartaDateTime, toJakartaDateTimeInput } from "@/lib/date";
 import { formatSearchAge } from "@/lib/duration";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -168,11 +168,7 @@ const readPackageRows = (payload: PackageListResponse): PackageData[] | null => 
   return Array.isArray(payload?.data) ? payload.data : null;
 };
 
-const validDate = (value?: string | null): Date | null => {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
+const validDate = (value?: string | null): Date | null => parseJakartaDateTime(value);
 
 // The search window is the package's real 60-minute matching deadline. A
 // package can be labelled "no_teacher" while a retry is still scheduled, so

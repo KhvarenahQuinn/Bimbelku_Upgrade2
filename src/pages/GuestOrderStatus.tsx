@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
 import { notify } from "@/lib/notify";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError, getCached } from "@/lib/http";
 import { clearPendingGuestOrderDraft } from "@/lib/guestOrderDraft";
 import { updateStoredSessionUser, type StoredSessionUser } from "@/lib/session";
@@ -79,8 +79,9 @@ export default function GuestOrderStatus() {
   }, []);
 
   const remaining = useMemo(() => {
-    if (!status?.expires_at) return 0;
-    return Math.max(0, Math.floor((new Date(status.expires_at).getTime() - now) / 1000));
+    const expiresMs = parseJakartaDateTime(status?.expires_at)?.getTime();
+    if (expiresMs == null) return 0;
+    return Math.max(0, Math.floor((expiresMs - now) / 1000));
   }, [now, status?.expires_at]);
   const timeLabel = `${two(Math.floor(remaining / 3600))}:${two(Math.floor((remaining % 3600) / 60))}:${two(remaining % 60)}`;
 

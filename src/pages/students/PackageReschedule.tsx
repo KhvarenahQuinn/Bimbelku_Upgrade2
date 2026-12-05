@@ -5,7 +5,7 @@ import { AlertCircle, ArrowLeft, CalendarClock, CheckCircle2, Loader2, RefreshCw
 import StudentLayout from "@/components/StudentLayout";
 import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import http, { getApiError, getCached } from "@/lib/http";
-import { addJakartaDays, formatWibDate, jakartaIsoWeekday, parseJakartaDateTime, toJakartaDateInput } from "@/lib/date";
+import { addJakartaDays, formatWibDate, jakartaIsoWeekday, parseJakartaDateTime, parseJakartaInput, toJakartaDateInput } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import WorkspacePageIntro from "@/components/WorkspacePageIntro";
 
@@ -43,7 +43,8 @@ const WEEKDAYS = [
   { value: 4, short: "Kam" }, { value: 5, short: "Jum" }, { value: 6, short: "Sab" }, { value: 7, short: "Min" },
 ];
 const wibDateTime = (value: string) => {
-  const parsed = parseJakartaDateTime(value) || new Date(value);
+  const parsed = parseJakartaDateTime(value);
+  if (!parsed) return { date: "", time: "" };
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(parsed);
   const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
   return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}` };
@@ -52,7 +53,7 @@ const earliest = (time: string, leadHours = 24) => {
   const threshold = new Date(Date.now() + leadHours * 60 * 60 * 1000);
   const thresholdDate = toJakartaDateInput(threshold);
   const [hourText = "00", minuteText = "00"] = time.split(":");
-  const candidate = parseJakartaDateTime(
+  const candidate = parseJakartaInput(
     `${thresholdDate}T${hourText.padStart(2, "0")}:${minuteText.padStart(2, "0")}`,
   );
   if (candidate && candidate.getTime() < threshold.getTime()) {
@@ -193,7 +194,7 @@ export default function PackageReschedule() {
             ) : (
               <div className="mt-4"><p className="mb-2 text-xs font-black uppercase tracking-wider text-slate-500">Hari belajar · pilih paling banyak {Math.min(4, draft.count)}</p><div className="grid grid-cols-4 gap-2 sm:grid-cols-7">{WEEKDAYS.map((day)=>{const active=draft.weekdays.includes(day.value); const disabled=!active&&draft.weekdays.length>=Math.min(4,draft.count); return <button key={day.value} type="button" disabled={disabled} aria-pressed={active} onClick={()=>{const days=active?draft.weekdays.filter(v=>v!==day.value):[...draft.weekdays,day.value].sort((a,b)=>a-b); update(draft.id,{weekdays:days});}} className={`min-h-11 rounded-xl border text-xs font-black ${active?"border-indigo-600 bg-indigo-600 text-white":"border-slate-200 bg-white text-slate-600 disabled:opacity-30"}`}>{day.short}</button>})}</div><p className="mt-2 text-xs text-slate-500">Ketuk hari aktif untuk membatalkannya, lalu pilih hari lain.</p></div>
             )}
-            <div className="mt-5 rounded-2xl bg-slate-50 p-4"><p className="flex items-center gap-2 text-sm font-black text-slate-800"><CalendarClock size={17}/>Tanggal pertemuan</p><ol className="mt-3 grid gap-2 sm:grid-cols-2">{draft.schedules.map((schedule,index)=>{ const dateErr = sessionErrors[index]; return <li key={`${draft.id}-${index}`} className="rounded-xl bg-white p-3 text-xs font-bold text-slate-600"><span>{index+1}. {formatWibDate(schedule,{weekday:"short",day:"numeric",month:"short"})} · {draft.time.replace(":", ".")} WIB</span>{draft.count > 1 && <><input type="date" aria-label={`Tanggal sesi ${index + 1}`} aria-invalid={Boolean(dateErr)} min={earliest(draft.time, bookingLeadHours)} value={schedule.slice(0,10)} onChange={(e)=>setDrafts(current=>current.map(item=>{if(item.id!==draft.id)return item; const schedules=[...item.schedules]; schedules[index]=`${e.target.value}T${item.time}`; schedules.sort((a,b)=>(parseJakartaDateTime(a)?.getTime()??0)-(parseJakartaDateTime(b)?.getTime()??0)); return {...item,schedules};}))} className={`form-field mt-2 ${dateErr ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : ""}`}/>{dateErr && <p className="mt-1 text-xs font-semibold text-rose-600">{dateErr}</p>}</>}</li>; })}</ol>{draft.schedules.length !== draft.count && <p className="mt-3 text-xs font-bold text-amber-700">Pilih setidaknya satu hari belajar agar {draft.count} tanggal sesi dapat disusun.</p>}</div>
+            <div className="mt-5 rounded-2xl bg-slate-50 p-4"><p className="flex items-center gap-2 text-sm font-black text-slate-800"><CalendarClock size={17}/>Tanggal pertemuan</p><ol className="mt-3 grid gap-2 sm:grid-cols-2">{draft.schedules.map((schedule,index)=>{ const dateErr = sessionErrors[index]; return <li key={`${draft.id}-${index}`} className="rounded-xl bg-white p-3 text-xs font-bold text-slate-600"><span>{index+1}. {formatWibDate(parseJakartaInput(schedule),{weekday:"short",day:"numeric",month:"short"})} · {draft.time.replace(":", ".")} WIB</span>{draft.count > 1 && <><input type="date" aria-label={`Tanggal sesi ${index + 1}`} aria-invalid={Boolean(dateErr)} min={earliest(draft.time, bookingLeadHours)} value={schedule.slice(0,10)} onChange={(e)=>setDrafts(current=>current.map(item=>{if(item.id!==draft.id)return item; const schedules=[...item.schedules]; schedules[index]=`${e.target.value}T${item.time}`; schedules.sort((a,b)=>(parseJakartaInput(a)?.getTime()??0)-(parseJakartaInput(b)?.getTime()??0)); return {...item,schedules};}))} className={`form-field mt-2 ${dateErr ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : ""}`}/>{dateErr && <p className="mt-1 text-xs font-semibold text-rose-600">{dateErr}</p>}</>}</li>; })}</ol>{draft.schedules.length !== draft.count && <p className="mt-3 text-xs font-bold text-amber-700">Pilih setidaknya satu hari belajar agar {draft.count} tanggal sesi dapat disusun.</p>}</div>
           </section>; })}
         </div>
         <div className="sticky bottom-20 z-20 rounded-2xl border border-indigo-100 bg-white/95 p-3 shadow-xl backdrop-blur sm:bottom-4"><button onClick={submit} disabled={saving||!drafts.length} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-black text-white disabled:opacity-50">{saving?<Loader2 className="animate-spin" size={18}/>:<CheckCircle2 size={18}/>} {saving?"Menyimpan & mencari tutor…":"Simpan Jadwal & Cari Tutor Lagi"}</button></div>

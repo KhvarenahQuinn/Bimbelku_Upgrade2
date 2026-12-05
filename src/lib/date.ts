@@ -26,7 +26,10 @@ export type WibTimeRangeOptions = {
   dateOptions?: Intl.DateTimeFormatOptions;
 };
 
-export function parseJakartaDateTime(value?: string | Date | null): Date | null {
+function normalizeWithDefaultOffset(
+  value: string | Date | null | undefined,
+  defaultOffset: "Z" | "+07:00",
+): Date | null {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value;
   }
@@ -41,11 +44,31 @@ export function parseJakartaDateTime(value?: string | Date | null): Date | null 
   } else if (!HAS_TIMEZONE_RE.test(trimmed) && LOCAL_DATETIME_RE.test(trimmed)) {
     const withT = trimmed.replace(" ", "T");
     const hasSeconds = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(withT);
-    normalized = `${hasSeconds ? withT : `${withT}:00`}+07:00`;
+    normalized = `${hasSeconds ? withT : `${withT}:00`}${defaultOffset}`;
   }
 
   const parsed = new Date(normalized);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Parses API/persisted date strings into an instant. Naive datetime strings
+ * lacking an explicit offset (`YYYY-MM-DD HH:mm:ss` or `YYYY-MM-DDTHH:mm:ss`)
+ * are normalized as UTC (`Z`) so formatting to Asia/Jakarta (WIB) never shifts
+ * them -7 hours in WIB browsers, while zoned strings (`Z` or `±HH:MM`) are
+ * preserved untouched. Date-only strings (`YYYY-MM-DD`) stay Jakarta midnight.
+ */
+export function parseJakartaDateTime(value?: string | Date | null): Date | null {
+  return normalizeWithDefaultOffset(value, "Z");
+}
+
+/**
+ * Parses Jakarta wall-clock picker values (e.g. `<input type="datetime-local">`
+ * or `${date}T${time}` schedule inputs) where an unzoned string represents
+ * WIB (`+07:00`) rather than UTC.
+ */
+export function parseJakartaInput(value?: string | Date | null): Date | null {
+  return normalizeWithDefaultOffset(value, "+07:00");
 }
 
 export function toJakartaDateInput(value: Date | string | null = new Date()): string {

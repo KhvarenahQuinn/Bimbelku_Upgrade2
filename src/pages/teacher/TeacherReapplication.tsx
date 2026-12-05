@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notify";
+import { formatWibDateTime } from "@/lib/date";
 import { API_BASE_URL } from "@/lib/apiBase";
 import axios from "axios";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -98,12 +99,8 @@ const DOCUMENT_RULES: Record<FileKey, { label: string; required: boolean; extens
   cv_file: { label: "CV atau ringkasan pengalaman", required: false, extensions: ["pdf"], hint: "Opsional, format PDF." },
 };
 
-const formatDateTime = (value: string | null): string => {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("id-ID", { dateStyle: "long", timeStyle: "short", timeZone: "Asia/Jakarta" });
-};
+const formatDateTime = (value: string | null): string =>
+  formatWibDateTime(value, { dateStyle: "long", timeStyle: "short", fallback: "" });
 
 const fieldError = (errors: Record<string, string>, key: string) => errors[key];
 

@@ -1,4 +1,4 @@
-import { formatWibDateTime, formatWibTime } from "@/lib/date";
+import { formatWibDateTime, formatWibTime, parseJakartaDateTime } from "@/lib/date";
 import { formatDisputeStatusLabel, formatRefundStatusLabel } from "@/lib/statusLabels";
 import { notify } from "@/lib/notify";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
@@ -205,11 +205,7 @@ const presenceProblemOptions = [
 
 const rupiah = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 
-const validDate = (value?: string | null): Date | null => {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
+const validDate = (value?: string | null): Date | null => parseJakartaDateTime(value);
 
 const dateTime = (value?: string | null) =>
   formatWibDateTime(value, { dateStyle: "full", timeStyle: "short", fallback: "Jadwal belum tersedia" });

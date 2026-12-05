@@ -1,5 +1,5 @@
 import { notify } from "@/lib/notify";
-import { formatWibDate, formatWibTimeRange, toJakartaDateTimeInput } from "@/lib/date";
+import { formatWibDate, formatWibTimeRange, parseJakartaDateTime, toJakartaDateTimeInput } from "@/lib/date";
 import { formatDisputeStatusLabel, formatPayoutStatusLabel, formatStatusLabel } from "@/lib/statusLabels";
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -198,11 +198,7 @@ const normalizeClasses = (payload: unknown): TeacherClass[] => {
   return items.map(normalizeTeacherClass).filter((item): item is TeacherClass => item !== null);
 };
 
-const parseDate = (value?: string) => {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
+const parseDate = (value?: string) => parseJakartaDateTime(value);
 
 const isAdminReviewStatus = (status?: string | null) =>
   String(status ?? "").trim().toLowerCase().replace(/\s+/g, "_") === "admin_review_required";

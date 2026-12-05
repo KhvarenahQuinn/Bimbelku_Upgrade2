@@ -1,4 +1,4 @@
-import { formatWibDate, formatWibDateTime } from "@/lib/date";
+import { formatWibDate, formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -220,8 +220,8 @@ export default function Dashboard() {
       .flatMap((item) => Array.isArray(item.subjects) ? item.subjects : [])
       .flatMap((subject) => (Array.isArray(subject.sessions) ? subject.sessions : [])
         .map((session) => ({ ...session, subject: subject.name })))
-      .filter((session) => new Date(session.start_at).getTime() >= now)
-      .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
+      .filter((session) => (parseJakartaDateTime(session.start_at)?.getTime() ?? Number.NEGATIVE_INFINITY) >= now)
+      .sort((a, b) => (parseJakartaDateTime(a.start_at)?.getTime() ?? 0) - (parseJakartaDateTime(b.start_at)?.getTime() ?? 0))
       .slice(0, 3);
   }, [data.packages]);
 
@@ -266,7 +266,7 @@ export default function Dashboard() {
               <section className="grid grid-cols-3 gap-2 sm:gap-3">
                 <Summary icon={BookOpenCheck} label="Sisa sesi" value={`${activePackage.remaining_sessions}`} color="bg-indigo-600" />
                 <Summary icon={UserRound} label="Mata pelajaran" value={`${activePackage.subjects.length}`} color="bg-emerald-600" />
-                <Summary icon={CalendarDays} label="Masa aktif" value={activePackage.expires_at ? `${Math.max(0, Math.ceil((new Date(activePackage.expires_at).getTime() - Date.now()) / 86_400_000))} hari` : "Belum aktif"} color="bg-orange-500" />
+                <Summary icon={CalendarDays} label="Masa aktif" value={activePackage.expires_at ? `${Math.max(0, Math.ceil(((parseJakartaDateTime(activePackage.expires_at)?.getTime() ?? Date.now()) - Date.now()) / 86_400_000))} hari` : "Belum aktif"} color="bg-orange-500" />
               </section>
             )}
 

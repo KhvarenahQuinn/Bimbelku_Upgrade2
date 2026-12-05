@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, Copy, FileSpreadsheet, FileText, Loader2, RefreshCw, RotateCcw, Search } from "lucide-react";
 import http, { getApiError } from "@/lib/http";
+import { formatWibDateTime, toJakartaDateInput } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { showFilePreview } from "@/lib/filePreview";
 
@@ -122,18 +123,16 @@ const parseDownloadFilename = (disposition: unknown, fallback: string) => {
 const money = (value: number | string) =>
   new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(value || 0));
 
-const dateTime = (value: string) =>
-  new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(new Date(value));
+const dateTime = (value: string) => formatWibDateTime(value);
 
 const start = new Date();
 start.setDate(1);
-const iso = (value: Date) => value.toISOString().slice(0, 10);
 const initial: Filters = {
   q: "",
   event_type: "",
   account_code: "",
-  date_from: iso(start),
-  date_to: iso(new Date()),
+  date_from: toJakartaDateInput(start),
+  date_to: toJakartaDateInput(new Date()),
   min_amount: "",
   max_amount: "",
   sort: "newest",
