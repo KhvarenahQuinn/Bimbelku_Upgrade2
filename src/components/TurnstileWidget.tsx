@@ -8,6 +8,8 @@ export interface TurnstileWidgetHandle {
 
 interface TurnstileWidgetProps {
   onTokenChange: (token: string) => void;
+  onExpire?: () => void;
+  onError?: (errorCode: string) => void;
   resetKey?: number;
   resetTrigger?: number;
   retryTrigger?: number;
@@ -38,7 +40,7 @@ export const TURNSTILE_STALL_MESSAGE =
   "Verifikasi keamanan Cloudflare tidak dapat dimuat. Skripnya terblokir ekstensi peramban, pengaturan privasi, atau kebijakan CSP jaringan ini.";
 
 const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(function TurnstileWidget(
-  { onTokenChange, resetKey, resetTrigger, retryTrigger, onStatusChange, action = "register" },
+  { onTokenChange, onExpire, onError, resetKey, resetTrigger, retryTrigger, onStatusChange, action = "register" },
   ref,
 ) {
   const effectiveResetKey = resetKey ?? resetTrigger ?? 0;
@@ -50,35 +52,50 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
   const renderAttemptedRef = useRef(false);
   const scriptReadyRef = useRef(false);
   const renderWidgetRef = useRef<() => void>(() => {});
+  const mountedRef = useRef(false);
   const [token, setToken] = useState<string>("");
   const [status, setStatus] = useState<TurnstileStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
-  // Keep callbacks current without tying the widget lifecycle to parent renders.
-  const onTokenChangeRef = useRef(onTokenChange);
-  const onStatusChangeRef = useRef(onStatusChange);
-  onStatusChangeRef.current = onStatusChange;
-  const onVerifyRef = useRef<(token: string) => void>(() => {});
-  const onExpireRef = useRef<() => void>(() => {});
-  const onErrorRef = useRef<(errorCode: string) => void>(() => {});
-  onTokenChangeRef.current = onTokenChange;
-  onVerifyRef.current = (verifiedToken) => {
+  /**
+   * Semua callback induk disimpan di ref. Parent yang re-render (mis. saat
+   * status/token berubah) tidak boleh mengubah identitas callback yang dipakai
+   * Cloudflare, karena itu memicu render ulang widget tanpa henti.
+   */
+  const callbacksRef = useRef({ onTokenChange, onExpire, onError, onStatusChange });
+  useEffect(() => {
+    callbacksRef.current = { onTokenChange, onExpire, onError, onStatusChange };
+  });
+
+  const handleVerified = useCallback((verifiedToken: string) => {
+    // Token disinkronkan ke induk lewat effect `[token]` agar tidak dobel.
     setToken(verifiedToken);
     setStatus("verified");
     setErrorMessage("");
-  };
-  onExpireRef.current = () => {
+  }, []);
+
+  const handleExpired = useCallback(() => {
     setToken("");
-    onTokenChangeRef.current("");
+    callbacksRef.current.onTokenChange("");
+    callbacksRef.current.onExpire?.();
     setStatus("expired");
     setErrorMessage("Verifikasi keamanan kedaluwarsa. Selesaikan ulang verifikasi sebelum mengirim.");
-  };
-  onErrorRef.current = (errorCode) => {
+  }, []);
+
+  const handleWidgetError = useCallback((errorCode: string) => {
     setToken("");
-    onTokenChangeRef.current("");
+    callbacksRef.current.onTokenChange("");
+    callbacksRef.current.onError?.(errorCode);
     setStatus("error");
     setErrorMessage(`Verifikasi keamanan gagal (kode: ${errorCode}). Pastikan hostname terdaftar di Cloudflare Turnstile atau muat ulang.`);
-  };
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const resetHandlerRef = useRef<() => void>(() => {});
 
@@ -92,7 +109,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
   // Status keluar ke form induk agar tombol kirim bisa menjelaskan kegagalan,
   // bukan menyuruh pengguna menyelesaikan tantangan yang tidak pernah muncul.
   useEffect(() => {
-    onStatusChangeRef.current?.(status);
+    callbacksRef.current.onStatusChange?.(status);
   }, [status]);
 
   /**
@@ -155,6 +172,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
       const handleExistingLoad = () => {
         existingScript.removeEventListener("load", handleExistingLoad);
         existingScript.removeEventListener("error", handleExistingError);
+        if (!mountedRef.current) return;
         scriptReadyRef.current = true;
         renderWidgetRef.current?.();
         setStatus("ready");
@@ -184,6 +202,9 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
       }
       script.removeEventListener("load", handleLoad);
       script.removeEventListener("error", handleError);
+      // Skrip bisa selesai dimuat setelah komponen unmount; jangan render ke
+      // container yang sudah lepas dari DOM.
+      if (!mountedRef.current) return;
       scriptLoadedRef.current = true;
       scriptReadyRef.current = true;
       try {
@@ -233,7 +254,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
   const theme = "light";
 
   renderWidgetRef.current = () => {
-    if (!scriptReadyRef.current || !containerRef.current || !window.turnstile || !siteKey) return;
+    if (!mountedRef.current || !scriptReadyRef.current || !containerRef.current || !window.turnstile || !siteKey) return;
     // Prevent "Turnstile has already been rendered in this container" without resetting a freshly mounted widget.
     if (widgetIdRef.current !== null) {
       return;
@@ -245,9 +266,9 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
       sitekey: siteKey,
       action,
       theme,
-      callback: (verifiedToken: string) => onVerifyRef.current(verifiedToken),
-      "expired-callback": () => onExpireRef.current(),
-      "error-callback": (errorCode: string) => onErrorRef.current(errorCode),
+      callback: handleVerified,
+      "expired-callback": handleExpired,
+      "error-callback": handleWidgetError,
     });
   };
 
@@ -268,9 +289,9 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
     };
   }, [siteKey, action, theme]);
 
-  // Sync token to parent - only depends on token, not on onTokenChange reference
+  // Sync token to parent - only depends on token, not on callback identities
   useEffect(() => {
-    onTokenChangeRef.current(token);
+    callbacksRef.current.onTokenChange(token);
   }, [token]);
 
   const handleRetry = useCallback(() => {
@@ -291,7 +312,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
     scriptReadyRef.current = false;
     // Do NOT remove the global script tag
     setToken("");
-    onTokenChangeRef.current("");
+    callbacksRef.current.onTokenChange("");
     setStatus("idle");
     setErrorMessage("");
     retryTimeoutRef.current = setTimeout(() => {
@@ -311,6 +332,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
         const handleRetryLoad = () => {
           script.removeEventListener("load", handleRetryLoad);
           script.removeEventListener("error", handleRetryError);
+          if (!mountedRef.current) return;
           scriptLoadedRef.current = true;
           scriptReadyRef.current = true;
           renderWidgetRef.current();
@@ -340,7 +362,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
 
   const performReset = useCallback(() => {
     setToken("");
-    onTokenChangeRef.current("");
+    callbacksRef.current.onTokenChange("");
     setErrorMessage("");
     const activeSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
     if (!activeSiteKey) {
@@ -382,7 +404,7 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
       )}
       <div
         ref={containerRef}
-        className={`cf-turnstile max-w-full ${status === "ready" || status === "verified" ? "flex justify-center" : "hidden"}`}
+        className={`cf-turnstile max-w-full ${status === "idle" ? "hidden" : "flex justify-center"}`}
         data-sitekey={siteKey}
       />
       {status === "loading" && (
@@ -402,10 +424,10 @@ const TurnstileWidget = forwardRef<TurnstileWidgetHandle, TurnstileWidgetProps>(
           )}
           <button
             type="button"
-            onClick={handleRetry}
+            onClick={status === "stalled" ? handleRetry : performReset}
             className="mt-3 min-h-11 rounded-lg px-2 text-sm font-bold text-orange-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2"
           >
-            Muat ulang verifikasi
+            Muat Ulang Verifikasi
           </button>
         </div>
       )}

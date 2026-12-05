@@ -6,7 +6,7 @@ import TeacherLayout from "@/components/TeacherLayout";
 import ChangePasswordDialog from "@/components/ChangePasswordDialog";
 import PasswordInput from "@/components/PasswordInput";
 import { formatAccountDate } from "@/lib/date";
-import http, { getApiError, getCached } from "@/lib/http";
+import http, { getApiError, getApiErrorDetails, getCached } from "@/lib/http";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
@@ -119,11 +119,19 @@ export default function TeacherSettings() {
     if (!user?.email || resetLinkSending || resetLinkCooldown > 0) return;
     setResetLinkSending(true);
     try {
-      await http.post("/forgot-password", { email: user.email });
+      // Endpoint terautentikasi: email tujuan berasal dari sesi tutor, bukan
+      // input form, sehingga tidak ada gate Turnstile di halaman profil.
+      await http.post("/user/password-reset-link");
       setResetLinkSent(true);
       setResetLinkCooldown(60);
-    } catch {
-      notify.error("Link reset kata sandi gagal dikirim. Coba lagi beberapa saat.");
+      notify.success("Link reset kata sandi telah dikirim ke email akun Anda.");
+    } catch (error) {
+      const details = getApiErrorDetails(error, "Link reset kata sandi gagal dikirim. Coba lagi beberapa saat.");
+      if (details.code === "password_reset_cooldown") {
+        setResetLinkSent(true);
+        setResetLinkCooldown(details.retryAfterSeconds || 60);
+      }
+      notify.error(details.message);
     } finally {
       setResetLinkSending(false);
     }

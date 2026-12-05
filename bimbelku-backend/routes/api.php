@@ -135,6 +135,11 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
     Route::post('/user', [UserController::class, 'update']);
     Route::put('/user/password', [UserController::class, 'updatePassword'])
         ->middleware('throttle:account-password-change');
+    // Reset lewat email untuk pengguna yang sudah login. Tujuan email selalu
+    // diambil dari sesi, bukan input klien, jadi endpoint ini tidak butuh
+    // Turnstile. Jalur publik /forgot-password tetap memakai Turnstile.
+    Route::post('/user/password-reset-link', [PasswordResetController::class, 'sendResetLinkForAuthenticatedUser'])
+        ->middleware('throttle:account-password-reset-link');
     Route::post('/user/set-initial-password', [UserController::class, 'setInitialPassword'])
         ->middleware('throttle:account-password-change');
     Route::post('/logout', [AuthController::class, 'logout']);

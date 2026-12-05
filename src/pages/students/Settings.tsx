@@ -97,7 +97,9 @@ export default function Settings() {
 
     setResetLinkSending(true);
     try {
-      await http.post("/forgot-password", { email });
+      // Endpoint terautentikasi: tujuan email selalu diambil dari sesi, jadi
+      // tidak perlu token Turnstile seperti halaman /forgot-password publik.
+      await http.post("/user/password-reset-link");
       setResetLinkSent(true);
       setResetLinkCooldown(60);
       notify.success("Link reset kata sandi telah dikirim ke email akun Anda.");
