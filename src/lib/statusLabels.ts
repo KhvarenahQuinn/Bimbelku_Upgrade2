@@ -165,6 +165,33 @@ const CONTEXT_LABELS: Record<string, string> = {
   general: "Umum",
 };
 
+const OFFER_REJECTION_REASON_LABELS: Record<string, string> = {
+  schedule: "Jadwal tidak sesuai / bentrok",
+  schedule_conflict: "Jadwal tidak sesuai / bentrok",
+  conflict: "Jadwal tidak sesuai / bentrok",
+  capacity: "Kapasitas mengajar penuh",
+  subject: "Mata pelajaran tidak sesuai",
+  material: "Materi tidak sesuai kompetensi tutor",
+  location: "Lokasi terlalu jauh / di luar jangkauan",
+  too_far: "Lokasi terlalu jauh / di luar jangkauan",
+  personal: "Alasan pribadi / berhalangan",
+  expired: "Penawaran kedaluwarsa tanpa jawaban",
+  no_response: "Tidak dijawab hingga batas waktu",
+  unavailable: "Tutor sedang tidak tersedia",
+  other: "Alasan lainnya",
+};
+
+const STRUCTURAL_OFFER_REJECTION_REASONS = new Set([
+  "schedule",
+  "schedule_conflict",
+  "conflict",
+  "subject",
+  "material",
+  "capacity",
+  "location",
+  "too_far",
+]);
+
 function normalizeEnumKey(value?: string | null): string {
   return String(value ?? "").trim().toLowerCase();
 }
@@ -213,4 +240,32 @@ export function formatAudienceLabel(audience?: string | null, fallback = "-"): s
 
 export function formatContextLabel(context?: string | null, fallback = "-"): string {
   return lookupLabel(CONTEXT_LABELS, context, fallback);
+}
+
+function parseOfferRejectionCode(reason?: string | null): { code: string; note: string } {
+  const trimmed = String(reason ?? "").trim();
+  if (!trimmed) return { code: "", note: "" };
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0) {
+    const rawCode = normalizeEnumKey(trimmed.slice(0, colonIdx)).replace(/\s+/g, "_");
+    const note = trimmed.slice(colonIdx + 1).trim();
+    return { code: rawCode, note };
+  }
+  return { code: normalizeEnumKey(trimmed).replace(/\s+/g, "_"), note: "" };
+}
+
+export function isStructuralOfferRejectionReason(reason?: string | null): boolean {
+  const { code } = parseOfferRejectionCode(reason);
+  return code !== "" && STRUCTURAL_OFFER_REJECTION_REASONS.has(code);
+}
+
+export function formatOfferRejectionReason(reason?: string | null, fallback = "-"): string {
+  const trimmed = String(reason ?? "").trim();
+  if (!trimmed) return fallback;
+  const { code, note } = parseOfferRejectionCode(trimmed);
+  const label = OFFER_REJECTION_REASON_LABELS[code];
+  if (label) {
+    return note ? `${label} (${note})` : label;
+  }
+  return trimmed;
 }
