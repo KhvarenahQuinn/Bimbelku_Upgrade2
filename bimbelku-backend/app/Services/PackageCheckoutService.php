@@ -216,8 +216,11 @@ class PackageCheckoutService
                         'package_subject_id' => $updatedRequest->package_subject_id,
                     ],
                 ]);
+                $renewalNotificationKey = $offer->wasRecentlyCreated
+                    ? "package-renewal-offer:{$offer->id}:{$preferred->id}"
+                    : "package-renewal-offer:{$offer->id}:{$preferred->id}:wave-{$updatedRequest->matching_attempts}";
                 Notification::updateOrCreate(
-                    ['unique_key' => "package-renewal-offer:{$offer->id}:{$preferred->id}"],
+                    ['unique_key' => $renewalNotificationKey],
                     [
                         'user_id' => $preferred->id,
                         'title' => 'Permintaan perpanjangan tutor',
@@ -468,7 +471,12 @@ class PackageCheckoutService
                 $subject->update(['status' => 'matching', 'assigned_teacher_id' => null]);
                 $bookingRequest = $subject->bookingRequest;
                 $beforeStatus = $bookingRequest?->status;
+                $location = $this->resolveOfflineLocation($package, $bookingRequest);
                 $bookingRequest?->update([
+                    'address' => $location['address'],
+                    'maps_link' => $location['maps_link'],
+                    'latitude' => $location['latitude'],
+                    'longitude' => $location['longitude'],
                     'status' => 'matching',
                     'matched_teacher_id' => null,
                     'teacher_response_deadline' => null,
@@ -708,6 +716,7 @@ class PackageCheckoutService
                 $teacherNet = $sessionEarnings['teacher_net_amount'];
                 $hourlyGross = $gross / $durationHours;
                 $anchor = $subject->bookingRequest;
+                $location = $this->resolveOfflineLocation($package, $anchor);
                 $bookingRequest = $session->sequence === 1 && $anchor
                     ? $anchor
                     : BookingRequest::create([
@@ -726,16 +735,20 @@ class PackageCheckoutService
                         'start_time' => $session->scheduled_start_at->format('H:i:s'),
                         'end_time' => $session->scheduled_end_at->format('H:i:s'),
                         'duration_hours' => $durationHours,
-                        'address' => $package->learning_mode === 'offline' ? $package->address : null,
-                        'maps_link' => $package->learning_mode === 'offline' ? $package->maps_link : null,
-                        'latitude' => $package->learning_mode === 'offline' ? $package->student->latitude : null,
-                        'longitude' => $package->learning_mode === 'offline' ? $package->student->longitude : null,
+                        'address' => $location['address'],
+                        'maps_link' => $location['maps_link'],
+                        'latitude' => $location['latitude'],
+                        'longitude' => $location['longitude'],
                         'status' => 'confirmed',
                         'hourly_rate' => $hourlyGross,
                         'total_amount' => $gross,
                     ]);
 
                 $bookingRequest->update([
+                    'address' => $location['address'],
+                    'maps_link' => $location['maps_link'],
+                    'latitude' => $location['latitude'],
+                    'longitude' => $location['longitude'],
                     'matched_teacher_id' => $subject->assigned_teacher_id,
                     'status' => 'confirmed',
                     'hourly_rate' => $hourlyGross,
@@ -985,5 +998,77 @@ class PackageCheckoutService
     private function teacherAvailableAt(User $teacher, Carbon $start, Carbon $end): bool
     {
         return $this->matchingService->teacherAvailableAt($teacher, $start, $end);
+    }
+
+    /**
+     * Resolve confirmed offline location details for a package booking request, preferring
+     * the order anchor and package Google Maps link before falling back to student profile.
+     *
+     * @return array{address: ?string, maps_link: ?string, latitude: ?float, longitude: ?float}
+     */
+    private function resolveOfflineLocation(LearningPackage $package, ?BookingRequest $anchor = null): array
+    {
+        if ($package->learning_mode !== 'offline') {
+            return [
+                'address' => null,
+                'maps_link' => null,
+                'latitude' => null,
+                'longitude' => null,
+            ];
+        }
+
+        $package->loadMissing('student');
+        $student = $package->student;
+
+        $address = collect([$anchor?->address, $package->address, $student?->address])
+            ->first(fn ($value) => filled($value));
+        $mapsLink = collect([$anchor?->maps_link, $package->maps_link, $student?->maps_link])
+            ->first(fn ($value) => filled($value));
+
+        $latitude = null;
+        $longitude = null;
+
+        if ($anchor?->latitude !== null && $anchor?->longitude !== null) {
+            $latitude = round((float) $anchor->latitude, 7);
+            $longitude = round((float) $anchor->longitude, 7);
+        }
+
+        $resolver = app(GoogleMapsLinkResolver::class);
+        foreach ([$anchor?->maps_link, $package->maps_link] as $orderLink) {
+            if ($latitude !== null && $longitude !== null) {
+                break;
+            }
+            if (filled($orderLink)) {
+                $parsed = $resolver->extractCoordinates((string) $orderLink);
+                if ($parsed !== null) {
+                    $latitude = $parsed['latitude'];
+                    $longitude = $parsed['longitude'];
+                }
+            }
+        }
+
+        if (($latitude === null || $longitude === null) && $student?->latitude !== null && $student?->longitude !== null) {
+            $latitude = round((float) $student->latitude, 7);
+            $longitude = round((float) $student->longitude, 7);
+        }
+
+        if (($latitude === null || $longitude === null) && filled($student?->maps_link)) {
+            $parsed = $resolver->extractCoordinates((string) $student->maps_link);
+            if ($parsed !== null) {
+                $latitude = $parsed['latitude'];
+                $longitude = $parsed['longitude'];
+            }
+        }
+
+        if ($mapsLink === null && $latitude !== null && $longitude !== null) {
+            $mapsLink = sprintf('https://www.google.com/maps?q=%s,%s', $latitude, $longitude);
+        }
+
+        return [
+            'address' => is_string($address) ? trim($address) : $address,
+            'maps_link' => is_string($mapsLink) ? trim($mapsLink) : $mapsLink,
+            'latitude' => $latitude,
+            'longitude' => $longitude,
+        ];
     }
 }

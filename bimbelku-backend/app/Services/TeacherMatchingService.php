@@ -143,37 +143,84 @@ class TeacherMatchingService
             ->when($offerCycleResetAt, fn ($query) => $query->where('offered_at', '>=', $offerCycleResetAt))
             ->get(['teacher_id', 'status', 'offered_at']);
         $alreadyOffered = $cycleOffers->pluck('teacher_id')->unique()->values();
-        $candidates = $this->candidateQuery($bookingRequest, $alreadyOffered, $startAt, $endAt)
-            ->limit(500)
-            ->get();
-        $candidates = $this->rankCandidates($bookingRequest, $candidates)
-            ->take($availableSlots)
-            ->values();
+        $candidates = $this->findEligibleCandidates(
+            $bookingRequest,
+            $alreadyOffered,
+            $cycleOffers,
+            $startAt,
+            $endAt,
+            $availableSlots
+        );
 
-        // Tutor yang diam boleh memperoleh satu pengingat setelah masa jeda,
-        // tetapi tutor yang menolak tidak pernah ditawari ulang pada pesanan sama.
-        if ($candidates->isEmpty() && $cycleOffers->isNotEmpty()) {
-            $retryCutoff = now()->subMinutes($this->offerRetryCooldownMinutes());
-            $retryableTeacherIds = $cycleOffers
-                ->groupBy('teacher_id')
-                ->filter(function (Collection $offers) use ($retryCutoff) {
-                    return $offers->count() < 2
-                        && ! $offers->contains('status', 'rejected')
-                        && $offers->every(fn (TeacherOffer $offer) => $offer->status === 'expired')
-                        && $offers->max('offered_at')?->lte($retryCutoff);
-                })
-                ->keys()
-                ->map(fn ($teacherId) => (int) $teacherId)
-                ->values();
+        $recentManualRadiusExpansion = $bookingRequest->learning_mode === 'offline'
+            && $bookingRequest->matchingOperationLogs()
+                ->where('action', 'radius_expanded')
+                ->where('created_at', '>=', now()->subMinute())
+                ->get(['metadata'])
+                ->contains(fn (MatchingOperationLog $log) => ($log->metadata['source'] ?? null) !== 'matching_engine_auto');
 
-            if ($retryableTeacherIds->isNotEmpty()) {
-                $retryCandidates = $this->candidateQuery($bookingRequest, collect(), $startAt, $endAt)
-                    ->whereIn('users.id', $retryableTeacherIds)
-                    ->limit(500)
-                    ->get();
-                $candidates = $this->rankCandidates($bookingRequest, $retryCandidates)
-                    ->take($availableSlots)
-                    ->values();
+        // Perluasan radius bertahap otomatis (3 -> 5 -> 8 -> 12 km) langsung menguji
+        // ring berikutnya bila kandidat sudah tersedia, tanpa menahan pesanan 30 menit.
+        if (
+            $candidates->isEmpty()
+            && $bookingRequest->learning_mode === 'offline'
+            && $bookingRequest->latitude !== null
+            && $bookingRequest->longitude !== null
+            && ! $recentManualRadiusExpansion
+        ) {
+            $previousRadius = max(1, min(12, (int) ($bookingRequest->search_radius_km ?: 3)));
+            $probeRadius = $this->nextRadius($previousRadius);
+            $matchedRadius = null;
+
+            while ($probeRadius !== null) {
+                $bookingRequest->search_radius_km = $probeRadius;
+                $probedCandidates = $this->findEligibleCandidates(
+                    $bookingRequest,
+                    $alreadyOffered,
+                    $cycleOffers,
+                    $startAt,
+                    $endAt,
+                    $availableSlots
+                );
+
+                if ($probedCandidates->isNotEmpty()) {
+                    $candidates = $probedCandidates;
+                    $matchedRadius = $probeRadius;
+                    break;
+                }
+
+                $probeRadius = $this->nextRadius($probeRadius);
+            }
+
+            if ($matchedRadius !== null) {
+                $beforeStatus = $bookingRequest->status;
+                $this->updateRequestGroup($bookingRequest, [
+                    'search_radius_km' => $matchedRadius,
+                    'next_matching_at' => null,
+                ]);
+                $bookingRequest->search_radius_km = $matchedRadius;
+
+                MatchingOperationLog::create([
+                    'booking_request_id' => $bookingRequest->id,
+                    'actor_id' => null,
+                    'action' => 'radius_expanded',
+                    'reason' => "Sistem memperluas radius pencarian offline otomatis dari {$previousRadius} km ke {$matchedRadius} km karena kandidat tersedia di rentang jarak tersebut.",
+                    'before_state' => [
+                        'status' => $beforeStatus,
+                        'search_radius_km' => $previousRadius,
+                    ],
+                    'after_state' => [
+                        'status' => $bookingRequest->status,
+                        'search_radius_km' => $matchedRadius,
+                    ],
+                    'metadata' => [
+                        'source' => 'matching_engine_auto',
+                        'from_km' => $previousRadius,
+                        'to_km' => $matchedRadius,
+                    ],
+                ]);
+            } else {
+                $bookingRequest->search_radius_km = $previousRadius;
             }
         }
 
@@ -190,14 +237,10 @@ class TeacherMatchingService
             }
 
             $failure = $this->matchingFailureContext($bookingRequest, $alreadyOffered);
-            $recentManualRadiusExpansion = $bookingRequest->matchingOperationLogs()
-                ->where('action', 'radius_expanded')
-                ->where('created_at', '>=', now()->subMinute())
-                ->exists();
             $automaticRadius = $bookingRequest->learning_mode === 'offline' && ! $recentManualRadiusExpansion
-                ? $this->nextRadius((int) $bookingRequest->search_radius_km)
+                ? $this->nextRadius((int) ($bookingRequest->search_radius_km ?: 3))
                 : null;
-            $previousRadius = (int) $bookingRequest->search_radius_km;
+            $previousRadius = (int) ($bookingRequest->search_radius_km ?: 3);
             if ($automaticRadius !== null && in_array($failure['code'], ['radius_exhausted', 'no_current_candidate'], true)) {
                 $failure = [
                     'code' => 'automatic_radius_expansion',
@@ -374,7 +417,11 @@ class TeacherMatchingService
                 ],
             ]);
 
-            return ['offers' => $offers, 'created' => true];
+            return [
+                'offers' => $offers,
+                'created' => true,
+                'attempts' => (int) $updatedRequest->matching_attempts,
+            ];
         });
 
         $offers = $offerResult['offers'];
@@ -382,13 +429,20 @@ class TeacherMatchingService
             return $offers->first();
         }
 
-        $offers->each(function (TeacherOffer $offer) use ($bookingRequest, $expiresAt) {
+        $matchingAttempts = (int) ($offerResult['attempts'] ?? 1);
+        $wibExpiresAt = $expiresAt->copy()->timezone(config('app.timezone', 'Asia/Jakarta'));
+
+        $offers->each(function (TeacherOffer $offer) use ($bookingRequest, $wibExpiresAt, $matchingAttempts) {
+            $notificationKey = $offer->wasRecentlyCreated
+                ? "booking-offer:{$offer->id}:{$offer->teacher_id}"
+                : "booking-offer:{$offer->id}:{$offer->teacher_id}:wave-{$matchingAttempts}";
+
             Notification::updateOrCreate(
-                ['unique_key' => "booking-offer:{$offer->id}:{$offer->teacher_id}"],
+                ['unique_key' => $notificationKey],
                 [
                     'user_id' => $offer->teacher_id,
                     'title' => 'Permintaan bimbel baru',
-                    'message' => "Permintaan {$bookingRequest->subject_name} menunggu jawaban sampai {$expiresAt->translatedFormat('d M Y, H:i')} WIB. Terima sebelum batas waktu jika jadwal ini sesuai.",
+                    'message' => "Permintaan {$bookingRequest->subject_name} menunggu jawaban sampai {$wibExpiresAt->translatedFormat('d M Y, H:i')} WIB. Terima sebelum batas waktu jika jadwal ini sesuai.",
                     'type' => 'info',
                     'target_url' => '/guru/permintaan',
                     'is_read' => false,
@@ -974,6 +1028,57 @@ class TeacherMatchingService
         }, 3);
     }
 
+    /**
+     * Find and rank eligible candidates for the booking request's current search radius,
+     * falling back once after the cooldown period to previously timed-out tutors.
+     *
+     * @return Collection<int, User>
+     */
+    private function findEligibleCandidates(
+        BookingRequest $bookingRequest,
+        Collection $alreadyOffered,
+        Collection $cycleOffers,
+        Carbon $startAt,
+        Carbon $endAt,
+        int $availableSlots
+    ): Collection {
+        $candidates = $this->candidateQuery($bookingRequest, $alreadyOffered, $startAt, $endAt)
+            ->limit(500)
+            ->get();
+        $candidates = $this->rankCandidates($bookingRequest, $candidates)
+            ->take($availableSlots)
+            ->values();
+
+        // Tutor yang diam boleh memperoleh satu pengingat setelah masa jeda,
+        // tetapi tutor yang menolak tidak pernah ditawari ulang pada pesanan sama.
+        if ($candidates->isEmpty() && $cycleOffers->isNotEmpty()) {
+            $retryCutoff = now()->subMinutes($this->offerRetryCooldownMinutes());
+            $retryableTeacherIds = $cycleOffers
+                ->groupBy('teacher_id')
+                ->filter(function (Collection $offers) use ($retryCutoff) {
+                    return $offers->count() < 2
+                        && ! $offers->contains('status', 'rejected')
+                        && $offers->every(fn (TeacherOffer $offer) => $offer->status === 'expired')
+                        && $offers->max('offered_at')?->lte($retryCutoff);
+                })
+                ->keys()
+                ->map(fn ($teacherId) => (int) $teacherId)
+                ->values();
+
+            if ($retryableTeacherIds->isNotEmpty()) {
+                $retryCandidates = $this->candidateQuery($bookingRequest, collect(), $startAt, $endAt)
+                    ->whereIn('users.id', $retryableTeacherIds)
+                    ->limit(500)
+                    ->get();
+                $candidates = $this->rankCandidates($bookingRequest, $retryCandidates)
+                    ->take($availableSlots)
+                    ->values();
+            }
+        }
+
+        return $candidates;
+    }
+
     private function candidateQuery(
         BookingRequest $bookingRequest,
         Collection $alreadyOffered,
@@ -1070,12 +1175,13 @@ class TeacherMatchingService
             && $bookingRequest->latitude !== null
             && $bookingRequest->longitude !== null
         ) {
-            $radius = max(1, min(12, (int) $bookingRequest->search_radius_km));
+            $radius = max(1, min(12, (int) ($bookingRequest->search_radius_km ?: 3)));
+            $paddedRadius = $radius + 0.2;
             $latitude = (float) $bookingRequest->latitude;
             $longitude = (float) $bookingRequest->longitude;
-            $latitudeDelta = $radius / 111;
+            $latitudeDelta = $paddedRadius / 111;
             $longitudeScale = max(0.2, abs(cos(deg2rad($latitude))));
-            $longitudeDelta = $radius / (111 * $longitudeScale);
+            $longitudeDelta = $paddedRadius / (111 * $longitudeScale);
 
             $query->whereHas('teacherProfile', function ($profiles) use (
                 $latitude,
@@ -1277,11 +1383,12 @@ class TeacherMatchingService
                         (float) $profile->longitude,
                     );
 
-                    if ($distance > (int) $bookingRequest->search_radius_km) {
-                        return false;
-                    }
+                    $radiusLimit = max(1, min(12, (int) ($bookingRequest->search_radius_km ?: 3)));
+                    $effectiveLimit = $profile->max_travel_km
+                        ? min($radiusLimit, max(1, (int) $profile->max_travel_km))
+                        : $radiusLimit;
 
-                    if ($profile->max_travel_km && $distance > $profile->max_travel_km) {
+                    if ($distance > $effectiveLimit) {
                         return false;
                     }
                 }

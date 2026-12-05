@@ -25,6 +25,7 @@ use App\Models\Setting;
 use App\Models\TeacherOffer;
 use App\Models\TeacherReplacementRequest;
 use App\Models\User;
+use App\Services\GoogleMapsLinkResolver;
 use App\Services\HourlyRateService;
 use App\Services\LearningProgramSelection;
 use App\Services\PackageCheckoutService;
@@ -363,16 +364,30 @@ class StudentPackageController extends Controller
         $orderAddress = $validated['learning_mode'] === 'offline'
             ? (filled($validated['address'] ?? null) ? trim((string) $validated['address']) : $student->address)
             : null;
-        $orderLatitude = $validated['learning_mode'] === 'offline'
-            ? ($hasPayloadCoords ? round((float) $validated['latitude'], 7) : $student->latitude)
+        $rawMapsLink = $validated['learning_mode'] === 'offline'
+            ? (filled($validated['maps_link'] ?? null) ? trim((string) $validated['maps_link']) : null)
             : null;
-        $orderLongitude = $validated['learning_mode'] === 'offline'
-            ? ($hasPayloadCoords ? round((float) $validated['longitude'], 7) : $student->longitude)
+        $mapsCoords = $rawMapsLink !== null
+            ? app(GoogleMapsLinkResolver::class)->extractCoordinates($rawMapsLink)
             : null;
+        $hasStudentCoords = $student->latitude !== null && $student->longitude !== null;
+        $orderLatitude = match (true) {
+            $validated['learning_mode'] !== 'offline' => null,
+            $hasPayloadCoords => round((float) $validated['latitude'], 7),
+            $mapsCoords !== null => $mapsCoords['latitude'],
+            $hasStudentCoords => round((float) $student->latitude, 7),
+            default => null,
+        };
+        $orderLongitude = match (true) {
+            $validated['learning_mode'] !== 'offline' => null,
+            $hasPayloadCoords => round((float) $validated['longitude'], 7),
+            $mapsCoords !== null => $mapsCoords['longitude'],
+            $hasStudentCoords => round((float) $student->longitude, 7),
+            default => null,
+        };
         $orderMapsLink = $validated['learning_mode'] === 'offline'
-            ? (filled($validated['maps_link'] ?? null)
-                ? $validated['maps_link']
-                : ($hasPayloadCoords
+            ? ($rawMapsLink
+                ?? ($orderLatitude !== null && $orderLongitude !== null
                     ? sprintf('https://www.google.com/maps?q=%s,%s', $orderLatitude, $orderLongitude)
                     : $student->maps_link))
             : null;
@@ -1068,7 +1083,30 @@ class StudentPackageController extends Controller
                 }
                 $bookingRequest->offers()->where('status', 'pending')->update(['status' => 'expired', 'responded_at' => now()]);
                 $firstStart = $starts->first();
-                $bookingRequest->update([
+                $locationUpdates = [];
+                if ($package->learning_mode === 'offline' && ($bookingRequest->latitude === null || $bookingRequest->longitude === null)) {
+                    $package->loadMissing('student');
+                    $fallbackCoords = null;
+                    foreach ([$bookingRequest->maps_link, $package->maps_link] as $candidateLink) {
+                        if (filled($candidateLink)) {
+                            $fallbackCoords = app(GoogleMapsLinkResolver::class)->extractCoordinates((string) $candidateLink);
+                            if ($fallbackCoords !== null) {
+                                break;
+                            }
+                        }
+                    }
+                    $resolvedLat = $fallbackCoords['latitude']
+                        ?? ($package->student?->latitude !== null ? round((float) $package->student->latitude, 7) : null);
+                    $resolvedLng = $fallbackCoords['longitude']
+                        ?? ($package->student?->longitude !== null ? round((float) $package->student->longitude, 7) : null);
+                    $locationUpdates = [
+                        'address' => $bookingRequest->address ?: $package->address ?: $package->student?->address,
+                        'maps_link' => $bookingRequest->maps_link ?: $package->maps_link ?: $package->student?->maps_link,
+                        'latitude' => $resolvedLat,
+                        'longitude' => $resolvedLng,
+                    ];
+                }
+                $bookingRequest->update(array_merge($locationUpdates, [
                     'scheduled_date' => $firstStart->toDateString(),
                     'start_time' => $firstStart->format('H:i:s'),
                     'end_time' => $firstStart->copy()->addHours($durationHours)->format('H:i:s'),
@@ -1079,7 +1117,7 @@ class StudentPackageController extends Controller
                     'search_radius_km' => $package->learning_mode === 'offline' ? 3 : null,
                     'search_started_at' => now(),
                     'search_expires_at' => now()->addHours($matchingService->maximumSearchHours()),
-                ]);
+                ]));
                 $subject->update(['status' => 'matching', 'assigned_teacher_id' => null]);
                 MatchingOperationLog::create([
                     'booking_request_id' => $bookingRequest->id,

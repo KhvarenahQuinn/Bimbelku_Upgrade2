@@ -369,7 +369,7 @@ function OfferCard({
       <div className="mt-5 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
         <Info icon={UserRound} label="Murid" value={request.student.name} />
         <Info icon={UserRound} label="Kelas" value="Privat" />
-        <Info icon={CalendarDays} label="Tanggal" value={formatWibDate(request.scheduled_date.substring(0, 10), { dateStyle: "medium" })} />
+        <Info icon={CalendarDays} label="Tanggal" value={formatWibDate(request.scheduled_date, { dateStyle: "medium" })} />
         <Info icon={Clock3} label="Waktu" value={`${request.start_time.slice(0, 5)}–${request.end_time.slice(0, 5)} WIB`} />
         <Info icon={request.learning_mode === "online" ? Monitor : MapPin} label="Mode" value={request.learning_mode === "online" ? "Online" : "Offline"} />
         <Info icon={Clock3} label="Durasi" value={`${request.duration_hours} jam`} />
