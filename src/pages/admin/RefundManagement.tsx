@@ -64,6 +64,8 @@ type RefundItem = {
   processor?: { id: number; name: string } | null;
   source_type?: string | null;
   booking_id?: number | null;
+  cheap_class_enrollment_id?: number | null;
+  is_under_quota_cancellation?: boolean;
   cost_bearer?: "tutor_share" | "platform" | null;
   decided_by?: string | null;
   decision_notes?: string | null;
@@ -121,13 +123,38 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
     setProcessing(true);
     try {
       const response = await http.post(`/admin/refunds/${item.id}/${action}`, {}, {
-        headers: action === "retry" ? { "Idempotency-Key": `refund-retry-${item.id}-${item.updated_at || item.gateway_status}` } : undefined,
+        headers: action === "retry" ? { "Idempotency-Key": `refund-retry-${item.id}-${Date.now()}` } : undefined,
       });
       notify.success(response.data?.message || "Status refund diperbarui.");
       await load(true);
       window.dispatchEvent(new Event("bimbelku:data-changed"));
     } catch (error) {
       notify.error(getApiError(error, "Status refund belum dapat diperbarui."));
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const settleFailedToWallet = async (item: RefundItem) => {
+    const approved = await confirm({
+      title: "Pindahkan refund gagal ke Saldo BimbelKu?",
+      description: `${rupiah(item.amount)} akan dikreditkan ke Saldo BimbelKu murid dan refund ditandai selesai. Kredit bersifat idempotent, klik ulang tidak akan menggandakan saldo.`,
+      confirmText: "Masukkan ke saldo",
+      tone: "warning",
+    });
+    if (!approved) return;
+    setProcessing(true);
+    try {
+      const response = await http.post(`/admin/refunds/${item.id}/complete`, { destination_method: "bimbelku_balance", notes: notes.trim() || undefined }, {
+        headers: { "Idempotency-Key": `refund-wallet-${item.id}-${Date.now()}` },
+      });
+      notify.success(response.data?.message || "Refund dipindahkan ke Saldo BimbelKu.");
+      setSelected(null);
+      await load();
+      window.dispatchEvent(new Event("bimbelku:data-changed"));
+    } catch (error) {
+      notify.error(getApiError(error, "Refund gagal belum dapat dipindahkan ke saldo."));
+      await load(true);
     } finally {
       setProcessing(false);
     }
@@ -292,7 +319,11 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                     <p className="mt-1 truncate text-sm font-semibold text-slate-600">{item.subject || "Pesanan belajar"}</p>
                     <p className="mt-2 text-xs leading-5 text-slate-500">{item.reason}</p>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-black">
-                      <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-800">{item.cost_bearer === "platform" ? "Ditanggung platform" : "Potong hak tutor"}</span>
+                      {item.is_under_quota_cancellation ? (
+                        <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">Kuota minimum tidak terpenuhi · ditanggung platform</span>
+                      ) : (
+                        <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-800">{item.cost_bearer === "platform" ? "Ditanggung platform" : "Potong hak tutor"}</span>
+                      )}
                       {item.decided_by === "admin" && <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">Diputuskan admin</span>}
                       {item.source_type === "tutor_exit" && <span className="rounded-full bg-sky-50 px-2 py-1 text-sky-700">Sisa paket · tutor berhenti</span>}
                       {item.source_type === "lapsed_session" && <span className="rounded-full bg-indigo-50 px-2 py-1 text-indigo-700">Kendala sesi tidak terlaksana</span>}
@@ -319,6 +350,9 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                     {tab === "history" && <><p className="mt-2 text-xs text-slate-400">{item.processor?.name || "Admin"} · {dateTime(item.processed_at)}</p>{item.destination_method === "bimbelku_balance" && item.wallet_balance_after !== null && item.wallet_balance_after !== undefined && <p className="mt-1 text-xs font-bold text-indigo-600">Saldo setelah refund: {rupiah(item.wallet_balance_after)}</p>}</>}
                   </div>
                   <div className="flex flex-wrap gap-2 xl:justify-end">
+                    {tab === "pending" && item.status === "failed" && (
+                      <Button disabled={processing} onClick={() => void settleFailedToWallet(item)} className="h-10 rounded-xl bg-indigo-700 hover:bg-indigo-800"><WalletCards size={15} className="mr-2" />Pindahkan ke saldo</Button>
+                    )}
                     {tab === "pending" ? item.destination_method === "xendit_original" ? (
                       <Button disabled={processing} onClick={() => void automaticAction(item, ["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "retry" : "reconcile")} className={`h-10 rounded-xl ${["FAILED", "REJECTED"].includes(item.gateway_status || "") ? "bg-rose-700 hover:bg-rose-800" : "bg-sky-700 hover:bg-sky-800"}`}><RefreshCw size={15} className="mr-2" />{["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "Coba ulang" : "Periksa status"}</Button>
                     ) : (

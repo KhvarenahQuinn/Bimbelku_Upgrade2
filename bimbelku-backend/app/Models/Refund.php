@@ -51,10 +51,33 @@ class Refund extends Model
             return true;
         }
 
+        // Kelas Bersama yang dibatalkan karena kuota minimum tidak terpenuhi
+        // wajib kembali ke murid tanpa menunggu admin. Dicek lewat relasi order
+        // (bukan hanya teks alasan) agar perubahan copy tidak memutus jalur ini.
+        if ($this->order?->cheap_class_enrollment_id && $this->isUnderQuotaCancellation()) {
+            return true;
+        }
+
         return in_array(mb_strtolower(trim((string) $this->reason)), [
             'tutor tidak ditemukan',
             'paket dibatalkan murid saat pencarian tutor',
+            'jumlah peserta terverifikasi belum mencapai kuota minimum.',
         ], true);
+    }
+
+    /**
+     * A Kelas Bersama refund created when registration closed below the
+     * minimum participant count. The tutor was locked before students enrolled
+     * and never earned anything, so this refund is an obligation owed in full
+     * to the student and must not be classified as a tutor-share deduction.
+     */
+    public function isUnderQuotaCancellation(): bool
+    {
+        $reason = mb_strtolower(trim((string) $this->reason));
+
+        return str_contains($reason, 'kuota minimum')
+            || str_contains($reason, 'minimum participants')
+            || str_contains($reason, 'peserta terverifikasi');
     }
 
     public function gatewayFailed(): bool

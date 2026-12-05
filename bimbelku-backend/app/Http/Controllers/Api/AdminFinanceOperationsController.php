@@ -210,6 +210,8 @@ class AdminFinanceOperationsController extends Controller
                 // admin only executes what was decided in the case center.
                 'source_type' => $refund->source_type,
                 'booking_id' => $refund->booking_id,
+                'cheap_class_enrollment_id' => $refund->order?->cheap_class_enrollment_id,
+                'is_under_quota_cancellation' => (bool) ($refund->order?->cheap_class_enrollment_id && $refund->isUnderQuotaCancellation()),
                 'cost_bearer' => $refund->cost_bearer ?? 'tutor_share',
                 'decided_by' => $refund->decided_by,
                 'decision_notes' => $refund->decision_notes,
@@ -272,7 +274,20 @@ class AdminFinanceOperationsController extends Controller
     public function reconcileRefund(Refund $refund, RefundSettlementService $settlement)
     {
         abort_unless(in_array($refund->status, ['pending', 'failed'], true) && $refund->destination_method === 'xendit_original', 422, 'Refund ini tidak memerlukan rekonsiliasi otomatis.');
-        $settlement->reconcile($refund);
+        // A provider rejection is a normal business outcome, not a server
+        // crash. Surface it as a 422 with actionable copy instead of letting
+        // the RuntimeException escape as a 502 Bad Gateway.
+        try {
+            $settlement->reconcile($refund);
+        } catch (\Throwable $exception) {
+            report($exception);
+            $refund->refresh();
+
+            return response()->json([
+                'message' => $exception->getMessage() ?: 'Status refund belum dapat diperiksa. Pilih Saldo BimbelKu atau coba lagi.',
+                'refund' => $refund,
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'Status refund sudah diperiksa ulang.',
@@ -348,7 +363,17 @@ class AdminFinanceOperationsController extends Controller
             422,
             'Refund ini tidak dapat dicoba ulang.'
         );
-        $settlement->startAutomatic($refund);
+        try {
+            $settlement->startAutomatic($refund);
+        } catch (\Throwable $exception) {
+            report($exception);
+            $refund->refresh();
+
+            return response()->json([
+                'message' => $exception->getMessage() ?: 'Percobaan refund belum berhasil. Pilih Saldo BimbelKu atau coba lagi.',
+                'refund' => $refund,
+            ], 422);
+        }
 
         return response()->json([
             'message' => 'Percobaan refund sudah dikirim dengan referensi yang sama.',

@@ -111,7 +111,10 @@ class XenditMoneyMovementService
                 app(RefundSettlementService::class)->markGatewayFailure(
                     $refund,
                     is_string($failureCode) ? $failureCode : null,
-                    is_string($failureMessage) ? $failureMessage : null,
+                    $this->friendlyRefundFailureMessage(
+                        is_string($failureCode) ? $failureCode : null,
+                        is_string($failureMessage) ? $failureMessage : null,
+                    ),
                 );
                 $refund = $refund->fresh() ?? $refund;
             } else {
@@ -126,7 +129,7 @@ class XenditMoneyMovementService
             }
             Log::channel('payments')->error('xendit_refund_failed', ['status' => $response->status(), 'refund_id' => $refund->id]);
             throw new RuntimeException($definitive
-                ? 'Pengembalian dana ke metode pembayaran asal ditolak. Pilih Saldo BimbelKu atau hubungi bantuan.'
+                ? $this->friendlyRefundFailureMessage(is_string($failureCode) ? $failureCode : null, is_string($failureMessage) ? $failureMessage : null)
                 : 'Refund otomatis belum dapat dibuat. Periksa saldo operasional dan coba kembali.');
         }
         $data = $response->json();
@@ -145,6 +148,31 @@ class XenditMoneyMovementService
         ]);
 
         return $this->refundPayload($refund->fresh());
+    }
+
+    /**
+     * Xendit returns raw provider codes and English messages. Students must
+     * never see "Payment ID specified in refund request is invalid"; map the
+     * known terminal reasons to actionable Indonesian copy that points to
+     * Saldo BimbelKu as the guaranteed fallback.
+     */
+    private function friendlyRefundFailureMessage(?string $code, ?string $message): string
+    {
+        $haystack = mb_strtolower(trim(($code ?? '').' '.($message ?? '')));
+
+        if (str_contains($haystack, 'payment id specified')
+            || str_contains($haystack, 'invalid_value_error')
+            || str_contains($haystack, 'payment id')) {
+            return 'Pengembalian otomatis ke metode pembayaran asal tidak didukung untuk pembayaran Virtual Account ini. Pilih Saldo BimbelKu agar dana langsung masuk dan dapat dipakai belajar.';
+        }
+        if (str_contains($haystack, 'insufficient') || str_contains($haystack, 'balance')) {
+            return 'Saldo operasional BimbelKu belum cukup untuk refund otomatis. Pilih Saldo BimbelKu atau hubungi bantuan.';
+        }
+        if (str_contains($haystack, 'not_found') || str_contains($haystack, 'not found')) {
+            return 'Data pembayaran asal tidak ditemukan di penyedia pembayaran. Pilih Saldo BimbelKu agar dana tetap kembali.';
+        }
+
+        return 'Pengembalian dana ke metode pembayaran asal ditolak. Pilih Saldo BimbelKu atau hubungi bantuan.';
     }
 
     public function retrieveRefund(Refund $refund): array

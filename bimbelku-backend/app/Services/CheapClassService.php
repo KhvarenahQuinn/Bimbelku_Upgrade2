@@ -1568,6 +1568,11 @@ class CheapClassService
                 'amount' => $order->amount,
                 'reason' => $reason,
                 'status' => 'pending',
+                // Under-quota pre-execution cancellation: the locked tutor never
+                // delivered or was credited, so the platform carries the cost.
+                // Defaulting to tutor_share would wrongly debit a tutor who
+                // earned nothing.
+                'cost_bearer' => 'platform',
             ]
         );
         $order->update(['status' => 'refund_pending']);
@@ -1913,7 +1918,12 @@ class CheapClassService
             'chapter' => $this->chapterSummary($class),
             'type' => 'Kelas Kelompok',
             'method' => 'online',
-            'teacher_name' => 'Tutor diumumkan setelah kelas dikonfirmasi',
+            // A tutor is locked before the class is offered, so record the
+            // actual name now. The placeholder only survives for the rare
+            // class that still has no tutor at enrollment time.
+            'teacher_name' => filled($class->teacher?->name)
+                ? $class->teacher->name
+                : 'Tutor diumumkan setelah kelas dikonfirmasi',
             'start_at' => $class->starts_at->toIso8601String(),
             'duration_hours' => (int) max(1, $class->starts_at->diffInMinutes($class->ends_at) / 60),
             'session_count' => (int) $class->session_count,

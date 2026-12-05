@@ -106,9 +106,19 @@ class RefundStatusPresenter
 
     public static function canSwitchToBalance(Refund $refund): bool
     {
-        return $refund->status !== 'paid'
-            && $refund->gatewayFailed()
-            && $refund->destination_method === 'xendit_original';
+        if ($refund->status === 'paid') {
+            return false;
+        }
+
+        // A terminal failure has no remaining automatic path: the student can
+        // always move it to Saldo BimbelKu in one click. This covers both a
+        // failed external refund and a failed wallet refund whose first
+        // automatic settlement never ran (e.g. an old under-quota Kelas
+        // Bersama refund). The wallet credit is idempotent per refund, so a
+        // switch after a failed attempt never double-credits.
+        return $refund->status === 'failed'
+            || $refund->gatewayFailed()
+            || $refund->destination_method === 'xendit_original';
     }
 
     /**

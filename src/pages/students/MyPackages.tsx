@@ -731,7 +731,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
 
                       {refund.can_switch_to_balance && (
                         <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
-                          <p className="text-xs font-bold leading-5 text-rose-700">{refund.gateway_failure_message || "Pengembalian ke metode pembayaran asal gagal."}</p>
+                          <p className="text-xs font-bold leading-5 text-rose-700">{refund.gateway_failure_message || "Pengembalian dana otomatis gagal. Pindahkan ke Saldo BimbelKu agar dana tetap kembali."}</p>
                           <button
                             type="button"
                             onClick={() => void requestRefundDestination(refund.id, "bimbelku_balance")}
@@ -747,7 +747,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                         </div>
                       )}
 
-                      {refund.destination_selected_at && (
+                      {refund.destination_selected_at && refund.status !== "failed" && (
                         <div className="mt-3 flex items-start gap-2 rounded-xl border border-violet-200 bg-white/80 p-3">
                           <ShieldCheck size={17} className="mt-0.5 shrink-0 text-violet-600" />
                           <div className="min-w-0">

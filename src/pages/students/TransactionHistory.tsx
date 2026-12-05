@@ -584,7 +584,7 @@ export default function TransactionHistory() {
 
                     {order.refund.can_switch_to_balance && (
                       <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
-                        <p className="text-xs font-bold leading-5 text-rose-700">{order.refund.gateway_failure_message || "Pengembalian ke metode pembayaran asal gagal."}</p>
+                        <p className="text-xs font-bold leading-5 text-rose-700">{order.refund.gateway_failure_message || "Pengembalian dana otomatis gagal. Pindahkan ke Saldo BimbelKu agar dana tetap kembali."}</p>
                         <Button
                           type="button"
                           size="sm"
@@ -645,7 +645,7 @@ export default function TransactionHistory() {
                       </div>
                     )}
 
-                    {order.refund.destination_selected_at && (
+                    {order.refund.destination_selected_at && order.refund.status !== "failed" && (
                       <div className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3">
                         <div className="flex items-start gap-2">
                           <ShieldCheck size={17} className="mt-0.5 shrink-0 text-violet-600" />

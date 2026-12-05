@@ -1,0 +1,341 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\CheapClass;
+use App\Models\CheapClassEnrollment;
+use App\Models\CheapClassSession;
+use App\Models\CurriculumChapter;
+use App\Models\CurriculumSubject;
+use App\Models\CustomerWallet;
+use App\Models\CustomerWalletTransaction;
+use App\Models\Order;
+use App\Models\Refund;
+use App\Models\TeacherAvailability;
+use App\Models\TeacherProfile;
+use App\Models\TeacherSubject;
+use App\Models\User;
+use App\Services\CheapClassService;
+use App\Support\WalletLedgerSignature;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/**
+ * Kelas Bersama refund + lifecycle scenarios.
+ *
+ * A: tutor locked before visibility, quota met -> confirmed, no refund.
+ * B: tutor locked, under-quota -> auto-cancel, wallet refund credited atomically.
+ * C: under-quota + VA Permata external refund fails -> student switches to wallet.
+ * D: admin completes a failed refund without 502, idempotent, audit logged.
+ */
+class KelasBersamaRefundAndLifecycleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('xendit.enabled', true);
+        config()->set('xendit.secret_key', 'xnd_development_test');
+        config()->set('xendit.webhook_token', 'refund-webhook-token');
+        config()->set('xendit.base_url', 'https://api.xendit.test');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_scenario_a_tutor_locked_and_quota_met_confirms_without_refund(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 10:00:00', 'Asia/Jakarta'));
+        [$class, $tutor] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        // The tutor is locked before any student enrolls (class is visible but
+        // "tidak ditawarkan tanpa tutor" is already satisfied).
+        $this->assertSame($tutor->id, $class->teacher_id);
+
+        [, $o1] = $this->enrollPaid($class, 'INV-KM-A1');
+        [, $o2] = $this->enrollPaid($class, 'INV-KM-A2');
+
+        // A locked tutor is announced in the order snapshot, not the placeholder.
+        $this->assertSame($tutor->name, $o1->fresh()->class_details_snapshot['teacher_name']);
+
+        $class->forceFill(['registration_deadline' => now()->subMinute(), 'status' => 'registration_closed'])->save();
+        app(CheapClassService::class)->finalizeIfReady($class->fresh());
+
+        $this->assertSame('confirmed', $class->fresh()->status);
+        $this->assertSame($tutor->id, $class->fresh()->teacher_id);
+        $this->assertSame(0, Refund::query()->whereIn('order_id', [$o1->id, $o2->id])->count());
+        $this->assertSame('paid', $o1->fresh()->status);
+    }
+
+    public function test_scenario_b_under_quota_cancels_and_credits_wallet_with_valid_hmac(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 10:00:00', 'Asia/Jakarta'));
+        [$class] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        // Only 1 of 2 required students enrolls.
+        [, $order] = $this->enrollPaid($class, 'INV-KM-B1');
+
+        $class->forceFill(['registration_deadline' => now()->subMinute(), 'status' => 'registration_closed'])->save();
+        app(CheapClassService::class)->finalizeIfReady($class->fresh());
+
+        $refund = Refund::query()->where('order_id', $order->id)->firstOrFail();
+        $this->assertSame('cancelled', $class->fresh()->status);
+        $this->assertSame('platform', $refund->cost_bearer);
+        $this->assertTrue($refund->isUnderQuotaCancellation());
+
+        // Student chooses Saldo BimbelKu -> immediate atomic credit.
+        Sanctum::actingAs($order->user);
+        $response = $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+            'destination_method' => 'bimbelku_balance',
+        ], ['Idempotency-Key' => "refund-b-wallet-{$refund->id}"])->assertOk();
+        $response->assertJsonPath('refund.status', 'paid');
+        $response->assertJsonPath('refund.destination_method', 'bimbelku_balance');
+
+        $this->assertSame('paid', $refund->fresh()->status);
+        $this->assertSame('refunded', $order->fresh()->status);
+
+        $txn = CustomerWalletTransaction::query()->where('refund_id', $refund->id)->sole();
+        $this->assertSame((float) $refund->amount, (float) $txn->amount);
+        $this->assertSame((float) $refund->amount, (float) CustomerWallet::query()->where('user_id', $order->user_id)->value('current_balance'));
+        $this->assertTrue(app(WalletLedgerSignature::class)->verify($txn), 'Wallet ledger row must carry a valid HMAC signature.');
+
+        // Receipt/refund PDF is accessible after settlement.
+        $this->get("/api/student/orders/{$order->id}/refund-receipt")->assertOk();
+    }
+
+    public function test_scenario_c_under_quota_va_external_refund_fails_then_switch_to_wallet(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 10:00:00', 'Asia/Jakarta'));
+        [$class] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        // Xendit rejects a Virtual Account payment id for the automated refund.
+        Http::fake([
+            'https://api.xendit.test/v3/refunds' => Http::response([
+                'error_code' => 'INVALID_VALUE_ERROR',
+                'message' => 'Payment ID specified in refund request is invalid',
+            ], 400),
+        ]);
+
+        [, $order] = $this->enrollPaid($class, 'INV-KM-C1', 'py-va-permata-c1');
+
+        // Under-quota cancel, but the refund is left un-settled so the student
+        // explicitly chooses the original payment method first. This is the
+        // real VA path: the student wants the money back on their VA card.
+        $refund = Refund::create([
+            'order_id' => $order->id,
+            'user_id' => $order->user_id,
+            'amount' => 25000,
+            'reason' => 'Jumlah peserta terverifikasi belum mencapai kuota minimum.',
+            'status' => 'pending',
+        ]);
+        $order->update(['status' => 'refund_pending']);
+
+        Sanctum::actingAs($order->user);
+
+        // Student selects the original payment method -> external refund fails cleanly.
+        $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+            'destination_method' => 'xendit_original',
+        ], ['Idempotency-Key' => "refund-c-original-{$refund->id}"])->assertOk();
+
+        $refund->refresh();
+        $this->assertSame('failed', $refund->status);
+        $this->assertSame('FAILED', $refund->gateway_status);
+        // Localized Indonesian message, not raw Xendit English.
+        $this->assertStringNotContainsString('Payment ID specified', (string) $refund->gateway_failure_message);
+        $this->assertStringContainsString('Saldo BimbelKu', (string) $refund->gateway_failure_message);
+
+        // The switch-to-wallet affordance is offered for a terminal failure.
+        $sync = $this->postJson("/api/student/refunds/{$refund->id}/sync", [], ['Idempotency-Key' => "refund-c-sync-{$refund->id}"]);
+        $sync->assertOk();
+        $this->assertTrue($sync->json('refund.can_switch_to_balance'));
+
+        // One click -> wallet credit, refund completed.
+        $switch = $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+            'destination_method' => 'bimbelku_balance',
+        ], ['Idempotency-Key' => "refund-c-switch-{$refund->id}"])->assertOk();
+        $switch->assertJsonPath('refund.status', 'paid');
+
+        $this->assertSame(1, CustomerWalletTransaction::query()->where('refund_id', $refund->id)->count());
+
+        // Repeat call must never double-credit.
+        $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+            'destination_method' => 'bimbelku_balance',
+        ], ['Idempotency-Key' => "refund-c-switch-again-{$refund->id}"])->assertStatus(422);
+        $this->assertSame(1, CustomerWalletTransaction::query()->where('refund_id', $refund->id)->count());
+    }
+
+    public function test_scenario_d_admin_completes_failed_refund_without_502_and_never_double_credits(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 10:00:00', 'Asia/Jakarta'));
+        $admin = $this->admin();
+        [$class] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        Http::fake([
+            'https://api.xendit.test/v3/refunds' => Http::response([
+                'error_code' => 'INVALID_VALUE_ERROR',
+                'message' => 'Payment ID specified in refund request is invalid',
+            ], 400),
+        ]);
+
+        [, $order] = $this->enrollPaid($class, 'INV-KM-D1', 'py-va-permata-d1');
+        $class->forceFill(['registration_deadline' => now()->subMinute(), 'status' => 'registration_closed'])->save();
+        app(CheapClassService::class)->finalizeIfReady($class->fresh());
+
+        $refund = Refund::query()->where('order_id', $order->id)->firstOrFail();
+        $refund->forceFill([
+            'status' => 'failed',
+            'destination_method' => 'xendit_original',
+            'destination_selected_at' => now(),
+            'gateway_status' => 'FAILED',
+            'gateway_failure_code' => 'INVALID_VALUE_ERROR',
+            'gateway_failure_message' => 'Payment ID specified in refund request is invalid',
+        ])->save();
+
+        Sanctum::actingAs($admin);
+
+        // Reconcile against a still-rejecting provider must never 502.
+        $reconcile = $this->postJson("/api/admin/refunds/{$refund->id}/reconcile");
+        $this->assertContains($reconcile->status(), [200, 422], 'Reconcile must not return 502.');
+        $this->assertNotSame(502, $reconcile->status());
+        $this->assertNotEmpty($reconcile->json('message'));
+
+        // Admin settles the failed refund into Saldo BimbelKu in one call.
+        $complete = $this->postJson("/api/admin/refunds/{$refund->id}/complete", [
+            'destination_method' => 'bimbelku_balance',
+            'notes' => 'Refund VA diselesaikan ke saldo.',
+        ], ['Idempotency-Key' => "refund-d-complete-{$refund->id}"]);
+        $this->assertSame(200, $complete->status(), 'Admin complete must never return 502 Bad Gateway.');
+        $complete->assertJsonPath('message', 'Refund gagal sudah dipindahkan ke Saldo BimbelKu.');
+
+        $this->assertSame('paid', $refund->fresh()->status);
+        $this->assertSame('bimbelku_balance', $refund->fresh()->destination_method);
+        $this->assertSame(1, CustomerWalletTransaction::query()->where('refund_id', $refund->id)->count());
+        $this->assertSame((float) $refund->amount, (float) CustomerWallet::query()->where('user_id', $order->user_id)->value('current_balance'));
+
+        $txn = CustomerWalletTransaction::query()->where('refund_id', $refund->id)->sole();
+        $this->assertTrue(app(WalletLedgerSignature::class)->verify($txn));
+
+        // Repeating with a different idempotency key must not credit twice.
+        $this->postJson("/api/admin/refunds/{$refund->id}/complete", [
+            'destination_method' => 'bimbelku_balance',
+        ], ['Idempotency-Key' => "refund-d-complete-again-{$refund->id}"]);
+        $this->assertSame(1, CustomerWalletTransaction::query()->where('refund_id', $refund->id)->count());
+        $this->assertSame((float) $refund->amount, (float) CustomerWallet::query()->where('user_id', $order->user_id)->value('current_balance'));
+    }
+
+    private function admin(): User
+    {
+        return User::factory()->create(['role' => 'admin', 'status' => 'active']);
+    }
+
+    /**
+     * Create a real Kelas Bersama package through the service so the tutor is
+     * locked by the same code path production uses.
+     *
+     * @return array{0:CheapClass,1:User}
+     */
+    private function createClassWithLockedTutor(array $overrides = []): array
+    {
+        $subject = CurriculumSubject::create([
+            'name' => 'Matematika',
+            'normalized_name' => 'matematika',
+            'education_levels' => ['SD'],
+            'grades' => ['Kelas 6'],
+            'is_active' => true,
+        ]);
+        $chapter = CurriculumChapter::create([
+            'curriculum_subject_id' => $subject->id,
+            'education_level' => 'SD',
+            'grade' => 'Kelas 6',
+            'title' => 'Pecahan',
+            'normalized_title' => 'pecahan',
+            'is_active' => true,
+        ]);
+        $teacher = User::factory()->create(['role' => 'teacher', 'status' => 'active', 'name' => 'Rina Kartika']);
+        $profile = tap(TeacherProfile::create([
+            'user_id' => $teacher->id,
+            'is_accepting_requests' => true,
+        ]), fn ($profile) => $profile->forceFill(['verified_at' => now()])->save());
+        TeacherSubject::create([
+            'teacher_profile_id' => $profile->id,
+            'curriculum_subject_id' => $subject->id,
+            'name' => 'Matematika',
+            'levels' => ['SD'],
+            'is_active' => true,
+            'is_online' => true,
+            'is_group_active' => true,
+        ]);
+        $firstSession = now()->addDays(4)->setTime(10, 0);
+        $day = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu', 7 => 'Minggu'][$firstSession->dayOfWeekIso];
+        TeacherAvailability::create([
+            'user_id' => $teacher->id,
+            'day' => $day,
+            'slots' => [['start_time' => '10:00', 'end_time' => '11:00']],
+            'is_active' => true,
+        ]);
+
+        $result = app(CheapClassService::class)->createPackage(array_merge([
+            'curriculum_subject_id' => $subject->id,
+            'curriculum_chapter_id' => $chapter->id,
+            'subject_name' => 'Matematika',
+            'education_level' => 'SD',
+            'grade' => 'Kelas 6',
+            'chapter' => 'Pecahan',
+            'first_session_date' => $firstSession->toDateString(),
+            'start_time' => '10:00',
+            'duration_minutes' => 60,
+            'session_count' => 4,
+            'price_per_session' => 25000,
+            'custom_price_per_student' => 75000,
+            'price_per_student' => 25000,
+            'minimum_participants' => 2,
+            'maximum_participants' => 4,
+            'registration_window_hours' => 168,
+            'registration_closes_before_minutes' => 60,
+            'payment_window_minutes' => 60,
+        ], $overrides));
+
+        return [$result['class'], $result['teacher']];
+    }
+
+    /** @return array{0:CheapClassEnrollment,1:Order} */
+    private function enrollPaid(CheapClass $class, string $invoice, string $gatewayPaymentId = 'py-test'): array
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $enrollment = CheapClassEnrollment::create([
+            'cheap_class_id' => $class->id,
+            'student_id' => $student->id,
+            'amount' => 25000,
+            'status' => 'confirmed',
+            'confirmed_at' => now(),
+            'seat_expires_at' => now()->addHour(),
+        ]);
+        $order = Order::create([
+            'user_id' => $student->id,
+            'order_id' => $invoice,
+            'cheap_class_enrollment_id' => $enrollment->id,
+            'amount' => 25000,
+            'subtotal_amount' => 25000,
+            'discount_amount' => 0,
+            'status' => 'paid',
+            'gateway_payment_request_id' => 'pr-'.$gatewayPaymentId,
+            'gateway_payment_id' => $gatewayPaymentId,
+            'class_details_snapshot' => [
+                'kind' => 'cheap_class',
+                'subject' => 'Matematika',
+                'teacher_name' => $class->teacher?->name ?: 'Tutor diumumkan setelah kelas dikonfirmasi',
+                'start_at' => $class->starts_at->toIso8601String(),
+            ],
+        ]);
+        $order->forceFill(['payment_provider' => 'xendit'])->save();
+
+        return [$enrollment, $order];
+    }
+}

@@ -1250,6 +1250,24 @@ class SessionWorkflowController extends Controller
         RefundSettlementService $settlement
     ) {
         $refund->refresh()->loadMissing('order');
+
+        // Admin escape hatch: a refund whose external automatic path already
+        // failed can be settled into Saldo BimbelKu in one click. This reuses
+        // the exact same creditRefund path (idempotent event_key, HMAC ledger)
+        // so a repeat click never double-credits and never trips the baseline
+        // guard. It must run before the Xendit branch: a failed refund has no
+        // remaining automatic path.
+        if ($refund->status === 'failed' && $request->input('destination_method') === 'bimbelku_balance') {
+            $settled = $settlement->settle($refund, 'bimbelku_balance', (int) $request->user()->id, null, $request->input('notes'));
+
+            return response()->json([
+                'message' => 'Refund gagal sudah dipindahkan ke Saldo BimbelKu.',
+                'wallet_balance' => $settled['wallet_transaction']?->balance_after,
+                'wallet_funded_amount' => $settled['breakdown']['wallet_funded_amount'],
+                'external_funded_amount' => $settled['breakdown']['external_funded_amount'],
+            ]);
+        }
+
         $breakdown = $refund->tenderBreakdown();
         if ($refund->order?->payment_provider === 'xendit' && $breakdown['external_funded_amount'] > 0.009) {
             abort_unless(in_array($refund->status, ['pending', 'failed'], true), 422, 'Refund ini sudah diproses.');
@@ -1259,12 +1277,15 @@ class SessionWorkflowController extends Controller
                 if ($refund->gatewayFailed()) {
                     $settlement->markGatewayFailure($refund);
 
+                    // A provider rejection is a business outcome, not a server
+                    // failure. Return 422 with actionable copy (never 502) so
+                    // the admin UI can offer Saldo BimbelKu.
                     return response()->json([
-                        'message' => 'Pengembalian ke metode pembayaran asal gagal. Murid dapat memilih Saldo BimbelKu atau admin mencoba ulang.',
+                        'message' => 'Pengembalian ke metode pembayaran asal gagal. Pindahkan ke Saldo BimbelKu atau hubungi murid.',
                         'data' => $data,
                         'wallet_funded_amount' => $breakdown['wallet_funded_amount'],
                         'external_funded_amount' => $breakdown['external_funded_amount'],
-                    ], 502);
+                    ], 422);
                 }
 
                 return response()->json([
@@ -1279,7 +1300,7 @@ class SessionWorkflowController extends Controller
                     $settlement->markGatewayFailure($refund);
                 }
 
-                return response()->json(['message' => $exception->getMessage()], 502);
+                return response()->json(['message' => $exception->getMessage()], 422);
             }
         }
 
