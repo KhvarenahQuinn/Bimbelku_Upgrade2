@@ -173,6 +173,7 @@ http.interceptors.request.use((config) => {
     || url.includes("/admin/payment-settings")
     || url.includes("/admin/commission-setting")
     || url.includes("/admin/payout")
+    || /\/admin\/finance\/payouts\/\d+\/force-fail$/.test(url)
     || url.includes("/admin/refunds/")
     || /\/admin\/packages\/\d+\/tutor-exit$/.test(url)
     || /\/student\/refunds\/\d+\/destination$/.test(url)
