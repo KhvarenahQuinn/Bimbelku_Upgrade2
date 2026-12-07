@@ -495,7 +495,7 @@ class TeacherReplacementWorkflowTest extends TestCase
         $this->assertSame('completed', $fixture['subject']->fresh()->status);
         $this->assertSame('completed', $fixture['package']->fresh()->status);
         $this->assertSame(1, $fixture['package']->fresh()->used_sessions);
-        $this->assertSame('paid', $fixture['order']->fresh()->status);
+        $this->assertSame('partially_refunded', $fixture['order']->fresh()->status);
         $this->assertSame('ready', $fixture['completed_booking']->fresh()->payout_status);
     }
 

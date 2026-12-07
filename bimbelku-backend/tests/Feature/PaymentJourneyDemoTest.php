@@ -388,7 +388,7 @@ class PaymentJourneyDemoTest extends TestCase
         $this->assertSame('xendit_original', $refund->destination_method);
         $this->assertSame('rfd-demo-replacement', $refund->gateway_refund_id);
         $this->assertSame('refunded', TeacherReplacementRequest::findOrFail($replacementId)->status);
-        $this->assertSame('paid', $order->fresh()->status);
+        $this->assertSame('partially_refunded', $order->fresh()->status);
         Http::assertSentCount(1);
     }
 
