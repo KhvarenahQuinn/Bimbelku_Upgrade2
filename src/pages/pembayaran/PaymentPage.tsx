@@ -944,7 +944,7 @@ export default function PaymentPage() {
   }
 
   if (state === "refund_pending" || state === "refunded") {
-    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : "Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memilih tujuan: Saldo BimbelKu atau metode pembayaran asal. Auto-refund ke metode asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, dan OVO sekali bayar, pengembalian diproses ke Saldo BimbelKu (instan) atau transfer manual Admin."} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
+    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : "Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memilih tujuan: Saldo BimbelKu atau metode pembayaran asal. Auto-refund ke metode asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater (Akulaku, Atome, Indodana, Kredivo), dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, NexCash, dan OVO, dana dikembalikan 100% ke Saldo BimbelKu (instan)."} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
   }
 
   if (state === "expired" || state === "cancelled" || !order || !settings) {
@@ -1080,12 +1080,12 @@ export default function PaymentPage() {
                       <p className="font-black text-[#102b3f]">Ketentuan pengembalian dana (refund) kanal Xendit</p>
                       <ul className="mt-1.5 space-y-1">
                         <li>
-                          <strong className="text-emerald-800">Auto-refund ke metode asal tersedia untuk:</strong>{" "}
-                          QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu.
+                          <strong className="text-emerald-800">Auto-refund ke metode asal:</strong>{" "}
+                          QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater (Akulaku, Atome, Indodana, Kredivo), dan Kartu.
                         </li>
                         <li>
-                          <strong className="text-amber-900">Tidak mendukung auto-refund penyedia (Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, OVO sekali bayar):</strong>{" "}
-                          jika terjadi pembatalan, pengembalian dana diproses ke <strong>Saldo BimbelKu (instan)</strong> atau <strong>transfer manual Admin</strong>.
+                          <strong className="text-amber-900">Pengembalian dana via Saldo BimbelKu (instan):</strong>{" "}
+                          Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, NexCash, dan OVO (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% ke Saldo BimbelKu).
                         </li>
                       </ul>
                     </div>

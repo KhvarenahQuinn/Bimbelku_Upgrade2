@@ -10,8 +10,10 @@ use Illuminate\Support\Collection;
 /**
  * Single authoritative catalog for Xendit Indonesia payment channels:
  * - Maps raw/v3/display channel codes to student-facing receipt labels.
- * - Defines the canonical 23-channel auto-refund capability matrix (7 true,
- *   16 false, with fail-safe false for unknown/null channels).
+ * - Defines the canonical 32-channel IDR auto-refund capability matrix
+ *   (13 auto-refund true: 10 full+partial, 3 full-only; 19 auto-refund false
+ *   incl. OVO CIT-only, NEXCASH, DD_MANDIRI, 13 VAs, 2 retail; fail-safe false
+ *   for null/unknown).
  * - Resolves channel codes across orders and processed PaymentGatewayEvents.
  */
 final class XenditPaymentChannel
@@ -19,12 +21,10 @@ final class XenditPaymentChannel
     public const FALLBACK = 'Xendit (Pembayaran Otomatis)';
 
     /**
-     * Canonical 7 auto-refundable Xendit Indonesia channels (plus card brand
-     * and formatting aliases). Every other channel—including Direct Debit
-     * Mandiri, all Virtual Accounts, OTC retail, AstraPay, one-time OVO, and
-     * unknown/null values—is fail-safe false.
+     * 10 auto-refundable channels supporting both full and partial /v3/refunds
+     * (plus card brand and formatting aliases).
      */
-    private const AUTO_REFUND_SUPPORTED = [
+    private const AUTO_REFUND_FULL_AND_PARTIAL = [
         'CARDS',
         'CARD',
         'CREDIT_CARD',
@@ -36,14 +36,28 @@ final class XenditPaymentChannel
         'AMEX',
         'KARTU_KREDIT_DEBIT',
         'KARTU_KREDIT',
-        'DANA',
-        'JENIUSPAY',
-        'JENIUS_PAY',
-        'QRIS',
         'SHOPEEPAY',
         'SHOPEE_PAY',
         'GOPAY',
         'GOPAY_RECURRING',
+        'DANA',
+        'JENIUSPAY',
+        'JENIUS_PAY',
+        'AKULAKU',
+        'ATOME',
+        'INDODANA',
+        'KREDIVO',
+    ];
+
+    /**
+     * 3 auto-refundable channels supporting full refunds only (partial
+     * refunds must be routed to Saldo BimbelKu).
+     */
+    private const AUTO_REFUND_FULL_ONLY = [
+        'QRIS',
+        'LINKAJA',
+        'BRI_DIRECT_DEBIT',
+        'DIRECT_DEBIT_BRI',
     ];
 
     /**
@@ -80,6 +94,7 @@ final class XenditPaymentChannel
         'SHOPEE_PAY' => 'ShopeePay',
         'LINKAJA' => 'LinkAja',
         'ASTRAPAY' => 'AstraPay',
+        'NEXCASH' => 'NexCash',
         'JENIUSPAY' => 'Jenius Pay',
         'JENIUS_PAY' => 'Jenius Pay',
     ];
@@ -101,6 +116,7 @@ final class XenditPaymentChannel
     /** ONLINE BANKING / direct debit. */
     private const DIRECT_DEBIT = [
         'BRI_DIRECT_DEBIT' => 'Direct Debit BRI',
+        'DIRECT_DEBIT_BRI' => 'Direct Debit BRI',
         'DC_MANDIRI' => 'Direct Debit Mandiri',
         'DD_MANDIRI' => 'Direct Debit Mandiri',
         'MANDIRI_DIRECT_DEBIT' => 'Direct Debit Mandiri',
@@ -238,7 +254,21 @@ final class XenditPaymentChannel
             return false;
         }
 
-        return in_array($channel, self::AUTO_REFUND_SUPPORTED, true);
+        return in_array($channel, self::AUTO_REFUND_FULL_AND_PARTIAL, true)
+            || in_array($channel, self::AUTO_REFUND_FULL_ONLY, true);
+    }
+
+    /**
+     * Whether a Xendit channel supports partial automated /v3/refunds dispatch.
+     */
+    public static function supportsPartialAutoRefund(?string $raw): bool
+    {
+        $channel = self::normalize($raw);
+        if ($channel === null || in_array($channel, self::GENERIC, true)) {
+            return false;
+        }
+
+        return in_array($channel, self::AUTO_REFUND_FULL_AND_PARTIAL, true);
     }
 
     /**
@@ -252,21 +282,21 @@ final class XenditPaymentChannel
 
         if (self::supportsAutoRefund($raw)) {
             $label = self::label($raw);
+            if (self::supportsPartialAutoRefund($raw)) {
+                return "Kanal {$label} mendukung pengembalian dana otomatis (auto-refund penuh maupun sebagian) ke metode pembayaran asal, atau langsung ke Saldo BimbelKu (instan).";
+            }
 
-            return "Kanal {$label} mendukung pengembalian dana otomatis (auto-refund) ke metode pembayaran asal jika terjadi pembatalan, atau dapat langsung masuk ke Saldo BimbelKu (instan).";
+            return "Kanal {$label} mendukung pengembalian dana otomatis (auto-refund penuh) ke metode pembayaran asal, atau langsung ke Saldo BimbelKu (instan). Untuk refund sebagian, dana diproses ke Saldo BimbelKu (instan).";
         }
 
         $channel = self::normalize($raw);
         if ($channel === null || in_array($channel, self::GENERIC, true) || self::label($raw) === self::FALLBACK) {
-            return 'Kanal pembayaran ini tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.';
+            return 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Jika terjadi pembatalan, dana dikembalikan 100% ke Saldo BimbelKu (instan).';
         }
 
         $label = self::label($raw);
-        if ($channel === 'OVO') {
-            return "Pembayaran {$label} sekali bayar tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.";
-        }
 
-        return "Pembayaran melalui {$label} tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.";
+        return "Pembayaran melalui {$label} tidak mendukung auto-refund ke penyedia asal. Jika terjadi pembatalan, dana dikembalikan 100% ke Saldo BimbelKu (instan).";
     }
 
     /**

@@ -766,7 +766,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                             {refund.destination_method === "bimbelku_balance" ? (
                               <p className="mt-1 text-xs leading-5 text-slate-600">Saldo BimbelKu · otomatis masuk ke saldo, dapat dipakai untuk belajar, dan tidak dapat ditarik kembali (non-cashable) ke rekening bank/e-wallet.</p>
                             ) : refund.destination_method === "xendit_original" ? (
-                              <p className="mt-1 text-xs leading-5 text-slate-600">Dana dikembalikan otomatis ke metode pembayaran asal untuk kanal yang mendukung auto-refund (QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu).</p>
+                              <p className="mt-1 text-xs leading-5 text-slate-600">Dana dikembalikan otomatis ke metode pembayaran asal untuk kanal yang mendukung auto-refund (QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater, dan Kartu).</p>
                             ) : (
                               <p className="mt-1 break-words text-xs leading-5 text-slate-600">{refund.destination_bank_name} · {refund.destination_account_number} · a.n. {refund.destination_account_name}</p>
                             )}
@@ -779,7 +779,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                   {item.status === "no_teacher" && !refund && item.latest_order?.status === "paid" && !matchingWindowOpen && (
                     <div role="status" className="mx-4 mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950 sm:mx-6 sm:p-5">
                       <p className="font-black">Tutor belum ditemukan. Pilih tujuan pengembalian dana.</p>
-                      <p className="mt-1 text-xs leading-5 text-amber-900">Paket akan dibatalkan dan dana dikembalikan sesuai pilihanmu. Auto-refund ke metode pembayaran asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, dan OVO sekali bayar, dana dikembalikan ke Saldo BimbelKu (instan) atau transfer manual Admin.</p>
+                      <p className="mt-1 text-xs leading-5 text-amber-900">Paket akan dibatalkan dan dana dikembalikan sesuai pilihanmu. Auto-refund ke metode pembayaran asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater (Akulaku, Atome, Indodana, Kredivo), dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, NexCash, dan OVO, dana dikembalikan 100% ke Saldo BimbelKu (instan).</p>
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
                         <div className="min-w-0">
                           <button

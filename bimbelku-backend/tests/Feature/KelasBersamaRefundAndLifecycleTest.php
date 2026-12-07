@@ -232,42 +232,67 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
         $this->assertSame((float) $refund->amount, (float) CustomerWallet::query()->where('user_id', $order->user_id)->value('current_balance'));
     }
 
-    public function test_23_channel_xendit_capability_matrix_and_refund_guard_never_call_xendit_when_unsupported(): void
+    public function test_32_channel_xendit_capability_matrix_and_refund_guard_never_call_xendit_when_unsupported(): void
     {
-        $autoRefundChannels = [
+        $fullAndPartialAutoRefundChannels = [
             'CARDS',
-            'DANA',
-            'JENIUSPAY',
-            'QRIS',
             'SHOPEEPAY',
             'GOPAY',
             'GOPAY_RECURRING',
+            'DANA',
+            'JENIUSPAY',
+            'AKULAKU',
+            'ATOME',
+            'INDODANA',
+            'KREDIVO',
         ];
-        foreach ($autoRefundChannels as $channel) {
+        foreach ($fullAndPartialAutoRefundChannels as $channel) {
             $this->assertTrue(
                 XenditPaymentChannel::supportsAutoRefund($channel),
                 "Expected supportsAutoRefund=true for {$channel}"
             );
-            $this->assertStringContainsString(
-                'auto-refund',
-                (string) XenditPaymentChannel::refundPolicyNote($channel, 'xendit')
+            $this->assertTrue(
+                XenditPaymentChannel::supportsPartialAutoRefund($channel),
+                "Expected supportsPartialAutoRefund=true for {$channel}"
+            );
+            $note = (string) XenditPaymentChannel::refundPolicyNote($channel, 'xendit');
+            $this->assertStringContainsString('auto-refund', $note);
+            $this->assertStringNotContainsString('sekali bayar', $note);
+            $this->assertStringNotContainsString('transfer manual Admin', $note);
+        }
+
+        $fullOnlyAutoRefundChannels = [
+            'QRIS',
+            'LINKAJA',
+            'BRI_DIRECT_DEBIT',
+        ];
+        foreach ($fullOnlyAutoRefundChannels as $channel) {
+            $this->assertTrue(
+                XenditPaymentChannel::supportsAutoRefund($channel),
+                "Expected supportsAutoRefund=true for {$channel}"
+            );
+            $this->assertFalse(
+                XenditPaymentChannel::supportsPartialAutoRefund($channel),
+                "Expected supportsPartialAutoRefund=false for full-only channel {$channel}"
             );
         }
 
         $nonAutoRefundChannels = [
-            // 11 Virtual Accounts
+            // 13 Virtual Accounts
             'BCA_VIRTUAL_ACCOUNT',
-            'BNC_VIRTUAL_ACCOUNT',
-            'INA_VIRTUAL_ACCOUNT',
+            'MANDIRI_VIRTUAL_ACCOUNT',
             'BNI_VIRTUAL_ACCOUNT',
             'BRI_VIRTUAL_ACCOUNT',
-            'BSI_VIRTUAL_ACCOUNT',
-            'BSS_VIRTUAL_ACCOUNT',
-            'CIMB_VIRTUAL_ACCOUNT',
-            'MANDIRI_VIRTUAL_ACCOUNT',
-            'MUAMALAT_VIRTUAL_ACCOUNT',
             'PERMATA_VIRTUAL_ACCOUNT',
-            // 1 Direct Debit (and aliases; must never be confused with CARDS)
+            'BSI_VIRTUAL_ACCOUNT',
+            'CIMB_VIRTUAL_ACCOUNT',
+            'BNC_VIRTUAL_ACCOUNT',
+            'BJB_VIRTUAL_ACCOUNT',
+            'BSS_VIRTUAL_ACCOUNT',
+            'HANA_VIRTUAL_ACCOUNT',
+            'MUAMALAT_VIRTUAL_ACCOUNT',
+            'INA_VIRTUAL_ACCOUNT',
+            // Direct Debit Mandiri (must never be confused with BRI_DIRECT_DEBIT or CARDS)
             'DD_MANDIRI',
             'DC_MANDIRI',
             'MANDIRI_DIRECT_DEBIT',
@@ -275,9 +300,9 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
             // 2 Retail / OTC
             'ALFAMART',
             'INDOMARET',
-            // 1 Non-refundable e-Wallet
+            // 3 Non-refundable / CIT-only e-Wallets
+            'NEXCASH',
             'ASTRAPAY',
-            // 1 MIT-only e-Wallet (one-time CIT unsupported)
             'OVO',
             // Display alias & fail-safe null/unknown
             'Xendit (Virtual Account Permata)',
@@ -289,18 +314,26 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
                 XenditPaymentChannel::supportsAutoRefund($channel),
                 'Expected supportsAutoRefund=false for '.var_export($channel, true)
             );
-            $note = XenditPaymentChannel::refundPolicyNote($channel, 'xendit');
-            $this->assertNotNull($note);
+            $this->assertFalse(
+                XenditPaymentChannel::supportsPartialAutoRefund($channel),
+                'Expected supportsPartialAutoRefund=false for '.var_export($channel, true)
+            );
+            $note = (string) XenditPaymentChannel::refundPolicyNote($channel, 'xendit');
+            $this->assertNotEmpty($note);
             $this->assertStringContainsString('Saldo BimbelKu', $note);
+            $this->assertStringNotContainsString('sekali bayar', $note);
+            $this->assertStringNotContainsString('transfer manual Admin', $note);
         }
         $this->assertSame('Xendit (Direct Debit Mandiri)', XenditPaymentChannel::label('DD_MANDIRI'));
         $this->assertSame('Xendit (Direct Debit Mandiri)', XenditPaymentChannel::label('Direct Debit Mandiri'));
+        $this->assertSame('Xendit (Direct Debit BRI)', XenditPaymentChannel::label('BRI_DIRECT_DEBIT'));
+        $this->assertSame('Xendit (NexCash)', XenditPaymentChannel::label('NEXCASH'));
         $this->assertSame('Xendit (Virtual Account Permata)', XenditPaymentChannel::label('Xendit (Virtual Account Permata)'));
 
         Carbon::setTestNow(Carbon::parse('2026-12-07 10:00:00', 'Asia/Jakarta'));
         [$class] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
 
-        foreach (['PERMATA_VIRTUAL_ACCOUNT', 'DD_MANDIRI', 'ALFAMART', 'INDOMARET', 'ASTRAPAY', 'OVO'] as $idx => $channel) {
+        foreach (['PERMATA_VIRTUAL_ACCOUNT', 'BJB_VIRTUAL_ACCOUNT', 'HANA_VIRTUAL_ACCOUNT', 'DD_MANDIRI', 'ALFAMART', 'INDOMARET', 'NEXCASH', 'ASTRAPAY', 'OVO'] as $idx => $channel) {
             Http::fake();
             [, $order] = $this->enrollPaid($class, "INV-KM-GUARD-{$idx}", "py-guard-{$idx}");
             $order->forceFill(['gateway_channel_code' => $channel])->save();
@@ -327,6 +360,34 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
             $this->assertSame('CHANNEL_AUTO_REFUND_UNSUPPORTED', $refund->fresh()->gateway_failure_code);
 
             // Critical invariant: Xendit /v3/refunds must NEVER be called.
+            Http::assertNothingSent();
+        }
+
+        // Full-only channels (QRIS, LINKAJA, BRI_DIRECT_DEBIT) block partial auto-refunds cleanly.
+        foreach ($fullOnlyAutoRefundChannels as $idx => $channel) {
+            Http::fake();
+            [, $order] = $this->enrollPaid($class, "INV-KM-PARTIAL-{$idx}", "py-partial-{$idx}");
+            $order->forceFill([
+                'gateway_channel_code' => $channel,
+                'external_received_amount' => 25000,
+            ])->save();
+            $partialRefund = Refund::create([
+                'order_id' => $order->id,
+                'user_id' => $order->user_id,
+                'amount' => 10000,
+                'wallet_refund_amount' => 0,
+                'external_refund_amount' => 10000,
+                'reason' => 'Jumlah peserta terverifikasi belum mencapai kuota minimum.',
+                'status' => 'pending',
+            ]);
+
+            Sanctum::actingAs($order->user);
+            $res = $this->postJson("/api/student/refunds/{$partialRefund->id}/destination", [
+                'destination_method' => 'xendit_original',
+            ], ['Idempotency-Key' => "partial-guard-{$idx}-{$partialRefund->id}"])->assertOk();
+
+            $res->assertJsonPath('refund.status', 'failed');
+            $this->assertSame('PARTIAL_AUTO_REFUND_UNSUPPORTED', $partialRefund->fresh()->gateway_failure_code);
             Http::assertNothingSent();
         }
     }

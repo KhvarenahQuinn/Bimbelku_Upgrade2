@@ -77,7 +77,7 @@ class XenditMoneyMovementService
         $channelCode = $refund->order ? XenditPaymentChannel::resolveForOrder($refund->order) : null;
         if (! XenditPaymentChannel::supportsAutoRefund($channelCode)) {
             $policyNote = XenditPaymentChannel::refundPolicyNote($channelCode, 'xendit')
-                ?? 'Kanal pembayaran ini tidak mendukung auto-refund penyedia. Pilih Saldo BimbelKu atau hubungi admin untuk transfer manual.';
+                ?? 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pilih Saldo BimbelKu (instan).';
             $refund = $this->storeRefundResponse($refund, [
                 'payment_provider' => 'xendit',
                 'destination_method' => 'xendit_original',
@@ -98,6 +98,41 @@ class XenditMoneyMovementService
                 'channel_code' => $channelCode,
             ]);
             throw new RuntimeException($policyNote);
+        }
+
+        $order = $refund->order;
+        $originalExternal = $order
+            ? round(max(0, (float) $order->external_received_amount > 0
+                ? (float) $order->external_received_amount
+                : max(0, (float) $order->amount - (float) $order->wallet_applied_amount)), 2)
+            : 0.0;
+        $refundExternal = round((float) $breakdown['external_funded_amount'], 2);
+        $isPartialExternalRefund = $originalExternal > 0.009 && ($refundExternal + 0.009) < $originalExternal;
+        if ($isPartialExternalRefund && ! XenditPaymentChannel::supportsPartialAutoRefund($channelCode)) {
+            $label = XenditPaymentChannel::label($channelCode);
+            $partialNote = "Kanal {$label} hanya mendukung auto-refund penuh ke metode asal. Untuk pengembalian dana sebagian, pilih Saldo BimbelKu (instan).";
+            $refund = $this->storeRefundResponse($refund, [
+                'payment_provider' => 'xendit',
+                'destination_method' => 'xendit_original',
+                'destination_selected_at' => $refund->destination_selected_at ?: now(),
+                'gateway_status' => 'FAILED',
+                'gateway_failure_code' => 'PARTIAL_AUTO_REFUND_UNSUPPORTED',
+                'gateway_failure_message' => $partialNote,
+                'last_reconciled_at' => now(),
+            ]);
+            app(RefundSettlementService::class)->markGatewayFailure(
+                $refund,
+                'PARTIAL_AUTO_REFUND_UNSUPPORTED',
+                $partialNote
+            );
+            Log::channel('payments')->info('xendit_partial_refund_blocked_full_only_channel', [
+                'refund_id' => $refund->id,
+                'order_id' => $refund->order_id,
+                'channel_code' => $channelCode,
+                'refund_external' => $refundExternal,
+                'original_external' => $originalExternal,
+            ]);
+            throw new RuntimeException($partialNote);
         }
 
         $reference = $refund->gateway_reference_id ?: $this->refundReference($refund);
