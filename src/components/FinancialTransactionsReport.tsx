@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Check, Copy, FileSpreadsheet, FileText, Loader2, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { AlertCircle, Check, Copy, FileSpreadsheet, FileText, Filter as FilterIcon, Loader2, RotateCcw, Search, X } from "lucide-react";
+import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import http, { getApiError } from "@/lib/http";
-import { formatWibDateTime, toJakartaDateInput } from "@/lib/date";
+import { addJakartaDays, formatWibDateTime, toJakartaDateInput } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { showFilePreview } from "@/lib/filePreview";
 
@@ -39,6 +40,7 @@ type Report = {
     refunds_completed: number;
     payouts_completed: number;
     tutor_payable_balance: number;
+    tutor_receivable_balance?: number;
   };
   filtered_summary?: {
     count: number;
@@ -64,6 +66,7 @@ type Filters = {
   q: string;
   event_type: string;
   account_code: string;
+  side: string;
   date_from: string;
   date_to: string;
   min_amount: string;
@@ -133,25 +136,30 @@ const money = (value: number | string) =>
 
 const dateTime = (value: string) => formatWibDateTime(value);
 
-const start = new Date();
-start.setDate(1);
-const initial: Filters = {
-  q: "",
-  event_type: "",
-  account_code: "",
-  date_from: toJakartaDateInput(start),
-  date_to: toJakartaDateInput(new Date()),
-  min_amount: "",
-  max_amount: "",
-  sort: "newest",
-  per_page: "25",
-  page: 1,
+const MAX_EXPORT_ROWS = 2000;
+
+export const buildDefaultFilters = (now: Date = new Date()): Filters => {
+  const today = toJakartaDateInput(now);
+  return {
+    q: "",
+    event_type: "",
+    account_code: "",
+    side: "",
+    date_from: today ? `${today.slice(0, 7)}-01` : "",
+    date_to: today,
+    min_amount: "",
+    max_amount: "",
+    sort: "newest",
+    per_page: "25",
+    page: 1,
+  };
 };
 
 const FILTER_COMPARE_KEYS: Array<Exclude<keyof Filters, "page">> = [
   "q",
   "event_type",
   "account_code",
+  "side",
   "date_from",
   "date_to",
   "min_amount",
@@ -160,9 +168,12 @@ const FILTER_COMPARE_KEYS: Array<Exclude<keyof Filters, "page">> = [
   "per_page",
 ];
 
+const normalizeFilterValue = (key: Exclude<keyof Filters, "page">, value: string) =>
+  key === "q" ? value.trim() : value;
+
 export default function FinancialTransactionsReport() {
-  const [filters, setFilters] = useState<Filters>(initial);
-  const [applied, setApplied] = useState<Filters>(initial);
+  const [filters, setFilters] = useState<Filters>(() => buildDefaultFilters());
+  const [applied, setApplied] = useState<Filters>(() => buildDefaultFilters());
   const [data, setData] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -171,13 +182,14 @@ export default function FinancialTransactionsReport() {
   const paramsFor = (value: Filters) => {
     const params = new URLSearchParams();
     Object.entries(value).forEach(([key, item]) => {
-      if (item !== "") params.set(key, String(item));
+      const normalized = key === "q" ? String(item).trim() : String(item);
+      if (normalized !== "") params.set(key, normalized);
     });
     return params;
   };
 
   const hasUnappliedChanges = useMemo(
-    () => FILTER_COMPARE_KEYS.some((key) => filters[key] !== applied[key]),
+    () => FILTER_COMPARE_KEYS.some((key) => normalizeFilterValue(key, filters[key]) !== normalizeFilterValue(key, applied[key])),
     [filters, applied],
   );
 
@@ -301,8 +313,34 @@ export default function FinancialTransactionsReport() {
   };
 
   const resetFilters = () => {
-    setFilters(initial);
-    setApplied(initial);
+    const next = buildDefaultFilters();
+    setFilters(next);
+    setApplied(next);
+  };
+
+  const applyDatePreset = (preset: "month" | "last30" | "all") => {
+    const today = toJakartaDateInput(new Date());
+    const patch =
+      preset === "month"
+        ? { date_from: today ? `${today.slice(0, 7)}-01` : "", date_to: today }
+        : preset === "last30"
+          ? { date_from: today ? addJakartaDays(today, -29) : "", date_to: today }
+          : { date_from: "", date_to: "" };
+    const next = { ...filters, ...patch, page: 1 };
+    setFilters(next);
+    setApplied(next);
+  };
+
+  const applyFilters = (next: Filters) => {
+    if (next.date_from && next.date_to && next.date_to < next.date_from) {
+      notify.error("Tanggal akhir harus sama dengan atau setelah tanggal mulai.");
+      return;
+    }
+    if (next.min_amount !== "" && next.max_amount !== "" && Number(next.max_amount) < Number(next.min_amount)) {
+      notify.error("Nominal maksimum harus sama dengan atau lebih besar dari nominal minimum.");
+      return;
+    }
+    setApplied({ ...next, q: next.q.trim(), page: 1 });
   };
 
   const set = (key: keyof Filters, value: string | number) => setFilters((current) => ({ ...current, [key]: value }));
@@ -311,24 +349,29 @@ export default function FinancialTransactionsReport() {
   const filteredTotalAmount = data?.filtered_summary?.total_amount ?? 0;
   const eventLabels = data?.event_type_labels;
   const accountLabels = data?.account_code_labels;
+  const hasTutorReceivable = Number(summary?.tutor_receivable_balance || 0) > 0;
+  const kpiCards: Array<[string, number | undefined, string]> = [
+    ["Pembayaran diterima", summary?.payments_received, "bg-emerald-50 text-emerald-800"],
+    ["Pendapatan platform", summary?.platform_revenue, "bg-indigo-50 text-indigo-800"],
+    ["Refund selesai", summary?.refunds_completed, "bg-rose-50 text-rose-800"],
+    ["Pencairan tutor", summary?.payouts_completed, "bg-orange-50 text-orange-800"],
+    ["Hak tutor tersisa", summary?.tutor_payable_balance, "bg-slate-100 text-slate-800"],
+    ...(hasTutorReceivable
+      ? ([["Piutang clawback tutor", summary?.tutor_receivable_balance, "bg-amber-50 text-amber-900"]] as Array<[string, number | undefined, string]>)
+      : []),
+  ];
 
   return (
     <div className="space-y-5">
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-black uppercase tracking-wider text-slate-500">Ringkasan periode (semua akun)</p>
-          <p className="text-xs text-slate-400">Mengikuti rentang tanggal yang dipilih · hak tutor tersisa dihitung sejak awal</p>
+          <p className="text-xs font-black uppercase tracking-wider text-slate-600">Ringkasan periode (semua akun)</p>
+          <p className="text-xs text-slate-600">Mengikuti rentang tanggal yang dipilih · hak tutor tersisa dihitung sejak awal</p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          {[
-            ["Pembayaran diterima", summary?.payments_received, "bg-emerald-50 text-emerald-800"],
-            ["Pendapatan platform", summary?.platform_revenue, "bg-indigo-50 text-indigo-800"],
-            ["Refund selesai", summary?.refunds_completed, "bg-rose-50 text-rose-800"],
-            ["Pencairan tutor", summary?.payouts_completed, "bg-orange-50 text-orange-800"],
-            ["Hak tutor tersisa", summary?.tutor_payable_balance, "bg-slate-100 text-slate-800"],
-          ].map(([label, value, tone]) => (
+        <div className={`grid gap-3 sm:grid-cols-2 ${hasTutorReceivable ? "xl:grid-cols-6" : "xl:grid-cols-5"}`}>
+          {kpiCards.map(([label, value, tone]) => (
             <div key={String(label)} className={"rounded-2xl p-4 " + tone}>
-              <p className="text-xs font-black uppercase tracking-wide opacity-70">{label}</p>
+              <p className="text-xs font-black uppercase tracking-wide opacity-80">{label}</p>
               <p className="mt-2 text-xl font-black tabular-nums">{money(Number(value || 0))}</p>
             </div>
           ))}
@@ -338,140 +381,213 @@ export default function FinancialTransactionsReport() {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          setApplied({ ...filters, page: 1 });
+          applyFilters(filters);
         }}
         className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"
       >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <span className="text-xs font-black uppercase tracking-wide text-slate-600">Filter cepat periode</span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => applyDatePreset("month")}
+              className="min-h-11 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+            >
+              Bulan ini
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDatePreset("last30")}
+              className="min-h-11 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+            >
+              30 hari terakhir
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDatePreset("all")}
+              className="min-h-11 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+            >
+              Semua periode
+            </button>
+          </div>
+        </div>
+
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <div className="xl:col-span-2">
-            <label htmlFor="finance-filter-search" className="text-xs font-black text-slate-600">Cari transaksi, Invoice, atau UUID</label>
+            <label htmlFor="finance-filter-search" className="text-xs font-black text-slate-700">Cari transaksi, pengguna, atau referensi</label>
             <div className="relative mt-1">
-              <Search className="absolute left-3 top-3.5 text-slate-400" size={17} />
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={17} />
               <input
                 id="finance-filter-search"
                 value={filters.q}
                 onChange={(event) => set("q", event.target.value)}
-                className="form-field h-11 pl-10 pr-3 text-sm"
-                placeholder="Cari transaksi, Invoice, UUID, atau ID Xendit…"
+                className="form-field min-h-11 h-11 pl-10 pr-11 text-sm"
+                placeholder="Nama, email, Invoice, RFD, WD, UUID, atau ID Xendit…"
               />
+              {filters.q !== "" && (
+                <button
+                  type="button"
+                  onClick={() => set("q", "")}
+                  aria-label="Hapus kata kunci pencarian"
+                  className="absolute right-0 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-xl text-slate-500 transition hover:text-slate-900"
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
           </div>
           <Filter label="Jenis transaksi" htmlFor="finance-filter-event-type">
-            <select
+            <ResponsiveSelect
               id="finance-filter-event-type"
+              ariaLabel="Jenis transaksi"
               value={filters.event_type}
-              onChange={(event) => set("event_type", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-            >
-              <option value="">Semua jenis</option>
-              {data?.event_types.map((item) => (
-                <option key={item} value={item}>
-                  {formatEventType(item, eventLabels)}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => set("event_type", value)}
+              className="min-h-11 h-11 w-full bg-white text-sm text-slate-800"
+              options={[
+                { value: "", label: "Semua jenis transaksi" },
+                ...(data?.event_types || []).map((item) => ({
+                  value: item,
+                  label: formatEventType(item, eventLabels),
+                })),
+              ]}
+            />
           </Filter>
           <Filter label="Akun buku besar" htmlFor="finance-filter-account-code">
-            <select
+            <ResponsiveSelect
               id="finance-filter-account-code"
+              ariaLabel="Akun buku besar"
               value={filters.account_code}
-              onChange={(event) => set("account_code", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-            >
-              <option value="">Semua akun</option>
-              {data?.account_codes.map((item) => (
-                <option key={item} value={item}>
-                  {formatAccountCode(item, accountLabels)}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => set("account_code", value)}
+              className="min-h-11 h-11 w-full bg-white text-sm text-slate-800"
+              options={[
+                { value: "", label: "Semua akun buku besar" },
+                ...(data?.account_codes || []).map((item) => ({
+                  value: item,
+                  label: formatAccountCode(item, accountLabels),
+                })),
+              ]}
+            />
+          </Filter>
+          <Filter label="Sisi entri" htmlFor="finance-filter-side">
+            <ResponsiveSelect
+              id="finance-filter-side"
+              ariaLabel="Sisi entri"
+              value={filters.side}
+              onValueChange={(value) => set("side", value)}
+              className="min-h-11 h-11 w-full bg-white text-sm text-slate-800"
+              options={[
+                { value: "", label: "Semua sisi" },
+                { value: "debit", label: "Debit" },
+                { value: "credit", label: "Kredit" },
+              ]}
+            />
           </Filter>
           <Filter label="Dari tanggal" htmlFor="finance-filter-date-from">
             <input
               id="finance-filter-date-from"
               type="date"
+              max={filters.date_to || undefined}
               value={filters.date_from}
               onChange={(event) => set("date_from", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
+              className="form-field min-h-11 h-11 bg-white px-3 text-sm text-slate-800"
             />
           </Filter>
           <Filter label="Sampai tanggal" htmlFor="finance-filter-date-to">
             <input
               id="finance-filter-date-to"
               type="date"
+              min={filters.date_from || undefined}
               value={filters.date_to}
               onChange={(event) => set("date_to", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
+              className="form-field min-h-11 h-11 bg-white px-3 text-sm text-slate-800"
             />
           </Filter>
-          <Filter label="Nilai minimum" htmlFor="finance-filter-min-amount">
-            <input
-              id="finance-filter-min-amount"
-              type="number"
-              min="0"
-              value={filters.min_amount}
-              onChange={(event) => set("min_amount", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-              placeholder="Rp 0"
-            />
+          <Filter label="Nominal minimum" htmlFor="finance-filter-min-amount">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">Rp</span>
+              <input
+                id="finance-filter-min-amount"
+                type="number"
+                min="0"
+                inputMode="numeric"
+                value={filters.min_amount}
+                onChange={(event) => set("min_amount", event.target.value)}
+                className="form-field min-h-11 h-11 bg-white pl-9 pr-3 text-sm text-slate-800"
+                placeholder="0"
+              />
+            </div>
           </Filter>
-          <Filter label="Nilai maksimum" htmlFor="finance-filter-max-amount">
-            <input
-              id="finance-filter-max-amount"
-              type="number"
-              min="0"
-              value={filters.max_amount}
-              onChange={(event) => set("max_amount", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-              placeholder="Tanpa batas"
-            />
+          <Filter label="Nominal maksimum" htmlFor="finance-filter-max-amount">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">Rp</span>
+              <input
+                id="finance-filter-max-amount"
+                type="number"
+                min={filters.min_amount || "0"}
+                inputMode="numeric"
+                value={filters.max_amount}
+                onChange={(event) => set("max_amount", event.target.value)}
+                className="form-field min-h-11 h-11 bg-white pl-9 pr-3 text-sm text-slate-800"
+                placeholder="Tanpa batas"
+              />
+            </div>
           </Filter>
           <Filter label="Urutan" htmlFor="finance-filter-sort">
-            <select
+            <ResponsiveSelect
               id="finance-filter-sort"
+              ariaLabel="Urutan transaksi"
               value={filters.sort}
-              onChange={(event) => set("sort", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-            >
-              <option value="newest">Terbaru</option>
-              <option value="oldest">Terlama</option>
-              <option value="amount_desc">Nilai terbesar</option>
-              <option value="amount_asc">Nilai terkecil</option>
-            </select>
+              onValueChange={(value) => set("sort", value)}
+              className="min-h-11 h-11 w-full bg-white text-sm text-slate-800"
+              options={[
+                { value: "newest", label: "Terbaru" },
+                { value: "oldest", label: "Terlama" },
+                { value: "amount_desc", label: "Nominal terbesar" },
+                { value: "amount_asc", label: "Nominal terkecil" },
+              ]}
+            />
           </Filter>
           <Filter label="Jumlah baris" htmlFor="finance-filter-per-page">
-            <select
+            <ResponsiveSelect
               id="finance-filter-per-page"
+              ariaLabel="Jumlah baris per halaman"
               value={filters.per_page}
-              onChange={(event) => set("per_page", event.target.value)}
-              className="form-field h-11 bg-white px-3 text-sm text-slate-800"
-            >
-              <option value="25">25 baris</option>
-              <option value="50">50 baris</option>
-              <option value="100">100 baris</option>
-            </select>
+              onValueChange={(value) => set("per_page", value)}
+              className="min-h-11 h-11 w-full bg-white text-sm text-slate-800"
+              options={[
+                { value: "25", label: "25 baris" },
+                { value: "50", label: "50 baris" },
+                { value: "100", label: "100 baris" },
+              ]}
+            />
           </Filter>
-          <div className="flex flex-wrap items-end gap-2 md:col-span-2">
+        </div>
+
+        <div className="flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-black text-white transition hover:bg-slate-800"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-black text-white transition hover:bg-slate-800"
             >
-              <RefreshCw size={16} />
+              <FilterIcon size={16} />
               Terapkan
             </button>
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
             >
               <RotateCcw size={15} />
               Atur ulang
             </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void exportPdf()}
-              disabled={exportingPdf || exportingExcel}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              disabled={exportingPdf || exportingExcel || hasUnappliedChanges}
+              title={hasUnappliedChanges ? "Klik Terapkan terlebih dahulu sebelum mengekspor PDF" : undefined}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {exportingPdf ? <Loader2 className="animate-spin" size={16} /> : <FileText size={16} />}
               Lihat PDF
@@ -479,8 +595,9 @@ export default function FinancialTransactionsReport() {
             <button
               type="button"
               onClick={() => void exportExcel()}
-              disabled={exportingExcel || exportingPdf}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-black text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+              disabled={exportingExcel || exportingPdf || hasUnappliedChanges}
+              title={hasUnappliedChanges ? "Klik Terapkan terlebih dahulu sebelum mengekspor Excel" : undefined}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-black text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {exportingExcel ? <Loader2 className="animate-spin" size={16} /> : <FileSpreadsheet size={16} />}
               Ekspor Excel
@@ -494,8 +611,21 @@ export default function FinancialTransactionsReport() {
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900"
           >
             <span className="inline-flex items-center gap-2">
-              <AlertCircle size={15} className="shrink-0 text-amber-600" />
-              Perubahan filter belum diterapkan. Klik <strong>Terapkan</strong> agar tabel, ringkasan, PDF, dan Excel memakai filter terbaru.
+              <AlertCircle size={15} className="shrink-0 text-amber-700" />
+              Perubahan filter belum diterapkan. Klik <strong>Terapkan</strong> untuk memperbarui tabel dan mengaktifkan ekspor PDF/Excel.
+            </span>
+          </div>
+        )}
+
+        {filteredCount > MAX_EXPORT_ROWS && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-900"
+          >
+            <AlertCircle size={15} className="shrink-0 text-sky-700" />
+            <span>
+              Hasil filter berisi <strong>{new Intl.NumberFormat("id-ID").format(filteredCount)} jurnal</strong>. Ekspor PDF/Excel memuat maksimal{" "}
+              <strong>{new Intl.NumberFormat("id-ID").format(MAX_EXPORT_ROWS)} baris</strong> pertama per unduhan; persempit rentang tanggal bila perlu seluruh rincian.
             </span>
           </div>
         )}
@@ -592,8 +722,26 @@ export default function FinancialTransactionsReport() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="p-12 text-center text-slate-500">
-                    Tidak ada transaksi untuk filter ini.
+                  <td colSpan={7} className="p-10 text-center text-slate-600">
+                    <p className="font-bold text-slate-800">Tidak ada transaksi untuk filter ini.</p>
+                    <p className="mt-1 text-xs text-slate-600">Ubah kriteria pencarian, atur ulang filter, atau tampilkan seluruh periode.</p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+                      >
+                        <RotateCcw size={14} />
+                        Atur ulang filter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyDatePreset("all")}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-slate-950 px-4 text-xs font-black text-white transition hover:bg-slate-800"
+                      >
+                        Tampilkan semua periode
+                      </button>
+                    </div>
                   </td>
                 </tr>
               )}
@@ -601,24 +749,26 @@ export default function FinancialTransactionsReport() {
           </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 p-4 text-sm">
-          <p className="text-slate-500">
+          <p className="text-slate-600">
             Menampilkan {data?.meta.from || 0} - {data?.meta.to || 0} dari {data?.meta.total || 0} jurnal
           </p>
           <div className="flex items-center gap-2">
             <button
+              type="button"
               disabled={!data || data.meta.current_page <= 1}
               onClick={() => setApplied((current) => ({ ...current, page: current.page - 1 }))}
-              className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40"
+              className="min-h-11 rounded-xl border border-slate-200 px-4 font-bold text-slate-700 disabled:opacity-40"
             >
               Sebelumnya
             </button>
-            <span className="font-black">
+            <span className="font-black text-slate-900">
               Halaman {data?.meta.current_page || 1} / {data?.meta.last_page || 1}
             </span>
             <button
+              type="button"
               disabled={!data || data.meta.current_page >= data.meta.last_page}
               onClick={() => setApplied((current) => ({ ...current, page: current.page + 1 }))}
-              className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40"
+              className="min-h-11 rounded-xl border border-slate-200 px-4 font-bold text-slate-700 disabled:opacity-40"
             >
               Berikutnya
             </button>
@@ -643,19 +793,21 @@ function ExternalReference({ label, value }: { label: string; value: string }) {
   };
 
   return (
-    <p className="mb-1 flex items-start gap-1 font-mono text-xs leading-5 text-slate-700">
-      <span className="font-sans font-bold text-slate-500">{label}: </span>
-      <span className="min-w-0 break-all">{value}</span>
+    <div className="mb-1 flex items-center gap-1.5 font-mono text-xs leading-5 text-slate-700">
+      <div className="min-w-0 flex-1 break-all">
+        <span className="font-sans font-bold text-slate-600">{label}: </span>
+        <span>{value}</span>
+      </div>
       <button
         type="button"
         onClick={copy}
         aria-label={`Salin ${label}`}
         title={`Salin ${label}`}
-        className="shrink-0 rounded-md border border-slate-200 bg-white p-0.5 text-slate-400 transition hover:border-orange-300 hover:text-orange-600"
+        className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-300 hover:text-orange-600"
       >
-        {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+        {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
       </button>
-    </p>
+    </div>
   );
 }
 
@@ -674,15 +826,15 @@ function UuidWithCopy({ value }: { value: string }) {
 
   return (
     <div className="mt-1 flex items-center gap-1.5">
-      <p className="min-w-0 truncate font-mono text-[10px] text-slate-400">{value}</p>
+      <p className="min-w-0 truncate font-mono text-[11px] text-slate-600">{value}</p>
       <button
         type="button"
         onClick={() => void copy()}
         aria-label="Salin UUID jurnal"
         title="Salin UUID jurnal"
-        className="shrink-0 rounded-md border border-slate-200 bg-white p-0.5 text-slate-400 transition hover:border-orange-300 hover:text-orange-600"
+        className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-300 hover:text-orange-600"
       >
-        {copied ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+        {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
       </button>
     </div>
   );
@@ -691,7 +843,7 @@ function UuidWithCopy({ value }: { value: string }) {
 function Filter({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div>
-      <label htmlFor={htmlFor} className="text-xs font-black text-slate-600">{label}</label>
+      <label htmlFor={htmlFor} className="text-xs font-black text-slate-700">{label}</label>
       <div className="mt-1">{children}</div>
     </div>
   );

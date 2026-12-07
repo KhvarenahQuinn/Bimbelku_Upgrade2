@@ -27,7 +27,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ADMIN_PERMISSIONS, canAdmin, readStoredAdmin } from "@/lib/adminPermissions";
-import { formatWibDateTime } from "@/lib/date";
+import { formatWibDateTime, parseJakartaDateTime } from "@/lib/date";
 import http, { getApiError, getApiErrorDetails } from "@/lib/http";
 import { formatStatusLabel } from "@/lib/statusLabels";
 
@@ -36,7 +36,10 @@ type Payment = {
   order_id: string;
   student?: { id: number; name: string; email: string } | null;
   title: string;
+  subtotal_amount?: number;
+  discount_amount?: number;
   amount: number;
+  promotion?: { id?: number | null; title?: string | null; code?: string | null } | null;
   wallet_reserved_amount?: number;
   wallet_applied_amount?: number;
   external_payment_amount?: number;
@@ -132,7 +135,9 @@ const dateTime = (value?: string | null) => formatWibDateTime(value, { dateStyle
 
 const waitingDuration = (value?: string | null) => {
   if (!value) return "Menunggu";
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60_000));
+  const parsed = parseJakartaDateTime(value);
+  if (!parsed) return "Menunggu";
+  const minutes = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 60_000));
   if (minutes < 60) return `Menunggu ${minutes} menit`;
   const hours = Math.floor(minutes / 60);
   const remaining = minutes % 60;
@@ -141,7 +146,9 @@ const waitingDuration = (value?: string | null) => {
 
 const needsPriorityReview = (value?: string | null) => {
   if (!value) return false;
-  const delta = new Date(value).getTime() - Date.now();
+  const parsed = parseJakartaDateTime(value);
+  if (!parsed) return false;
+  const delta = parsed.getTime() - Date.now();
   return delta > -24 * 60 * 60_000 && delta <= 24 * 60 * 60_000;
 };
 
@@ -174,6 +181,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
   const [tab, setTab] = useState<"pending" | "history">("pending");
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [proof, setProof] = useState<Payment | null>(null);
   const [rejecting, setRejecting] = useState<Payment | null>(null);
@@ -194,21 +202,32 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
     }
   };
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const response = await http.get<ResponseData>("/admin/finance/payments");
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (tab === "history" && status !== "all") params.set("status", status);
+      const query = params.toString();
+      const response = await http.get<ResponseData>(`/admin/finance/payments${query ? `?${query}` : ""}`);
       setData(response.data);
     } catch (error) {
       if (!silent) notify.error(getApiError(error, "Data pembayaran tidak dapat dimuat."));
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [debouncedSearch, status, tab]);
 
   useEffect(() => {
     void load();
-    const refresh = window.setInterval(() => void load(true), 30_000);
+    const refresh = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, 30_000);
     const onDataChanged = () => void load(true);
     window.addEventListener("bimbelku:data-changed", onDataChanged);
     return () => {
@@ -248,11 +267,26 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
     [selectedChannels],
   );
 
+  const hasChannelChanges = useMemo(() => {
+    if (!channelConfig) return false;
+    const saved = [...(channelConfig.active_channels || [])].sort();
+    const current = [...selectedChannels].sort();
+    return saved.length !== current.length || saved.some((code, idx) => code !== current[idx]);
+  }, [channelConfig, selectedChannels]);
+
   const saveChannels = async () => {
+    if (!hasChannelChanges) return;
     if (publicSelectedCount === 0) {
       notify.error("Pilih minimal satu kanal pembayaran publik yang aktif.");
       return;
     }
+    const approved = await confirm({
+      title: "Simpan perubahan kanal Xendit aktif?",
+      description: `${publicSelectedCount} kanal publik akan disimpan ke database dan langsung memperbarui ringkasan kebijakan pengembalian dana pada halaman checkout murid.`,
+      confirmText: "Simpan perubahan",
+      tone: "warning",
+    });
+    if (!approved) return;
     setSavingChannels(true);
     try {
       const response = await http.put<PaymentChannelsResponse & { message?: string }>("/admin/finance/payment-channels", {
@@ -336,13 +370,18 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
       setReconciling(null);
       setActualReceived("");
       await load();
+      window.dispatchEvent(new Event("bimbelku:data-changed"));
     } catch (error) {
       const details = getApiErrorDetails(error, "Pembayaran tidak dapat diproses.");
       notify.error(details.message);
-      // Jika status order berubah dari tab lain / aksi murid, sinkronkan daftar admin
+      // Jika status order berubah dari tab lain / aksi murid, tutup modal & sinkronkan daftar admin
       // agar tombol lama tidak terus terlihat dan memicu aksi pada data stale.
       if (details.status === 409 || details.status === 422) {
+        setProof(null);
+        setRejecting(null);
+        setReconciling(null);
         await load();
+        window.dispatchEvent(new Event("bimbelku:data-changed"));
       }
     } finally {
       setProcessingId(null);
@@ -407,22 +446,22 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
               <button
                 type="button"
                 onClick={() => setSection("queue")}
-                className={`min-h-10 rounded-xl px-4 text-sm font-black transition ${section === "queue" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+                className={`min-h-11 rounded-xl px-4 text-sm font-black transition ${section === "queue" ? "bg-slate-950 text-white shadow-sm" : "text-slate-700 hover:bg-slate-100"}`}
               >
                 Antrean &amp; Riwayat Pembayaran
               </button>
               <button
                 type="button"
                 onClick={() => setSection("channels")}
-                className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-4 text-sm font-black transition ${section === "channels" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+                className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-sm font-black transition ${section === "channels" ? "bg-slate-950 text-white shadow-sm" : "text-slate-700 hover:bg-slate-100"}`}
               >
                 <SlidersHorizontal size={15} />
                 Kanal Xendit Aktif
               </button>
             </div>
             {channelConfig && (
-              <span className="px-2 text-xs font-bold text-slate-500">
-                Sumber kebijakan checkout: <strong className="text-slate-800">{channelConfig.source === "database" ? "Pengaturan Admin (DB)" : channelConfig.source === "env" ? "Environment (.env)" : "Default Merchant (24 kanal publik)"}</strong>
+              <span className="px-2 text-xs font-bold text-slate-600">
+                Sumber kebijakan checkout: <strong className="text-slate-900">{channelConfig.source === "database" ? "Pengaturan Admin (DB)" : channelConfig.source === "env" ? "Environment (.env)" : "Default Merchant (24 kanal publik)"}</strong>
               </span>
             )}
           </div>
@@ -433,24 +472,24 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
             <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 className="text-lg font-black text-slate-950">Kanal Pembayaran Xendit Aktif (32 Kanal IDR)</h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <p className="mt-1 text-sm text-slate-600">
                   Mengatur daftar kanal yang tampil pada ketentuan pengembalian dana di checkout murid; pilihan kanal pada halaman pembayaran Xendit tetap mengikuti pengaturan akun merchant Xendit.
                 </p>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-slate-600">
                   Kapabilitas auto-refund bersifat tetap (<em>read-only</em>). Kanal <strong>NexCash (Sandbox)</strong> tidak ditampilkan pada teks checkout publik dan <strong>GoPay (Recurring)</strong> digabung ke <strong>GoPay</strong>.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={() => void loadChannels()} disabled={loadingChannels || savingChannels} className="h-10 rounded-xl">
-                  <RefreshCw size={15} className={`mr-2 ${loadingChannels ? "animate-spin" : ""}`} />
+                <Button type="button" variant="outline" onClick={() => void loadChannels()} disabled={loadingChannels || savingChannels} className="min-h-11 rounded-xl">
+                  <RefreshCw size={15} className={loadingChannels ? "animate-spin" : ""} />
                   Muat ulang
                 </Button>
-                <Button type="button" variant="outline" onClick={() => void resetChannelsToDefault()} disabled={loadingChannels || savingChannels} className="h-10 rounded-xl border-amber-200 text-amber-800 hover:bg-amber-50">
-                  <RotateCcw size={15} className="mr-2" />
+                <Button type="button" variant="outline" onClick={() => void resetChannelsToDefault()} disabled={loadingChannels || savingChannels} className="min-h-11 rounded-xl border-amber-200 text-amber-800 hover:bg-amber-50">
+                  <RotateCcw size={15} />
                   Reset ke Default
                 </Button>
-                <Button type="button" onClick={() => void saveChannels()} disabled={loadingChannels || savingChannels || publicSelectedCount === 0} className="h-10 rounded-xl bg-slate-950 text-white hover:bg-slate-800">
-                  {savingChannels ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Save size={15} className="mr-2" />}
+                <Button type="button" onClick={() => void saveChannels()} disabled={loadingChannels || savingChannels || publicSelectedCount === 0 || !hasChannelChanges} className="min-h-11 rounded-xl bg-slate-950 text-white hover:bg-slate-800">
+                  {savingChannels ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
                   Simpan perubahan ({selectedChannels.length})
                 </Button>
               </div>
@@ -538,19 +577,25 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
         <section className="overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-4 border-b border-slate-100 p-4 sm:p-5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
             <div className="flex w-fit shrink-0 rounded-xl bg-slate-100 p-1">
-              <button type="button" onClick={() => setTab("pending")} className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "pending" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Perlu diperiksa ({data?.pending.length || 0})</button>
-              <button type="button" onClick={() => setTab("history")} className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Riwayat</button>
+              <button type="button" onClick={() => setTab("pending")} className={`min-h-11 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "pending" ? "bg-white text-slate-950 shadow-sm" : "text-slate-600"}`}>Perlu diperiksa ({data?.pending.length || 0})</button>
+              <button type="button" onClick={() => setTab("history")} className={`min-h-11 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-600"}`}>Riwayat</button>
             </div>
             <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               <label className="relative min-w-0 sm:w-72 sm:shrink-0">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari Invoice, murid, kanal, atau ID Xendit" className="h-11 rounded-xl pl-9 text-sm" />
+                <span className="sr-only">Cari pembayaran berdasarkan Invoice, murid, kanal, atau ID Xendit</span>
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
+                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari Invoice, murid, kanal, atau ID Xendit" className="min-h-11 h-11 rounded-xl pl-9 pr-11 text-sm" />
+                {search !== "" && (
+                  <button type="button" onClick={() => setSearch("")} aria-label="Hapus pencarian pembayaran" className="absolute right-0 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-xl text-slate-500 hover:text-slate-900">
+                    <X size={15} />
+                  </button>
+                )}
               </label>
               {tab === "history" && (
                 <ResponsiveSelect
                   value={status}
                   ariaLabel="Filter status pembayaran"
-                  className="h-11 w-full rounded-xl border-slate-200 bg-white text-sm text-slate-600 sm:w-48 sm:shrink-0"
+                  className="min-h-11 h-11 w-full rounded-xl border-slate-200 bg-white text-sm text-slate-700 sm:w-48 sm:shrink-0"
                   options={[
                     { value: "all", label: "Semua status" },
                     { value: "paid", label: "Diterima" },
@@ -561,19 +606,32 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                     { value: "refunded", label: "Refund selesai" },
                     { value: "expired", label: "Kedaluwarsa" },
                     { value: "cancelled", label: "Dibatalkan" },
+                    { value: "failed", label: "Gagal" },
                   ]}
                   onValueChange={setStatus}
                 />
               )}
-              <Button type="button" variant="outline" onClick={() => void load(false)} disabled={loading} className="h-11 shrink-0 whitespace-nowrap rounded-xl"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Muat ulang</Button>
+              <Button type="button" variant="outline" onClick={() => void load(false)} disabled={loading} className="min-h-11 h-11 shrink-0 whitespace-nowrap rounded-xl"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Muat ulang</Button>
             </div>
-            <p className="text-[11px] font-bold text-slate-400 xl:ml-auto">Antrean diperbarui otomatis setiap 30 detik.</p>
+            <p className="text-xs font-semibold text-slate-600 xl:ml-auto">Antrean diperbarui otomatis setiap 30 detik.</p>
           </div>
 
           {loading ? (
             <div className="grid min-h-72 place-items-center"><Loader2 className="animate-spin text-indigo-600" /></div>
           ) : rows.length === 0 ? (
-            <div className="grid min-h-72 place-items-center p-8 text-center"><div><CheckCircle2 className="mx-auto text-emerald-500" size={40} /><p className="mt-3 font-black text-slate-800">Belum ada data pembayaran.</p><p className="mt-1 text-sm text-slate-500">Ubah kata kunci pencarian, filter status, atau muat ulang.</p></div></div>
+            <div className="grid min-h-72 place-items-center p-8 text-center">
+              <div>
+                <CheckCircle2 className="mx-auto text-emerald-500" size={40} />
+                <p className="mt-3 font-black text-slate-800">Belum ada data pembayaran.</p>
+                <p className="mt-1 text-sm text-slate-600">Ubah kata kunci pencarian, filter status, atau muat ulang.</p>
+                {(search !== "" || status !== "all") && (
+                  <Button type="button" variant="outline" onClick={() => { setSearch(""); setStatus("all"); }} className="mt-4 min-h-11 rounded-xl">
+                    <RotateCcw size={15} />
+                    Atur ulang filter
+                  </Button>
+                )}
+              </div>
+            </div>
           ) : (
             <div className="divide-y divide-slate-100">
               {rows.map((payment) => {
@@ -599,75 +657,75 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{payment.student?.name || "Murid"}</p><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">{payment.order_id}</span></div>
                     <p className="mt-1 truncate text-sm font-semibold text-slate-600">{payment.title}</p>
-                    <p className="mt-1 text-xs text-slate-400">{tab === "history" && payment.paid_at ? `Dibayar ${dateTime(payment.paid_at)}` : `${tab === "pending" ? "Dikirim" : "Diperbarui"} ${dateTime(payment.payment_submitted_at || payment.updated_at)}`}</p>
-                    {tab === "pending" && <><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-black text-amber-700">{waitingDuration(payment.payment_submitted_at || payment.updated_at)}</span>{payment.is_cheap_class && needsPriorityReview(payment.class_start_at) && <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-black text-rose-700">Prioritas · kelas segera dimulai</span>}{payment.will_refund_if_accepted && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-black text-violet-700">{payment.refund_reason_if_accepted === "capacity_full" ? "Kuota penuh · diarahkan ke refund" : "Kelas batal · diarahkan ke refund"}</span>}</div>{payment.will_refund_if_accepted && <p className="mt-2 max-w-xl text-xs font-bold leading-5 text-violet-700">Tetap periksa bukti transfer. Terima hanya jika dana benar-benar masuk; dana otomatis diarahkan ke antrean refund.</p>}</>}
+                    <p className="mt-1 text-xs text-slate-600">{tab === "history" && payment.paid_at ? `Dibayar ${dateTime(payment.paid_at)}` : `${tab === "pending" ? "Dikirim" : "Diperbarui"} ${dateTime(payment.payment_submitted_at || payment.updated_at)}`}</p>
+                    {tab === "pending" && <><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-black text-amber-800">{waitingDuration(payment.payment_submitted_at || payment.updated_at)}</span>{payment.is_cheap_class && needsPriorityReview(payment.class_start_at) && <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-black text-rose-700">Prioritas · kelas segera dimulai</span>}{payment.will_refund_if_accepted && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-black text-violet-700">{payment.refund_reason_if_accepted === "capacity_full" ? "Kuota penuh · diarahkan ke refund" : "Kelas batal · diarahkan ke refund"}</span>}</div>{payment.will_refund_if_accepted && <p className="mt-2 max-w-xl text-xs font-bold leading-5 text-violet-700">Tetap periksa bukti transfer. Terima hanya jika dana benar-benar masuk; dana otomatis diarahkan ke antrean refund.</p>}</>}
                   </div>
                   <div>
-                    <p className="text-xs font-black uppercase tracking-wide text-slate-400">{isGatewayOrWallet ? "Sumber / Kanal" : "Pengirim"}</p>
+                    <p className="text-xs font-black uppercase tracking-wide text-slate-600">{isGatewayOrWallet ? "Sumber / Kanal" : "Pengirim"}</p>
                     {isGatewayOrWallet ? (
                       <>
                         <p className="mt-1 text-sm font-bold text-slate-800">{payment.payment_channel_label || "Xendit (Pembayaran Otomatis)"}</p>
                         {gatewayRefs.length > 0 ? (
                           <div className="mt-1.5 space-y-1">
                             {gatewayRefs.map((ref) => (
-                              <p key={`${ref.label}-${ref.value}`} className="flex items-center gap-1 font-mono text-[11px] text-slate-500">
-                                <span className="font-sans font-bold text-slate-400">{ref.label}:</span>
+                              <div key={`${ref.label}-${ref.value}`} className="flex items-center gap-1.5 font-mono text-xs text-slate-700">
+                                <span className="font-sans font-bold text-slate-600">{ref.label}:</span>
                                 <span className="truncate max-w-[10.5rem]">{ref.value}</span>
-                                <button type="button" onClick={() => void copyReference(ref.value)} aria-label={`Salin ${ref.label}`} className="rounded border border-slate-200 p-0.5 text-slate-400 hover:border-orange-300 hover:text-orange-600">
-                                  {copiedRef === ref.value ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+                                <button type="button" onClick={() => void copyReference(ref.value)} aria-label={`Salin ${ref.label} ${payment.order_id}`} title={`Salin ${ref.label}`} className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-600 hover:border-orange-300 hover:text-orange-600">
+                                  {copiedRef === ref.value ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                                 </button>
-                              </p>
+                              </div>
                             ))}
                           </div>
                         ) : (
-                          <p className="mt-1 text-xs text-slate-400">Pembayaran otomatis</p>
+                          <p className="mt-1 text-xs text-slate-600">Pembayaran otomatis</p>
                         )}
                       </>
                     ) : (
                       <>
-                        <p className="mt-1 text-sm font-bold text-slate-700">{payment.sender_name || "Belum tercatat"}</p>
-                        <p className="mt-1 text-xs text-slate-500">{payment.bank_name || "-"} · {payment.sender_account_number || "-"}</p>
+                        <p className="mt-1 text-sm font-bold text-slate-800">{payment.sender_name || "Belum tercatat"}</p>
+                        <p className="mt-1 text-xs text-slate-600">{payment.bank_name || "-"} · {payment.sender_account_number || "-"}</p>
                       </>
                     )}
                   </div>
                   <div>
-                    <p className="text-xs font-black uppercase tracking-wide text-slate-400">{amountLabel}</p>
+                    <p className="text-xs font-black uppercase tracking-wide text-slate-600">{amountLabel}</p>
                     <p className={`mt-1 text-lg font-black ${tab === "history" && isTerminalUnpaid ? "text-slate-700" : "text-emerald-700"}`}>{rupiah(shownAmount)}</p>
-                    {Boolean(walletTotal) && <p className="mt-1 text-[11px] font-bold text-indigo-600">Saldo BimbelKu: {rupiah(walletTotal)} · total {rupiah(payment.amount)}</p>}
-                    {Boolean(payment.discount_amount) && <div className="mt-2 rounded-xl border border-orange-100 bg-orange-50 p-2.5 text-[11px] font-bold leading-5 text-orange-800"><p>Harga normal: {rupiah(payment.subtotal_amount ?? payment.amount)}</p><p>Voucher {payment.promotion?.code || payment.promotion?.title || "promo"}: -{rupiah(payment.discount_amount || 0)}</p><p className="font-black text-slate-800">Total tagihan: {rupiah(payment.amount)}</p></div>}
-                    {tab === "history" && <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black ${statusMap[payment.status]?.className || "bg-slate-100 text-slate-600"}`}>{statusMap[payment.status]?.label || formatStatusLabel(payment.status, "Status lainnya")}</span>}
+                    {Boolean(walletTotal) && <p className="mt-1 text-[11px] font-bold text-indigo-700">Saldo BimbelKu: {rupiah(walletTotal)} · total {rupiah(payment.amount)}</p>}
+                    {Boolean(payment.discount_amount) && <div className="mt-2 rounded-xl border border-orange-100 bg-orange-50 p-2.5 text-[11px] font-bold leading-5 text-orange-900"><p>Harga normal: {rupiah(payment.subtotal_amount ?? payment.amount)}</p><p>Voucher {payment.promotion?.code || payment.promotion?.title || "promo"}: -{rupiah(payment.discount_amount || 0)}</p><p className="font-black text-slate-900">Total tagihan: {rupiah(payment.amount)}</p></div>}
+                    {tab === "history" && <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black ${statusMap[payment.status]?.className || "bg-slate-100 text-slate-700"}`}>{statusMap[payment.status]?.label || formatStatusLabel(payment.status, "Status lainnya")}</span>}
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end">
-                    {payment.payment_proof && <Button type="button" variant="outline" onClick={() => setProof(payment)} className="h-10 shrink-0 whitespace-nowrap rounded-xl"><Eye size={15} className="mr-2" />Bukti</Button>}
-                    {tab === "pending" ? <div className="flex min-w-0 flex-wrap gap-2"><Button type="button" variant="outline" onClick={() => { setRejecting(payment); setRejectReason(""); }} className="h-10 shrink-0 whitespace-nowrap rounded-xl border-rose-200 text-rose-700">Tolak</Button><Button type="button" onClick={() => void accept(payment)} disabled={processingId === payment.id} className="h-10 shrink-0 whitespace-nowrap rounded-xl bg-slate-950">{processingId === payment.id && <Loader2 size={15} className="mr-2 animate-spin" />}Terima</Button></div> : <div className="min-w-0 text-left text-xs leading-5 text-slate-500 lg:text-right">{payment.verifier?.name ? `Diproses ${payment.verifier.name} · ${dateTime(payment.verified_at || payment.updated_at)}` : isGatewayOrWallet && !isTerminalUnpaid ? `Otomatis sistem · ${dateTime(payment.paid_at || payment.updated_at)}` : dateTime(payment.updated_at)}{payment.payment_rejection_reason && <p className="mt-1 text-rose-600">{payment.payment_rejection_reason}</p>}</div>}
+                    {payment.payment_proof && <Button type="button" variant="outline" onClick={() => setProof(payment)} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl"><Eye size={15} />Bukti</Button>}
+                    {tab === "pending" ? <div className="flex min-w-0 flex-wrap gap-2"><Button type="button" variant="outline" disabled={processingId === payment.id} onClick={() => { setRejecting(payment); setRejectReason(""); }} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border-rose-200 text-rose-700">Tolak</Button><Button type="button" onClick={() => void accept(payment)} disabled={processingId === payment.id} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-slate-950">{processingId === payment.id && <Loader2 size={15} className="animate-spin" />}Terima</Button></div> : <div className="min-w-0 text-left text-xs leading-5 text-slate-600 lg:text-right">{payment.verifier?.name ? `Diproses ${payment.verifier.name} · ${dateTime(payment.verified_at || payment.updated_at)}` : isGatewayOrWallet && !isTerminalUnpaid ? `Otomatis sistem · ${dateTime(payment.paid_at || payment.updated_at)}` : dateTime(payment.updated_at)}{payment.payment_rejection_reason && <p className="mt-1 text-rose-700">{payment.payment_rejection_reason}</p>}</div>}
                   </div>
                 </article>
                 );
               })}
             </div>
           )}
-          {!loading && filteredRows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm"><span className="text-slate-500">Maksimal 25 data per halaman · total {filteredRows.length}</span><div className="flex items-center gap-2"><button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40">Sebelumnya</button><span className="font-black">{page} / {lastPage}</span><button type="button" disabled={page >= lastPage} onClick={() => setPage((value) => Math.min(lastPage, value + 1))} className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40">Berikutnya</button></div></div>}
+          {!loading && filteredRows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm"><span className="text-slate-600">Maksimal 25 data per halaman · total {filteredRows.length}</span><div className="flex items-center gap-2"><button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="min-h-11 rounded-xl border border-slate-200 px-4 font-bold text-slate-700 disabled:opacity-40">Sebelumnya</button><span className="font-black text-slate-900">{page} / {lastPage}</span><button type="button" disabled={page >= lastPage} onClick={() => setPage((value) => Math.min(lastPage, value + 1))} className="min-h-11 rounded-xl border border-slate-200 px-4 font-bold text-slate-700 disabled:opacity-40">Berikutnya</button></div></div>}
         </section>
           </>
         )}
       </div>
 
-      {proof && <ProofModal payment={proof} onClose={() => setProof(null)} onAccept={() => void accept(proof)} onReject={() => { setRejecting(proof); setRejectReason(""); setProof(null); }} pending={tab === "pending"} />}
+      {proof && <ProofModal payment={proof} disabled={processingId === proof.id} onClose={() => setProof(null)} onAccept={() => void accept(proof)} onReject={() => { setRejecting(proof); setRejectReason(""); setProof(null); }} pending={tab === "pending"} />}
       <Dialog open={Boolean(rejecting)} onOpenChange={(open) => { if (!open) setRejecting(null); }}>
         <DialogContent hideCloseButton onOpenAutoFocus={(event) => { event.preventDefault(); rejectTextareaRef.current?.focus(); }} className="w-full max-w-lg gap-0 rounded-[1.75rem] border-0 bg-white p-5 shadow-2xl sm:p-6">
           {rejecting && (
             <>
-              <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-start gap-2">
-                <button type="button" aria-label="Kembali ke daftar pembayaran" onClick={() => setRejecting(null)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><ArrowLeft size={18} /></button>
+              <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-start gap-2">
+                <button type="button" aria-label="Kembali ke daftar pembayaran" onClick={() => setRejecting(null)} className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-slate-100"><ArrowLeft size={18} /></button>
                 <div className="min-w-0 text-center">
                   <DialogTitle asChild><p className="px-0 text-lg font-black text-slate-950">Tolak bukti pembayaran</p></DialogTitle>
-                  <DialogDescription asChild><p className="mt-1 break-words text-sm text-slate-500">{rejecting.will_refund_if_accepted ? (rejecting.refund_reason_if_accepted === "capacity_full" ? "Peringatan: kuota peserta sudah penuh. Periksa ulang bukti transfer; menolak bukti akan membatalkan pendaftaran melebihi kuota tanpa refund." : "Kelas sudah dibatalkan. Penolakan akan menyelesaikan pembatalan tanpa refund.") : rejecting.is_cheap_class && !rejecting.can_resubmit_if_rejected ? "Batas unggah ulang sudah habis. Menolak bukti akan membatalkan kursi." : "Tuliskan alasan yang dapat dipahami murid."}</p></DialogDescription>
+                  <DialogDescription asChild><p className="mt-1 break-words text-sm text-slate-600">{rejecting.will_refund_if_accepted ? (rejecting.refund_reason_if_accepted === "capacity_full" ? "Peringatan: kuota peserta sudah penuh. Periksa ulang bukti transfer; menolak bukti akan membatalkan pendaftaran melebihi kuota tanpa refund." : "Kelas sudah dibatalkan. Penolakan akan menyelesaikan pembatalan tanpa refund.") : rejecting.is_cheap_class && !rejecting.can_resubmit_if_rejected ? "Batas unggah ulang sudah habis. Menolak bukti akan membatalkan kursi." : "Tuliskan alasan yang dapat dipahami murid."}</p></DialogDescription>
                 </div>
-                <button type="button" aria-label="Tutup" onClick={() => setRejecting(null)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
+                <button type="button" aria-label="Tutup dialog tolak bukti" onClick={() => setRejecting(null)} className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
               </div>
               <Label htmlFor="payment-reject-reason" className="mt-5 block text-sm font-black text-slate-800">Alasan penolakan pembayaran</Label>
               <textarea ref={rejectTextareaRef} id="payment-reject-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={500} className="mt-2 min-h-32 w-full rounded-xl border border-slate-200 p-4 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100" placeholder="Contoh: nominal pada bukti tidak sesuai dengan tagihan..." />
-              <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setRejecting(null)} className="rounded-xl">Batal</Button><Button onClick={() => void reject()} disabled={processingId === rejecting.id} className="rounded-xl bg-rose-600 hover:bg-rose-700">Tolak bukti</Button></div>
+              <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setRejecting(null)} className="min-h-11 rounded-xl">Batal</Button><Button onClick={() => void reject()} disabled={processingId === rejecting.id} className="min-h-11 rounded-xl bg-rose-600 hover:bg-rose-700">Tolak bukti</Button></div>
             </>
           )}
         </DialogContent>
@@ -679,19 +737,19 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <DialogTitle asChild><p className="px-0 text-left text-lg font-black text-slate-950">Rekonsiliasi pembayaran</p></DialogTitle>
-                  <DialogDescription asChild><p className="mt-1 text-sm text-slate-500">{reconciling.order_id} · {reconciling.student?.name}</p></DialogDescription>
+                  <DialogDescription asChild><p className="mt-1 text-sm text-slate-600">{reconciling.order_id} · {reconciling.student?.name}</p></DialogDescription>
                 </div>
-                <button type="button" aria-label="Tutup" onClick={() => setReconciling(null)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
+                <button type="button" aria-label="Tutup dialog rekonsiliasi" onClick={() => setReconciling(null)} className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-4 text-sm">
-                <div><p className="text-xs font-bold text-slate-400">Total tagihan</p><p className="mt-1 font-black">{rupiah(reconciling.amount)}</p></div>
-                <div><p className="text-xs font-bold text-slate-400">Nominal yang harus dibayar</p><p className="mt-1 font-black">{rupiah(reconciling.payment_outstanding_amount && reconciling.payment_outstanding_amount > 0 ? reconciling.payment_outstanding_amount : (reconciling.external_payment_amount ?? reconciling.amount))}</p></div>
-                {Boolean(reconciling.external_received_amount) && <div className="col-span-2"><p className="text-xs font-bold text-slate-400">Sudah diterima sebelumnya</p><p className="mt-1 font-black text-indigo-700">{rupiah(reconciling.external_received_amount || 0)}</p></div>}
+                <div><p className="text-xs font-bold text-slate-600">Total tagihan</p><p className="mt-1 font-black">{rupiah(reconciling.amount)}</p></div>
+                <div><p className="text-xs font-bold text-slate-600">Nominal yang harus dibayar</p><p className="mt-1 font-black">{rupiah(reconciling.payment_outstanding_amount && reconciling.payment_outstanding_amount > 0 ? reconciling.payment_outstanding_amount : (reconciling.external_payment_amount ?? reconciling.amount))}</p></div>
+                {Boolean(reconciling.external_received_amount) && <div className="col-span-2"><p className="text-xs font-bold text-slate-600">Sudah diterima sebelumnya</p><p className="mt-1 font-black text-indigo-700">{rupiah(reconciling.external_received_amount || 0)}</p></div>}
               </div>
               <div className="mt-5">
                 <Label htmlFor="reconcile-actual-received" className="text-sm font-black text-slate-800">Nominal dana yang masuk</Label>
                 <div className="mt-2 flex h-12 items-center rounded-xl border border-slate-200 px-4 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
-                  <span className="mr-2 text-sm font-bold text-slate-500">Rp</span>
+                  <span className="mr-2 text-sm font-bold text-slate-600">Rp</span>
                   <input ref={reconcileInputRef} id="reconcile-actual-received" inputMode="numeric" value={actualReceived} onChange={(event) => setActualReceived(event.target.value.replace(/[^0-9]/g, ""))} className="min-w-0 flex-1 bg-transparent text-lg font-black outline-none" placeholder="0" />
                 </div>
               </div>
@@ -700,7 +758,7 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
                 const difference = Number(actualReceived) - required;
                 return <div className={`mt-3 rounded-xl p-3 text-sm font-bold ${difference < 0 ? "bg-amber-50 text-amber-800" : difference > 0 ? "bg-indigo-50 text-indigo-800" : "bg-emerald-50 text-emerald-800"}`}>{difference < 0 ? `Kurang ${rupiah(Math.abs(difference))}` : difference > 0 ? `Lebih ${rupiah(difference)} · masuk Saldo BimbelKu` : "Nominal tepat"}</div>;
               })()}
-              <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setReconciling(null)} className="rounded-xl">Batal</Button><Button onClick={() => void reconcile()} disabled={processingId === reconciling.id} className="rounded-xl bg-slate-950">Konfirmasi nominal</Button></div>
+              <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setReconciling(null)} className="min-h-11 rounded-xl">Batal</Button><Button onClick={() => void reconcile()} disabled={processingId === reconciling.id} className="min-h-11 rounded-xl bg-slate-950">Konfirmasi nominal</Button></div>
             </>
           )}
         </DialogContent>
@@ -715,25 +773,25 @@ function FinanceSectionFrame({ embedded, title, subtitle, children }: { embedded
 
 function SummaryCard({ icon: Icon, label, value, detail, tone }: { icon: typeof CreditCard; label: string; value: string; detail: string; tone: "amber" | "emerald" | "rose" | "indigo" }) {
   const styles = { amber: "bg-amber-50 text-amber-700", emerald: "bg-emerald-50 text-emerald-700", rose: "bg-rose-50 text-rose-700", indigo: "bg-indigo-50 text-indigo-700" }[tone];
-  return <article className="rounded-[1.5rem] border border-slate-100 bg-white p-5 shadow-sm"><span className={`grid h-11 w-11 place-items-center rounded-2xl ${styles}`}><Icon size={20} /></span><p className="mt-4 text-xs font-black uppercase tracking-wide text-slate-400">{label}</p><p className="mt-1 break-words text-2xl font-black text-slate-950">{value}</p><p className="mt-1 text-xs leading-5 text-slate-500">{detail}</p></article>;
+  return <article className="rounded-[1.5rem] border border-slate-100 bg-white p-5 shadow-sm"><span className={`grid h-11 w-11 place-items-center rounded-2xl ${styles}`}><Icon size={20} /></span><p className="mt-4 text-xs font-black uppercase tracking-wide text-slate-600">{label}</p><p className="mt-1 break-words text-2xl font-black text-slate-950">{value}</p><p className="mt-1 text-xs leading-5 text-slate-600">{detail}</p></article>;
 }
 
-function ProofModal({ payment, onClose, onAccept, onReject, pending }: { payment: Payment; onClose: () => void; onAccept: () => void; onReject: () => void; pending: boolean }) {
+function ProofModal({ payment, disabled, onClose, onAccept, onReject, pending }: { payment: Payment; disabled: boolean; onClose: () => void; onAccept: () => void; onReject: () => void; pending: boolean }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent layer="detail" hideCloseButton className="max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl gap-0 overflow-y-auto rounded-[1.75rem] border-0 bg-white p-0 shadow-2xl sm:max-h-[92dvh]">
-        <div className="sticky top-0 z-10 grid grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-start gap-2 border-b border-slate-100 bg-white/95 p-3 backdrop-blur sm:p-4">
-          <button type="button" aria-label="Kembali ke daftar pembayaran" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><ArrowLeft size={18} /></button>
+        <div className="sticky top-0 z-10 grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-start gap-2 border-b border-slate-100 bg-white/95 p-3 backdrop-blur sm:p-4">
+          <button type="button" aria-label="Kembali ke daftar pembayaran" onClick={onClose} className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-slate-100"><ArrowLeft size={18} /></button>
           <div className="min-w-0 text-center">
             <DialogTitle asChild><p className="break-words px-0 font-black text-slate-950">Bukti transfer {payment.order_id}</p></DialogTitle>
-            <DialogDescription asChild><p className="mt-1 break-words text-xs text-slate-500">{payment.student?.name} · transfer {rupiah(payment.external_payment_amount ?? payment.amount)}{(payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0) ? ` · saldo ${rupiah((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0))}` : ""}</p></DialogDescription>
+            <DialogDescription asChild><p className="mt-1 break-words text-xs text-slate-600">{payment.student?.name} · transfer {rupiah(payment.external_payment_amount ?? payment.amount)}{(payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0) ? ` · saldo ${rupiah((payment.wallet_reserved_amount || 0) + (payment.wallet_applied_amount || 0))}` : ""}</p></DialogDescription>
           </div>
-          <button type="button" aria-label="Tutup" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
+          <button type="button" aria-label="Tutup pratinjau bukti" onClick={onClose} className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-slate-100"><X size={18} /></button>
         </div>
         <div className="p-4 sm:p-6">
           {payment.will_refund_if_accepted && <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm font-bold leading-6 text-violet-800">{payment.refund_reason_if_accepted === "capacity_full" ? "Kapasitas peserta terverifikasi sudah penuh. Jika bukti ini diterima, dana otomatis masuk antrean refund penuh dan peserta tidak ditambahkan." : "Kelas Bersama sudah dibatalkan. Jika bukti ini diterima, dana otomatis masuk antrean refund penuh. Jika ditolak, pembatalan selesai tanpa refund."}</div>}
           <div className="rounded-2xl bg-slate-100 p-2"><ProtectedImage source={payment.payment_proof || ""} alt={`Bukti pembayaran ${payment.order_id}`} className="mx-auto max-h-[60dvh] w-full rounded-xl object-contain" /></div>
-          {pending && <div className="mt-5 grid gap-2 sm:grid-cols-2"><Button variant="outline" onClick={onReject} className="h-11 rounded-xl border-rose-200 text-rose-700">Tolak</Button><Button onClick={onAccept} className="h-11 rounded-xl bg-slate-950">Terima pembayaran</Button></div>}
+          {pending && <div className="mt-5 grid gap-2 sm:grid-cols-2"><Button variant="outline" disabled={disabled} onClick={onReject} className="min-h-11 rounded-xl border-rose-200 text-rose-700">Tolak</Button><Button disabled={disabled} onClick={onAccept} className="min-h-11 rounded-xl bg-slate-950">Terima pembayaran</Button></div>}
         </div>
       </DialogContent>
     </Dialog>
