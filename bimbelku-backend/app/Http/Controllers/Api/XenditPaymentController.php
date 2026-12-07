@@ -302,7 +302,7 @@ class XenditPaymentController extends Controller
         }
         // A repeated success must not fail validation merely because the first
         // delivery already consumed the outstanding balance.
-        if (in_array($order->status, ['paid', 'refund_pending', 'refunded'], true) && $order->gateway_status === 'COMPLETED') {
+        if (in_array($order->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true) && $order->gateway_status === 'COMPLETED') {
             app(GatewayPaymentSettlementService::class)->settle($order, $data);
             $event->update(['status' => 'processed', 'processed_at' => now()]);
 

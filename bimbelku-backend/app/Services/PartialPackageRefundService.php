@@ -62,7 +62,7 @@ class PartialPackageRefundService
 
             $order = Order::query()->lockForUpdate()
                 ->where('learning_package_id', $locked->learning_package_id)
-                ->where('status', 'paid')->latest()->firstOrFail();
+                ->whereIn('status', Order::SETTLED_STATUSES)->latest()->firstOrFail();
             $amount = round($locked->sessions->sum(fn ($row) => (float) $row->oldBooking->total_amount), 2);
             $queued = Refund::query()->where('order_id', $order->id)
                 ->whereNotIn('status', ['rejected', 'cancelled'])->get();
@@ -363,7 +363,7 @@ class PartialPackageRefundService
             $bookings = Booking::query()->whereIn('id', $selected)->lockForUpdate()->get();
             $order = Order::query()->lockForUpdate()
                 ->where('learning_package_id', $locked->id)
-                ->where('status', 'paid')
+                ->whereIn('status', Order::SETTLED_STATUSES)
                 ->latest()
                 ->first();
 
@@ -432,7 +432,7 @@ class PartialPackageRefundService
         }
         $order = Order::query()
             ->where('learning_package_id', $package->id)
-            ->where('status', 'paid')
+            ->whereIn('status', Order::SETTLED_STATUSES)
             ->latest()
             ->first();
         if (! $order) {

@@ -114,6 +114,13 @@ class Order extends Model
         return $this->hasOne(PaymentSubmission::class)->latestOfMany();
     }
 
+    public const SETTLED_STATUSES = ['paid', 'partially_refunded'];
+
+    public function usesXenditGateway(): bool
+    {
+        return in_array((string) $this->payment_provider, ['xendit', 'wallet_plus_xendit'], true);
+    }
+
     public function getPaymentProofUrlAttribute(): ?string
     {
         return $this->payment_proof ? "orders/{$this->id}/payment-proof" : null;

@@ -13,6 +13,7 @@ use App\Models\LearningPackage;
 use App\Models\LearningTimeSlot;
 use App\Models\MatchingOperationLog;
 use App\Models\Notification;
+use App\Models\Order;
 use App\Models\PackageChapter;
 use App\Models\PackagePlan;
 use App\Models\PackageRenewal;
@@ -132,7 +133,7 @@ class StudentPackageController extends Controller
                 'subjects.bookingRequest.offers',
                 'subjects.bookingRequest.matchingOperationLogs',
                 'subjects.bookingRequest.latestMatchingExhaustion',
-                'orders' => fn ($query) => $query->latest(),
+                'orders' => fn ($query) => $query->with('refunds')->latest(),
             ])
             ->latest()
             ->paginate($perPage);
@@ -172,7 +173,7 @@ class StudentPackageController extends Controller
             ->with([
                 'plan',
                 'promotion',
-                'orders' => fn ($query) => $query->latest(),
+                'orders' => fn ($query) => $query->with('refunds')->latest(),
                 'subjects.assignedTeacher.teacherProfile',
                 'subjects.chapters',
                 'subjects.sessions.booking.teacher.teacherProfile',
@@ -221,7 +222,7 @@ class StudentPackageController extends Controller
                     ])
                     ->whereHas('participants', fn ($participants) => $participants
                         ->where('student_id', $studentId)
-                        ->whereHas('order', fn ($orders) => $orders->where('status', 'paid')));
+                        ->whereHas('order', fn ($orders) => $orders->whereIn('status', Order::SETTLED_STATUSES)));
             })
             ->whereDoesntHave('reads', fn ($reads) => $reads->where('user_id', $studentId))
             ->count();
@@ -1168,12 +1169,16 @@ class StudentPackageController extends Controller
                 $request->only(['bank_name', 'account_name', 'account_number']),
                 $request->user()->id
             );
+            if ($result['refund'] && $refundService->isExternalDestination($destination)) {
+                $refunds->startAutomatic($result['refund']);
+            }
+            $freshRefund = $result['refund']?->fresh();
 
             return response()->json([
                 'message' => $result['message'],
                 'package_status' => $result['status'],
-                'refund_status' => $result['refund']?->status,
-                'refund_id' => $result['refund']?->id,
+                'refund_status' => $freshRefund?->status,
+                'refund_id' => $freshRefund?->id,
                 'needs_destination' => false,
             ]);
         }
@@ -1614,31 +1619,48 @@ class StudentPackageController extends Controller
                     ] : null,
                 ])->values(),
             ])->values(),
-            'latest_order' => $latestOrder ? [
-                'id' => $latestOrder->id,
-                'order_id' => $latestOrder->order_id,
-                'status' => $latestOrder->status,
-                'amount' => (float) $latestOrder->amount,
-                'subtotal_amount' => (float) $latestOrder->subtotal_amount,
-                'discount_amount' => (float) $latestOrder->discount_amount,
-                'payment_rejection_reason' => $latestOrder->payment_rejection_reason,
-                'subject' => $orderDetails['subject'] ?? 'Paket belajar',
-                'type' => ucfirst((string) ($orderDetails['method'] ?? $package->learning_mode)).' · Paket Belajar',
-                'tutor_name' => $orderDetails['teacher_name'] ?? 'Dicari setelah pembayaran',
-                'package_name' => $orderDetails['package_name'] ?? $package->plan?->name,
-                'order_kind' => 'package',
-                'payment_provider' => $latestOrder->payment_provider,
-            ] : null,
-            'latest_refund' => $latestOrder?->refund ? array_merge(
-                $latestOrder->refund->toArray(),
-                RefundStatusPresenter::present($latestOrder->refund),
-                [
-                    'wallet_funded_amount' => $latestOrder->refund->tenderBreakdown()['wallet_funded_amount'],
-                    'external_funded_amount' => $latestOrder->refund->tenderBreakdown()['external_funded_amount'],
-                    'wallet_settled_amount' => $latestOrder->refund->destinationBreakdown()['wallet_settled_amount'],
-                    'external_settled_amount' => $latestOrder->refund->destinationBreakdown()['external_settled_amount'],
-                ]
-            ) : null,
+            'latest_order' => $latestOrder ? (function () use ($latestOrder, $orderDetails, $package) {
+                $isXendit = $latestOrder->usesXenditGateway();
+                $channelCode = $isXendit ? \App\Support\XenditPaymentChannel::resolveForOrder($latestOrder) : null;
+
+                return [
+                    'id' => $latestOrder->id,
+                    'order_id' => $latestOrder->order_id,
+                    'status' => $latestOrder->status,
+                    'amount' => (float) $latestOrder->amount,
+                    'subtotal_amount' => (float) $latestOrder->subtotal_amount,
+                    'discount_amount' => (float) $latestOrder->discount_amount,
+                    'payment_rejection_reason' => $latestOrder->payment_rejection_reason,
+                    'subject' => $orderDetails['subject'] ?? 'Paket belajar',
+                    'type' => ucfirst((string) ($orderDetails['method'] ?? $package->learning_mode)).' · Paket Belajar',
+                    'tutor_name' => $orderDetails['teacher_name'] ?? 'Dicari setelah pembayaran',
+                    'package_name' => $orderDetails['package_name'] ?? $package->plan?->name,
+                    'order_kind' => 'package',
+                    'payment_provider' => $latestOrder->payment_provider,
+                    'gateway_channel_code' => $channelCode,
+                    'payment_channel_label' => $isXendit ? \App\Support\XenditPaymentChannel::label($channelCode) : null,
+                    'supports_auto_refund' => $isXendit && \App\Support\XenditPaymentChannel::supportsAutoRefund($channelCode),
+                    'supports_partial_auto_refund' => $isXendit && \App\Support\XenditPaymentChannel::supportsPartialAutoRefund($channelCode),
+                    'refund_policy_note' => $isXendit ? \App\Support\XenditPaymentChannel::refundPolicyNote($channelCode, (string) $latestOrder->payment_provider) : null,
+                ];
+            })() : null,
+            'latest_refund' => (function () use ($latestOrder) {
+                $latestRefund = $latestOrder?->refunds?->sortByDesc('id')->first() ?? $latestOrder?->refund;
+                if (! $latestRefund) {
+                    return null;
+                }
+
+                return array_merge(
+                    $latestRefund->toArray(),
+                    RefundStatusPresenter::present($latestRefund),
+                    [
+                        'wallet_funded_amount' => $latestRefund->tenderBreakdown()['wallet_funded_amount'],
+                        'external_funded_amount' => $latestRefund->tenderBreakdown()['external_funded_amount'],
+                        'wallet_settled_amount' => $latestRefund->destinationBreakdown()['wallet_settled_amount'],
+                        'external_settled_amount' => $latestRefund->destinationBreakdown()['external_settled_amount'],
+                    ]
+                );
+            })(),
         ];
     }
 

@@ -350,7 +350,7 @@ class TeacherReplacementService
 
             $offer->update(['status' => 'accepted', 'responded_at' => now()]);
             $request->offers()->whereKeyNot($offer->id)->where('status', 'pending')->update(['status' => 'cancelled', 'responded_at' => now()]);
-            $order = $replacement->package->orders()->where('status', 'paid')->latest()->lockForUpdate()->firstOrFail();
+            $order = $replacement->package->orders()->whereIn('status', \App\Models\Order::SETTLED_STATUSES)->latest()->lockForUpdate()->firstOrFail();
             foreach ($replacement->sessions->sortBy(fn ($row) => $row->packageSession->sequence)->values() as $index => $row) {
                 $old = $row->oldBooking;
                 $session = $row->packageSession;

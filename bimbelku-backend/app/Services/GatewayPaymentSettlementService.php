@@ -98,11 +98,16 @@ class GatewayPaymentSettlementService
                         : (XenditPaymentChannel::isSpecific($locked->gateway_channel_code)
                             ? $locked->gateway_channel_code
                             : ($locked->gateway_channel_code ?: $meta['channel_code']));
+                    $resolvedProvider = ((float) $locked->wallet_reserved_amount > 0.009
+                        || (float) $locked->wallet_applied_amount > 0.009
+                        || $locked->payment_provider === 'wallet_plus_xendit')
+                        ? 'wallet_plus_xendit'
+                        : 'xendit';
                     $locked->forceFill([
-                        'payment_provider' => 'xendit',
-                        'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? $locked->gateway_payment_id,
-                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $locked->gateway_payment_request_id,
-                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $locked->xendit_payment_request_id,
+                        'payment_provider' => $resolvedProvider,
+                        'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? Arr::get($data, 'data.payment_id') ?? $locked->gateway_payment_id,
+                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? Arr::get($data, 'data.payment_request_id') ?? $meta['payment_request_id'] ?? $locked->gateway_payment_request_id,
+                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? Arr::get($data, 'data.payment_request_id') ?? $meta['payment_request_id'] ?? $locked->xendit_payment_request_id,
                         'gateway_status' => 'COMPLETED',
                         'gateway_channel_code' => $resolvedChannel,
                         'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $locked->gateway_session_id,
@@ -165,15 +170,20 @@ class GatewayPaymentSettlementService
         $meta ??= $this->channelMetadata($order, $data);
         // A released wallet reservation is NOT part of the external refund.
         $this->wallets->releaseReserved($order, null, 'late_gateway_payment');
-        $order->refresh()->forceFill([
-            'payment_provider' => 'xendit',
-            'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? $order->gateway_payment_id,
-            'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->gateway_payment_request_id,
-            'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->xendit_payment_request_id,
+        $order->refresh();
+        $resolvedProvider = (float) $order->wallet_applied_amount > 0.009 ? 'wallet_plus_xendit' : 'xendit';
+        $resolvedChannel = XenditPaymentChannel::isSpecific($meta['channel_code'])
+            ? $meta['channel_code']
+            : (XenditPaymentChannel::isSpecific($order->gateway_channel_code)
+                ? $order->gateway_channel_code
+                : ($order->gateway_channel_code ?: $meta['channel_code']));
+        $order->forceFill([
+            'payment_provider' => $resolvedProvider,
+            'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? Arr::get($data, 'data.payment_id') ?? $order->gateway_payment_id,
+            'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? Arr::get($data, 'data.payment_request_id') ?? $meta['payment_request_id'] ?? $order->gateway_payment_request_id,
+            'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? Arr::get($data, 'data.payment_request_id') ?? $meta['payment_request_id'] ?? $order->xendit_payment_request_id,
             'gateway_status' => 'COMPLETED',
-            'gateway_channel_code' => XenditPaymentChannel::isSpecific($meta['channel_code'])
-                ? $meta['channel_code']
-                : ($order->gateway_channel_code ?: $meta['channel_code']),
+            'gateway_channel_code' => $resolvedChannel,
             'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $order->gateway_session_id,
             'gateway_creation_uncertain' => false,
             'gateway_expected_amount' => $amount,
@@ -271,8 +281,8 @@ class GatewayPaymentSettlementService
             ->map(fn (string $path) => Arr::get($data, $path))
             ->first(fn ($value) => is_string($value) && trim($value) !== '');
 
-        $paymentId = $first(['payment_id', 'payment.id']);
-        $requestId = $first(['payment_request_id', 'latest_payment_request_id', 'payment_request.id', 'payment.payment_request_id']);
+        $paymentId = $first(['payment_id', 'payment.id', 'latest_payment_id', 'data.payment_id', 'data.payment.id']);
+        $requestId = $first(['payment_request_id', 'latest_payment_request_id', 'payment_request.id', 'payment.payment_request_id', 'data.payment_request_id', 'data.latest_payment_request_id']);
 
         return [
             'payment_id' => is_string($paymentId) ? trim($paymentId) : null,
@@ -293,25 +303,30 @@ class GatewayPaymentSettlementService
         }
 
         $meta = $this->channelMetadata($order, $data);
-        $updates = [];
-        if (! $hasSpecificChannel && XenditPaymentChannel::isSpecific($meta['channel_code'])) {
-            $updates['gateway_channel_code'] = $meta['channel_code'];
-        }
-        // A Payment Session checkout can settle without storing the payment
-        // request id; the payment object returns it, so keep it once known.
-        if (blank($order->xendit_payment_request_id) && filled($meta['payment_request_id'])) {
-            $updates['xendit_payment_request_id'] = $meta['payment_request_id'];
-            if (blank($order->gateway_payment_request_id)) {
-                $updates['gateway_payment_request_id'] = $meta['payment_request_id'];
+
+        return DB::transaction(function () use ($order, $meta) {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $lockedHasSpecific = XenditPaymentChannel::isSpecific($locked->gateway_channel_code);
+            $updates = [];
+            if (! $lockedHasSpecific && XenditPaymentChannel::isSpecific($meta['channel_code'])) {
+                $updates['gateway_channel_code'] = $meta['channel_code'];
             }
-        }
+            // A Payment Session checkout can settle without storing the payment
+            // request id; the payment object returns it, so keep it once known.
+            if (blank($locked->xendit_payment_request_id) && filled($meta['payment_request_id'])) {
+                $updates['xendit_payment_request_id'] = $meta['payment_request_id'];
+                if (blank($locked->gateway_payment_request_id)) {
+                    $updates['gateway_payment_request_id'] = $meta['payment_request_id'];
+                }
+            }
 
-        if ($updates === []) {
-            return false;
-        }
+            if ($updates === []) {
+                return false;
+            }
 
-        $order->forceFill($updates)->save();
+            $locked->forceFill($updates)->save();
 
-        return true;
+            return true;
+        }, 3);
     }
 }

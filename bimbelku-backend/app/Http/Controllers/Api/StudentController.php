@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Support\PackageChapterProgress;
 use App\Support\PublicMedia;
 use App\Support\RefundStatusPresenter;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Http\Request;
 
 class StudentController extends Controller
@@ -65,6 +66,12 @@ class StudentController extends Controller
             ? $order->class_details_snapshot
             : (json_decode((string) $order->class_details_snapshot, true) ?: []);
 
+        $isXendit = $order->usesXenditGateway();
+        $channelCode = $isXendit ? XenditPaymentChannel::resolveForOrder($order) : null;
+        $supportsAutoRefund = $isXendit && XenditPaymentChannel::supportsAutoRefund($channelCode);
+        $supportsPartialAutoRefund = $isXendit && XenditPaymentChannel::supportsPartialAutoRefund($channelCode);
+        $refundChannelPolicy = XenditPaymentChannel::checkoutPolicy(null, $channelCode, $order->payment_provider);
+
         return response()->json([
             'status' => $order->status,
             'id' => $order->id,
@@ -100,16 +107,22 @@ class StudentController extends Controller
             'payment_reconciliation_status' => $order->payment_reconciliation_status,
             'top_up_due_at' => $order->top_up_due_at?->toIso8601String(),
             'payment_provider' => $order->payment_provider,
+            'gateway_channel_code' => $channelCode,
+            'payment_channel_label' => $isXendit ? XenditPaymentChannel::label($channelCode) : null,
+            'supports_auto_refund' => $supportsAutoRefund,
+            'supports_partial_auto_refund' => $supportsPartialAutoRefund,
+            'refund_policy_note' => $isXendit ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $order->payment_provider) : null,
+            'refund_channel_policy' => $refundChannelPolicy,
             'gateway_status' => $order->gateway_status,
             'gateway_session_id' => $order->gateway_session_id,
             'gateway_expires_at' => $order->gateway_expires_at?->toIso8601String(),
-            'refund' => $order->refund ? array_merge($order->refund->toArray(), RefundStatusPresenter::present($order->refund)) : null,
+            'refund' => $order->refund ? array_merge($order->refund->toArray(), RefundStatusPresenter::present($order->refund, $channelCode, true)) : null,
         ]);
     }
 
     private function canAppealLapsedSession(Booking $booking, int $studentId): bool
     {
-        if (! $booking->participants()->where('student_id', $studentId)->whereHas('order', fn ($q) => $q->where('status', 'paid'))->exists()) {
+        if (! $booking->participants()->where('student_id', $studentId)->whereHas('order', fn ($q) => $q->whereIn('status', Order::SETTLED_STATUSES))->exists()) {
             return false;
         }
         if ($booking->disputes()->where('student_id', $studentId)->exists() || $booking->reports()->exists()) {
@@ -133,7 +146,7 @@ class StudentController extends Controller
                     ->where('student_id', $studentId)
                     ->whereNotIn('status', ['cancelled', 'teacher_rejected', 'payment_expired']))
                     ->orWhere(fn ($guest) => $guest
-                        ->whereHas('order', fn ($order) => $order->where('status', 'paid'))
+                        ->whereHas('order', fn ($order) => $order->whereIn('status', Order::SETTLED_STATUSES))
                         ->whereHas('packageSession.subject.package', fn ($package) => $package
                             ->whereIn('status', ['active', 'completed'])
                             ->whereHas('classJoins', fn ($joins) => $joins

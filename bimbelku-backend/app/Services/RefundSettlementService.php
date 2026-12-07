@@ -59,7 +59,7 @@ class RefundSettlementService
 
             return true;
         }
-        if ($refund->order?->payment_provider !== 'xendit') {
+        if (! $refund->order?->usesXenditGateway()) {
             $this->notifyManualReview($refund);
 
             return false;
@@ -116,6 +116,8 @@ class RefundSettlementService
         }
         if ($refund->gateway_status === 'SUCCEEDED') {
             $this->settle($refund, 'xendit_original');
+        } elseif ($refund->order && $refund->order->status === 'paid' && ((float) $refund->amount + 0.009) < (float) $refund->order->amount) {
+            $refund->order->update(['status' => 'partially_refunded']);
         }
 
         return true;
@@ -335,14 +337,21 @@ class RefundSettlementService
                 'gateway_processed_at' => $destinationMethod === 'xendit_original' ? now() : $locked->gateway_processed_at,
             ])->save();
 
-            if ($locked->source_type !== 'teacher_replacement') {
-                $locked->order->update(['status' => 'refunded']);
-                $this->restorePromotionClaim($locked->order, (string) $locked->reason);
-                $locked->order->participant?->update(['status' => 'refunded']);
-                $locked->order->participant?->bookingRequest?->update(['status' => 'refunded']);
-                $locked->order->cheapClassEnrollment?->update(['status' => 'refunded']);
+            $totalOrderRefunded = round((float) Refund::query()
+                ->where('order_id', $locked->order_id)
+                ->where('status', 'paid')
+                ->sum('amount'), 2);
+            $isPartialOrderRefund = $locked->order && ($totalOrderRefunded + 0.009) < (float) $locked->order->amount;
+            $nextOrderStatus = $isPartialOrderRefund ? 'partially_refunded' : 'refunded';
 
-                $package = $locked->order->learningPackage;
+            if ($locked->source_type !== 'teacher_replacement') {
+                $locked->order?->update(['status' => $nextOrderStatus]);
+                $this->restorePromotionClaim($locked->order, (string) $locked->reason);
+                $locked->order?->participant?->update(['status' => 'refunded']);
+                $locked->order?->participant?->bookingRequest?->update(['status' => 'refunded']);
+                $locked->order?->cheapClassEnrollment?->update(['status' => 'refunded']);
+
+                $package = $locked->order?->learningPackage;
                 if ($package && in_array($package->status, [
                     'refund_pending', 'no_teacher', 'matching', 'teacher_pending', 'cancelled', 'payment_expired', 'refunded',
                 ], true)) {
@@ -361,6 +370,7 @@ class RefundSettlementService
                     $this->markBookingRefunded($locked->booking);
                 }
             } else {
+                $locked->order?->update(['status' => $nextOrderStatus]);
                 $this->partialPackageRefunds->completeTeacherReplacementRefund($locked->fresh());
             }
 

@@ -308,7 +308,7 @@ class ScheduleChangeController extends Controller
             if ($this->teacherHasConflict((int) $booking->teacher_id, $startAt, $endAt, $ignoreIds)) {
                 throw ValidationException::withMessages(['proposed_start_at' => 'Jadwal tutor bertabrakan dengan kelas lain.']);
             }
-            $studentIds = $booking->participants()->whereHas('order', fn ($q) => $q->where('status', 'paid'))->pluck('student_id');
+            $studentIds = $booking->participants()->whereHas('order', fn ($q) => $q->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->pluck('student_id');
             if ($this->studentsHaveConflict($studentIds, $startAt, $endAt, $ignoreIds)) {
                 throw ValidationException::withMessages(['proposed_start_at' => 'Jadwal baru bertabrakan dengan kelas peserta.']);
             }
@@ -370,11 +370,11 @@ class ScheduleChangeController extends Controller
     private function authorizeMember(Request $request, Booking $booking): string
     {
         if ($request->user()->role === 'teacher' && (int) $booking->teacher_id === (int) $request->user()->id) {
-            abort_unless($booking->participants()->whereHas('order', fn ($q) => $q->where('status', 'paid'))->exists(), 403);
+            abort_unless($booking->participants()->whereHas('order', fn ($q) => $q->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->exists(), 403);
 
             return 'teacher';
         }
-        if ($request->user()->role === 'student' && $booking->participants()->where('student_id', $request->user()->id)->whereHas('order', fn ($q) => $q->where('status', 'paid'))->exists()) {
+        if ($request->user()->role === 'student' && $booking->participants()->where('student_id', $request->user()->id)->whereHas('order', fn ($q) => $q->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->exists()) {
             return 'student';
         }
         abort(403, 'Anda tidak terdaftar pada sesi ini.');
@@ -382,7 +382,7 @@ class ScheduleChangeController extends Controller
 
     private function requiredResponders(Collection $affected, int $requesterId): array
     {
-        return $affected->flatMap(fn (array $item) => collect([$item['booking']->teacher_id])->merge($item['booking']->participants()->whereHas('order', fn ($q) => $q->where('status', 'paid'))->pluck('student_id')))
+        return $affected->flatMap(fn (array $item) => collect([$item['booking']->teacher_id])->merge($item['booking']->participants()->whereHas('order', fn ($q) => $q->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->pluck('student_id')))
             ->map(fn ($id) => (int) $id)->reject(fn ($id) => $id === $requesterId)->unique()->values()->all();
     }
 

@@ -70,11 +70,22 @@ class XenditMoneyMovementService
         if ($paymentId === '') {
             throw new RuntimeException('Referensi pembayaran asal tidak tersedia pada transaksi ini.');
         }
-        if (filled($refund->gateway_refund_id) && ! in_array($refund->gateway_status, ['FAILED', 'REJECTED'], true)) {
+        if (filled($refund->gateway_refund_id) && ! $refund->gatewayFailed()) {
             return $this->refundPayload($refund);
         }
 
         $channelCode = $refund->order ? XenditPaymentChannel::resolveForOrder($refund->order) : null;
+        if (! XenditPaymentChannel::isSpecific($channelCode) && $refund->order) {
+            // Lock-free backfill outside DB transactions before failing closed:
+            // heals historical/settled orders whose channel was missed on payment.
+            try {
+                app(GatewayPaymentSettlementService::class)->backfillChannelCode($refund->order);
+                $refund->order->refresh();
+                $channelCode = XenditPaymentChannel::resolveForOrder($refund->order);
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
         if (! XenditPaymentChannel::supportsAutoRefund($channelCode)) {
             $policyNote = XenditPaymentChannel::refundPolicyNote($channelCode, 'xendit')
                 ?? 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pilih Saldo BimbelKu (instan).';

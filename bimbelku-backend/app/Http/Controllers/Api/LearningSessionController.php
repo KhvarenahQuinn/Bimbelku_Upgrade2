@@ -284,11 +284,11 @@ class LearningSessionController extends Controller
 
             if ($user->role === 'teacher') {
                 $query->where('teacher_id', $user->id)
-                    ->whereHas('participants.order', fn ($orders) => $orders->where('status', 'paid'));
+                    ->whereHas('participants.order', fn ($orders) => $orders->whereIn('status', \App\Models\Order::SETTLED_STATUSES));
             } else {
                 $query->whereHas('participants', function ($participants) use ($user) {
                     $participants->where('student_id', $user->id)
-                        ->whereHas('order', fn ($orders) => $orders->where('status', 'paid'));
+                        ->whereHas('order', fn ($orders) => $orders->whereIn('status', \App\Models\Order::SETTLED_STATUSES));
                 });
             }
 
@@ -717,7 +717,7 @@ class LearningSessionController extends Controller
 
             $participant = $locked->participants()
                 ->where('student_id', $request->user()->id)
-                ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
                 ->lockForUpdate()
                 ->firstOrFail();
 
@@ -806,7 +806,7 @@ class LearningSessionController extends Controller
             }
 
             $paidParticipantCount = $booking->participants()
-                ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
                 ->count();
             $markedParticipantCount = ParticipantAttendance::query()
                 ->where('booking_id', $booking->id)
@@ -908,7 +908,7 @@ class LearningSessionController extends Controller
 
         $studentId = $this->paidStudentId($booking);
         $participant = $booking->participants()->where('student_id', $studentId)
-            ->whereHas('order', fn ($query) => $query->where('status', 'paid'))->first();
+            ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->first();
         abort_unless($participant, 422, 'Murid tidak terdaftar sebagai peserta berbayar.');
         $participantAttendance = ParticipantAttendance::query()->where('booking_participant_id', $participant->id)->first();
         abort_unless($participantAttendance, 422, 'Kehadiran murid belum terkonfirmasi.');
@@ -1282,7 +1282,7 @@ class LearningSessionController extends Controller
         if ($role === 'teacher') {
             abort_unless(
                 $booking->participants()
-                    ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                    ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
                     ->exists(),
                 403,
                 'Chat dan pelaksanaan dibuka setelah pembayaran dikonfirmasi.'
@@ -1294,7 +1294,7 @@ class LearningSessionController extends Controller
         abort_unless(
             $booking->participants()
                 ->where('student_id', $user->id)
-                ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
                 ->exists(),
             403,
             'Chat dan pelaksanaan dibuka setelah pembayaran dikonfirmasi.'
@@ -1304,7 +1304,7 @@ class LearningSessionController extends Controller
     private function paidStudentId(Booking $booking): int
     {
         $participant = $booking->participants()
-            ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+            ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
             ->oldest('id')
             ->first();
         abort_unless($participant, 422, 'Belum ada pembayaran murid yang dikonfirmasi.');
@@ -1338,11 +1338,11 @@ class LearningSessionController extends Controller
 
         if ($user->role === 'teacher') {
             $query->where('teacher_id', $user->id)
-                ->whereHas('participants.order', fn ($orders) => $orders->where('status', 'paid'));
+                ->whereHas('participants.order', fn ($orders) => $orders->whereIn('status', \App\Models\Order::SETTLED_STATUSES));
         } else {
             $query->whereHas('participants', function ($participants) use ($user) {
                 $participants->where('student_id', $user->id)
-                    ->whereHas('order', fn ($orders) => $orders->where('status', 'paid'));
+                    ->whereHas('order', fn ($orders) => $orders->whereIn('status', \App\Models\Order::SETTLED_STATUSES));
             });
         }
 
@@ -1368,7 +1368,7 @@ class LearningSessionController extends Controller
             ->where('teacher_id', $booking->teacher_id)
             ->whereHas('participants', function ($participants) use ($studentId) {
                 $participants->where('student_id', $studentId)
-                    ->whereHas('order', fn ($orders) => $orders->where('status', 'paid'));
+                    ->whereHas('order', fn ($orders) => $orders->whereIn('status', \App\Models\Order::SETTLED_STATUSES));
             });
 
         $bookings = $query->latest('start_at')->limit(200)->get();
@@ -1553,7 +1553,7 @@ class LearningSessionController extends Controller
     {
         return collect([$booking->teacher_id])
             ->merge($booking->participants()
-                ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                ->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))
                 ->pluck('student_id'))
             ->map(fn ($id) => (int) $id)
             ->reject(fn ($id) => $id === $senderId)

@@ -281,7 +281,7 @@ class ClassroomController extends Controller
                 'message' => 'Tautan pertemuan hanya dapat diubah setelah pembayaran dikonfirmasi dan sebelum sesi ditutup.',
             ], 422);
         }
-        if (! $booking->participants()->whereHas('order', fn ($query) => $query->where('status', 'paid'))->exists()) {
+        if (! $booking->participants()->whereHas('order', fn ($query) => $query->whereIn('status', \App\Models\Order::SETTLED_STATUSES))->exists()) {
             return response()->json(['message' => 'Belum ada pembayaran yang dikonfirmasi untuk sesi ini.'], 422);
         }
         if (now()->greaterThanOrEqualTo($booking->end_at)) {

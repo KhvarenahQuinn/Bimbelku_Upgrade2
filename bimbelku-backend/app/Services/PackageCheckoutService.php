@@ -58,7 +58,7 @@ class PackageCheckoutService
         if ($promotion->new_students_only) {
             $hasPaidOrder = Order::query()
                 ->where('user_id', $student->id)
-                ->where('status', 'paid')
+                ->whereIn('status', Order::SETTLED_STATUSES)
                 ->exists();
             abort_if($hasPaidOrder, 422, 'Promo hanya berlaku bagi murid baru.');
         }

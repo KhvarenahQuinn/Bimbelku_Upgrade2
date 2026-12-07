@@ -184,6 +184,13 @@ class XenditPaymentService
         } else {
             $sessionRequest = [...$sessionRequest, ...$this->returnUrls($locked)];
         }
+        $allowedChannels = array_values(array_filter(
+            (array) config('xendit.allowed_payment_channels', []),
+            static fn ($channel) => is_string($channel) && trim($channel) !== ''
+        ));
+        if ($allowedChannels !== []) {
+            $sessionRequest['allowed_payment_channels'] = $allowedChannels;
+        }
 
         // Persist uncertainty BEFORE sending. The Session API does not document
         // a create-session idempotency guarantee. Never auto-retry a POST after
@@ -316,6 +323,32 @@ class XenditPaymentService
             $order->xendit_payment_request_id,
             $order->gateway_payment_request_id,
         ])->first(fn ($value) => is_string($value) && trim($value) !== '');
+
+        $paymentId = collect([
+            $paymentId,
+            $order->gateway_payment_id,
+            $order->getAttribute('gateway_reference'),
+            $order->provider_reference,
+        ])->first(fn ($value) => is_string($value) && trim($value) !== '' && str_starts_with(trim($value), 'py-'));
+
+        if (blank($requestId) && blank($paymentId) && filled($order->gateway_session_id)) {
+            $sessionData = $this->getSessionJson((string) $order->gateway_session_id);
+            if (is_array($sessionData)) {
+                $fromSession = XenditPaymentChannel::codeFromPayload($sessionData);
+                $sessionRequestId = $sessionData['payment_request_id'] ?? $sessionData['latest_payment_request_id'] ?? data_get($sessionData, 'payment_request.id');
+                if (is_string($sessionRequestId) && trim($sessionRequestId) !== '') {
+                    $requestId = trim($sessionRequestId);
+                }
+                $sessionPaymentId = $sessionData['payment_id'] ?? data_get($sessionData, 'payment.id');
+                if (is_string($sessionPaymentId) && str_starts_with(trim($sessionPaymentId), 'py-')) {
+                    $paymentId = trim($sessionPaymentId);
+                }
+                if (XenditPaymentChannel::isSpecific($fromSession)) {
+                    return ['channel_code' => $fromSession, 'payment_request_id' => is_string($requestId) ? $requestId : null];
+                }
+            }
+        }
+
         if (filled($requestId)) {
             $data = $this->getJson('/v3/payment_requests/'.rawurlencode((string) $requestId));
             if (is_array($data)) {
@@ -330,12 +363,6 @@ class XenditPaymentService
         // `gateway_reference`/`gateway_payment_id` hold `py-...` for a Payment
         // Session checkout. This response also carries the payment request id
         // that the session flow never persisted.
-        $paymentId = collect([
-            $paymentId,
-            $order->gateway_payment_id,
-            $order->getAttribute('gateway_reference'),
-            $order->provider_reference,
-        ])->first(fn ($value) => is_string($value) && trim($value) !== '' && str_starts_with(trim($value), 'py-'));
         if (blank($paymentId)) {
             return $result;
         }
@@ -352,6 +379,22 @@ class XenditPaymentService
         }
 
         return $result;
+    }
+
+    /** Non-throwing session GET used only for channel-metadata backfill. */
+    private function getSessionJson(string $sessionId): ?array
+    {
+        try {
+            $response = $this->client()->get(config('xendit.base_url').'/sessions/'.rawurlencode($sessionId));
+            if (! $response->successful()) {
+                return null;
+            }
+            $data = $response->json();
+
+            return is_array($data) ? $data : null;
+        } catch (ConnectionException) {
+            return null;
+        }
     }
 
     /**
@@ -399,7 +442,7 @@ class XenditPaymentService
                     return false;
                 }
                 if ($current->gateway_paid_at || $current->gateway_status === 'COMPLETED'
-                    || in_array($current->status, ['paid', 'refund_pending', 'refunded'], true)) {
+                    || in_array($current->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true)) {
                     return false;
                 }
                 // The Session API documents only ACTIVE, COMPLETED, EXPIRED and

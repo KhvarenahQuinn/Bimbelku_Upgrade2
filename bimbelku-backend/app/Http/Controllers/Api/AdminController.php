@@ -1036,6 +1036,7 @@ class AdminController extends Controller
             'qris_endpoint' => $qrisAvailable
                 ? '/payment-settings/qris?v='.optional($settings->updated_at)->timestamp
                 : null,
+            'refund_channel_policy' => \App\Support\XenditPaymentChannel::checkoutPolicy(),
             'updated_at' => $settings->updated_at,
         ];
     }

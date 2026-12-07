@@ -17,4 +17,10 @@ return [
     'refund_api_version' => env('XENDIT_REFUND_API_VERSION', '2024-11-11'),
     // Payment Request v3 requires the same dated api-version header.
     'api_version' => env('XENDIT_API_VERSION', '2024-11-11'),
+    // Optional comma-separated list of Xendit channel codes enabled for checkout sessions.
+    // Empty means all active Xendit Indonesia channels are available in the hosted/embedded session.
+    'allowed_payment_channels' => array_values(array_filter(array_map(
+        static fn (string $value): string => strtoupper(trim($value)),
+        explode(',', (string) env('XENDIT_ALLOWED_PAYMENT_CHANNELS', ''))
+    ))),
 ];

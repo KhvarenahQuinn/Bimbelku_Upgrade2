@@ -30,6 +30,9 @@ final class XenditPaymentChannel
         'CREDIT_CARD',
         'DEBIT_CARD',
         'CARDS_CREDIT',
+        'CARDS_DEBIT',
+        'CREDIT_DEBIT_CARD',
+        'CARD_PAYMENT',
         'VISA',
         'MASTERCARD',
         'JCB',
@@ -58,6 +61,7 @@ final class XenditPaymentChannel
         'LINKAJA',
         'BRI_DIRECT_DEBIT',
         'DIRECT_DEBIT_BRI',
+        'DD_BRI',
     ];
 
     /**
@@ -117,6 +121,7 @@ final class XenditPaymentChannel
     private const DIRECT_DEBIT = [
         'BRI_DIRECT_DEBIT' => 'Direct Debit BRI',
         'DIRECT_DEBIT_BRI' => 'Direct Debit BRI',
+        'DD_BRI' => 'Direct Debit BRI',
         'DC_MANDIRI' => 'Direct Debit Mandiri',
         'DD_MANDIRI' => 'Direct Debit Mandiri',
         'MANDIRI_DIRECT_DEBIT' => 'Direct Debit Mandiri',
@@ -131,6 +136,7 @@ final class XenditPaymentChannel
      * brand as `channel_code` instead of the generic `CARDS` family. */
     private const CARDS = [
         'CARDS', 'CARD', 'CREDIT_CARD', 'DEBIT_CARD', 'CARDS_CREDIT',
+        'CARDS_DEBIT', 'CREDIT_DEBIT_CARD', 'CARD_PAYMENT',
         'VISA', 'MASTERCARD', 'JCB', 'AMEX', 'KARTU_KREDIT_DEBIT', 'KARTU_KREDIT',
     ];
 
@@ -177,13 +183,25 @@ final class XenditPaymentChannel
         'payment_method.paylater.channel_code',
         'payment_method.bank_transfer.channel_code',
         'payment_method.card.channel_code',
+        'payment_method.card.card_information.network',
         'payment_method.qr_code.channel_code',
+        'payment_details.channel_code',
+        'payment_details.bank_code',
+        'payment_details.payment_channel',
+        'payment_details.ewallet_type',
+        'payment_details.retail_outlet_name',
+        'captures.0.channel_code',
+        'captures.0.payment_method.channel_code',
+        'card_information.network',
         // Payments API v3 moved the channel to the top level of a payment
-        // request and of a `payment.capture` webhook.
+        // request and of a `payment.capture` webhook. v2 Invoice webhooks
+        // also carry `ewallet_type`, `retail_outlet_name`, `payment_channel`, `bank_code`.
         'channel_code',
         'payment_channel',
         'payment_channel_code',
         'gateway_channel',
+        'ewallet_type',
+        'retail_outlet_name',
         'bank_code',
     ];
 
@@ -272,6 +290,150 @@ final class XenditPaymentChannel
     }
 
     /**
+     * Canonical 32 Xendit Indonesia IDR payment channels across 7 categories.
+     *
+     * @var list<array{code:string,label:string,category:string,supports_auto_refund:bool,supports_partial_refund:bool}>
+     */
+    private const CANONICAL_CHANNELS = [
+        // E-Wallets (9)
+        ['code' => 'SHOPEEPAY', 'label' => 'ShopeePay', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'GOPAY', 'label' => 'GoPay', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'GOPAY_RECURRING', 'label' => 'GoPay (Recurring)', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'DANA', 'label' => 'DANA', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'JENIUSPAY', 'label' => 'Jenius Pay', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'LINKAJA', 'label' => 'LinkAja', 'category' => 'ewallet', 'supports_auto_refund' => true, 'supports_partial_refund' => false],
+        ['code' => 'OVO', 'label' => 'OVO', 'category' => 'ewallet', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'ASTRAPAY', 'label' => 'AstraPay', 'category' => 'ewallet', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'NEXCASH', 'label' => 'NexCash', 'category' => 'ewallet', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        // Cards (1)
+        ['code' => 'CARDS', 'label' => 'Kartu Kredit/Debit', 'category' => 'card', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        // QR Code (1)
+        ['code' => 'QRIS', 'label' => 'QRIS', 'category' => 'qr_code', 'supports_auto_refund' => true, 'supports_partial_refund' => false],
+        // Virtual Accounts (13)
+        ['code' => 'BCA_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BCA', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'MANDIRI_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Mandiri', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BNI_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BNI', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BRI_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BRI', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'PERMATA_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Permata', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BSI_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BSI', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'CIMB_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account CIMB Niaga', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BNC_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BNC', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BJB_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account BJB', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'BSS_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Sahabat Sampoerna', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'HANA_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Hana', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'MUAMALAT_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Muamalat', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'INA_VIRTUAL_ACCOUNT', 'label' => 'Virtual Account Bank Ina', 'category' => 'virtual_account', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        // Direct Debit (2)
+        ['code' => 'BRI_DIRECT_DEBIT', 'label' => 'Direct Debit BRI', 'category' => 'direct_debit', 'supports_auto_refund' => true, 'supports_partial_refund' => false],
+        ['code' => 'DD_MANDIRI', 'label' => 'Direct Debit Mandiri', 'category' => 'direct_debit', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        // Retail / Over-the-Counter (2)
+        ['code' => 'ALFAMART', 'label' => 'Alfamart', 'category' => 'over_the_counter', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        ['code' => 'INDOMARET', 'label' => 'Indomaret', 'category' => 'over_the_counter', 'supports_auto_refund' => false, 'supports_partial_refund' => false],
+        // PayLater (4)
+        ['code' => 'AKULAKU', 'label' => 'Akulaku', 'category' => 'paylater', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'ATOME', 'label' => 'Atome', 'category' => 'paylater', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'INDODANA', 'label' => 'Indodana', 'category' => 'paylater', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+        ['code' => 'KREDIVO', 'label' => 'Kredivo', 'category' => 'paylater', 'supports_auto_refund' => true, 'supports_partial_refund' => true],
+    ];
+
+    /**
+     * Build dynamic refund-channel policy payload for checkout & order status
+     * without making blocking external HTTP calls.
+     *
+     * @param  list<string>|null  $allowedChannels
+     * @return array<string, mixed>
+     */
+    public static function checkoutPolicy(?array $allowedChannels = null, ?string $settledChannelCode = null, ?string $paymentProvider = 'xendit'): array
+    {
+        $configured = $allowedChannels ?? config('xendit.allowed_payment_channels', []);
+        $configuredList = is_array($configured)
+            ? array_values(array_filter(array_map(fn ($v) => self::canonicalCode((string) $v), $configured)))
+            : [];
+
+        $settledCanonical = self::isSpecific($settledChannelCode) ? self::canonicalCode($settledChannelCode) : null;
+
+        $channels = collect(self::CANONICAL_CHANNELS);
+        if ($settledCanonical !== null) {
+            $matched = $channels->filter(fn (array $item) => self::canonicalCode($item['code']) === $settledCanonical);
+            if ($matched->isNotEmpty()) {
+                $channels = $matched;
+            }
+        } elseif ($configuredList !== []) {
+            $filtered = $channels->filter(fn (array $item) => in_array(self::canonicalCode($item['code']), $configuredList, true));
+            if ($filtered->isNotEmpty()) {
+                $channels = $filtered;
+            }
+        }
+
+        $autoRefundChannels = $channels
+            ->where('supports_auto_refund', true)
+            ->map(fn (array $item) => [
+                'code' => $item['code'],
+                'label' => $item['label'],
+                'category' => $item['category'],
+                'supports_partial_refund' => $item['supports_partial_refund'],
+            ])
+            ->values()
+            ->all();
+
+        $walletRefundChannels = $channels
+            ->where('supports_auto_refund', false)
+            ->map(fn (array $item) => [
+                'code' => $item['code'],
+                'label' => $item['label'],
+                'category' => $item['category'],
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'mode' => $settledCanonical !== null
+                ? 'settled_channel'
+                : ($configuredList !== [] ? 'configured_channels' : 'all_active_channels'),
+            'settled_channel_code' => $settledCanonical !== null ? trim((string) $settledChannelCode) : null,
+            'auto_refund_channels' => $autoRefundChannels,
+            'wallet_refund_channels' => $walletRefundChannels,
+            'refund_policy_note' => $settledCanonical !== null
+                ? self::refundPolicyNote($settledChannelCode, $paymentProvider)
+                : 'Auto-refund ke metode asal berlaku untuk kanal bertanda otomatis; kanal lainnya (serta refund sebagian pada QRIS, LinkAja, dan Direct Debit BRI) dikembalikan instan ke Saldo BimbelKu.',
+        ];
+    }
+
+    /**
+     * Map any supported alias (e.g. DD_BRI, BANK_MANDIRI, VISA, SHOPEE_PAY)
+     * to its canonical code in CANONICAL_CHANNELS.
+     */
+    public static function canonicalCode(?string $raw): ?string
+    {
+        $channel = self::normalize($raw);
+        if ($channel === null || in_array($channel, self::GENERIC, true)) {
+            return null;
+        }
+        if (isset(self::BANKS[$channel])) {
+            return match ($channel) {
+                'CIMB_NIAGA' => 'CIMB_VIRTUAL_ACCOUNT',
+                'BANK_INA' => 'INA_VIRTUAL_ACCOUNT',
+                'SAHABAT_SAMPOERNA' => 'BSS_VIRTUAL_ACCOUNT',
+                default => $channel.'_VIRTUAL_ACCOUNT',
+            };
+        }
+        if (in_array($channel, self::CARDS, true)) {
+            return 'CARDS';
+        }
+        if (in_array($channel, self::QRIS, true)) {
+            return 'QRIS';
+        }
+
+        return match ($channel) {
+            'SHOPEE_PAY' => 'SHOPEEPAY',
+            'JENIUS_PAY' => 'JENIUSPAY',
+            'DIRECT_DEBIT_BRI', 'DD_BRI' => 'BRI_DIRECT_DEBIT',
+            'DC_MANDIRI', 'MANDIRI_DIRECT_DEBIT', 'DIRECT_DEBIT_MANDIRI' => 'DD_MANDIRI',
+            default => $channel,
+        };
+    }
+
+    /**
      * Localized Indonesian refund policy note for student-facing APIs/UI.
      */
     public static function refundPolicyNote(?string $raw, ?string $paymentProvider = 'xendit'): ?string
@@ -348,7 +510,7 @@ final class XenditPaymentChannel
                 return;
             }
             $stored = $order->gateway_channel_code;
-            if (is_string($stored) && trim($stored) !== '') {
+            if (is_string($stored) && self::isSpecific($stored)) {
                 $codes[$orderId] = trim($stored);
             }
         });
@@ -402,6 +564,12 @@ final class XenditPaymentChannel
                 $value = substr($value, 0, -strlen($suffix));
             }
         }
+        if (str_starts_with($value, 'BANK_') && strlen($value) > 5) {
+            $candidate = substr($value, 5);
+            if (isset(self::BANKS[$candidate])) {
+                $value = $candidate;
+            }
+        }
 
         return $value === '' ? null : $value;
     }
@@ -412,7 +580,7 @@ final class XenditPaymentChannel
         if ($depth > 4) {
             return null;
         }
-        foreach (['channel_code', 'payment_channel', 'gateway_channel', 'bank_code'] as $key) {
+        foreach (['channel_code', 'payment_channel', 'gateway_channel', 'bank_code', 'ewallet_type', 'retail_outlet_name'] as $key) {
             $value = $payload[$key] ?? null;
             if (is_string($value) && trim($value) !== '' && self::isSpecific($value)) {
                 return trim($value);

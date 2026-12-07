@@ -73,6 +73,7 @@ class StudentRefundController extends Controller
 
             $locked->loadMissing('order');
             $gatewayFailed = $locked->status === 'failed' || $locked->gatewayFailed();
+            $inFlight = $locked->isGatewayInFlight();
             $alreadySent = filled($locked->gateway_refund_id) || filled($locked->gateway_submitted_at);
             $switchingToBalance = $validated['destination_method'] === 'bimbelku_balance';
 
@@ -83,12 +84,12 @@ class StudentRefundController extends Controller
                     'Pengembalian ke metode pembayaran asal gagal. Pilih Saldo BimbelKu agar dana tetap dapat digunakan.'
                 );
             } else {
-                abort_if($alreadySent, 409, 'Refund sudah dikirim ke metode pembayaran asal dan tujuannya tidak dapat diubah.');
+                abort_if($inFlight || $alreadySent, 409, 'Refund sedang diproses oleh penyedia pembayaran dan tujuannya tidak dapat diubah.');
             }
 
             $breakdown = $locked->tenderBreakdown();
             if ($validated['destination_method'] === 'xendit_original') {
-                abort_unless($locked->order?->payment_provider === 'xendit' && $breakdown['external_funded_amount'] > 0.009, 422, 'Pengembalian ke metode pembayaran asal tidak tersedia untuk transaksi ini.');
+                abort_unless($locked->order?->usesXenditGateway() && $breakdown['external_funded_amount'] > 0.009, 422, 'Pengembalian ke metode pembayaran asal tidak tersedia untuk transaksi ini.');
                 $locked->update([
                     'destination_method' => 'xendit_original',
                     'destination_bank_name' => null,
@@ -103,7 +104,7 @@ class StudentRefundController extends Controller
             if ($validated['destination_method'] === 'bank_transfer' && $breakdown['external_funded_amount'] <= 0.009) {
                 abort(422, 'Pembayaran ini seluruhnya berasal dari Saldo BimbelKu. Refund harus kembali ke Saldo BimbelKu dan tidak dapat ditarik ke rekening/e-wallet.');
             }
-            if ($validated['destination_method'] === 'bank_transfer' && $locked->order?->payment_provider === 'xendit') {
+            if ($validated['destination_method'] === 'bank_transfer' && $locked->order?->usesXenditGateway()) {
                 abort(422, 'Untuk pembayaran ini, pilih metode pembayaran asal agar pengembalian diproses otomatis, atau pilih Saldo BimbelKu.');
             }
 

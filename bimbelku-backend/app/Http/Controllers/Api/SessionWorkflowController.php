@@ -641,7 +641,7 @@ class SessionWorkflowController extends Controller
 
         $participant = $booking->participants()
             ->where('student_id', $request->user()->id)
-            ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+            ->whereHas('order', fn ($query) => $query->whereIn('status', Order::SETTLED_STATUSES))
             ->firstOrFail();
 
         abort_unless($this->canAppealLapsedSession($booking, (int) $request->user()->id), 422, 'Sesi ini tidak dapat dibandingkan lagi.');
@@ -708,7 +708,7 @@ class SessionWorkflowController extends Controller
 
     private function canAppealLapsedSession(Booking $booking, int $studentId): bool
     {
-        if (! $booking->participants()->where('student_id', $studentId)->whereHas('order', fn ($q) => $q->where('status', 'paid'))->exists()) {
+        if (! $booking->participants()->where('student_id', $studentId)->whereHas('order', fn ($q) => $q->whereIn('status', Order::SETTLED_STATUSES))->exists()) {
             return false;
         }
         if ($booking->disputes()->where('student_id', $studentId)->exists()) {
@@ -737,7 +737,7 @@ class SessionWorkflowController extends Controller
         $appealRefundCap = $isLapsedAppeal
             ? (float) ($bookingDispute->booking?->participants()
                 ->where('student_id', $bookingDispute->student_id)
-                ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                ->whereHas('order', fn ($query) => $query->whereIn('status', Order::SETTLED_STATUSES))
                 ->value('amount') ?? 0)
             : 0;
         $validated = $request->validate([
@@ -951,7 +951,7 @@ class SessionWorkflowController extends Controller
 
                     $booking->participants()
                         ->with(['order', 'bookingRequest'])
-                        ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+                        ->whereHas('order', fn ($query) => $query->whereIn('status', Order::SETTLED_STATUSES))
                         ->get()
                         ->each(function (BookingParticipant $affected) use ($booking) {
                             $this->queueRefund($affected, $booking, 'Tutor tidak hadir');
@@ -1269,7 +1269,7 @@ class SessionWorkflowController extends Controller
         }
 
         $breakdown = $refund->tenderBreakdown();
-        if ($refund->order?->payment_provider === 'xendit' && $breakdown['external_funded_amount'] > 0.009) {
+        if ($refund->order?->usesXenditGateway() && $breakdown['external_funded_amount'] > 0.009) {
             abort_unless(in_array($refund->status, ['pending', 'failed'], true), 422, 'Refund ini sudah diproses.');
             try {
                 $data = $xendit->createRefund($refund);
@@ -1450,16 +1450,23 @@ class SessionWorkflowController extends Controller
                     'processed_at' => now(),
                     'notes' => $validated['notes'] ?? null,
                 ])->save();
+                $totalOrderRefunded = round((float) Refund::query()
+                    ->where('order_id', $lockedRefund->order_id)
+                    ->where('status', 'paid')
+                    ->sum('amount'), 2);
+                $isPartialOrderRefund = $lockedRefund->order && ($totalOrderRefunded + 0.009) < (float) $lockedRefund->order->amount;
+                $nextOrderStatus = $isPartialOrderRefund ? 'partially_refunded' : 'refunded';
+
                 $isTeacherReplacement = $lockedRefund->source_type === 'teacher_replacement';
                 if (! $isTeacherReplacement) {
-                    $lockedRefund->order->update(['status' => 'refunded']);
+                    $lockedRefund->order?->update(['status' => $nextOrderStatus]);
                     $this->restorePromotionClaimForRefund($lockedRefund->order, (string) $lockedRefund->reason);
-                    $participant = $lockedRefund->order->participant;
+                    $participant = $lockedRefund->order?->participant;
                     $participant?->update(['status' => 'refunded']);
                     $participant?->bookingRequest?->update(['status' => 'refunded']);
-                    $lockedRefund->order->cheapClassEnrollment?->update(['status' => 'refunded']);
+                    $lockedRefund->order?->cheapClassEnrollment?->update(['status' => 'refunded']);
 
-                    $package = $lockedRefund->order->learningPackage;
+                    $package = $lockedRefund->order?->learningPackage;
                     if ($package && in_array($package->status, [
                         'refund_pending', 'no_teacher', 'matching', 'teacher_pending', 'cancelled', 'payment_expired', 'refunded',
                     ], true)) {
@@ -1468,6 +1475,7 @@ class SessionWorkflowController extends Controller
                         app(ScheduleReleaseService::class)->releasePackage($package, 'refunded');
                     }
                 } else {
+                    $lockedRefund->order?->update(['status' => $nextOrderStatus]);
                     $partialPackageRefunds->completeTeacherReplacementRefund($lockedRefund->fresh());
                 }
 
@@ -1535,7 +1543,7 @@ class SessionWorkflowController extends Controller
     {
         return $booking->participants()
             ->where('student_id', $request->user()->id)
-            ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+            ->whereHas('order', fn ($query) => $query->whereIn('status', Order::SETTLED_STATUSES))
             ->firstOrFail();
     }
 
@@ -1543,7 +1551,7 @@ class SessionWorkflowController extends Controller
     {
         return $booking->participants()
             ->where('student_id', $studentId ?? $booking->student_id)
-            ->whereHas('order', fn ($query) => $query->where('status', 'paid'))
+            ->whereHas('order', fn ($query) => $query->whereIn('status', Order::SETTLED_STATUSES))
             ->firstOrFail();
     }
 

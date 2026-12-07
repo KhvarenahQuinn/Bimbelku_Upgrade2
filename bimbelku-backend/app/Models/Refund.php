@@ -82,7 +82,31 @@ class Refund extends Model
 
     public function gatewayFailed(): bool
     {
-        return in_array((string) $this->gateway_status, ['FAILED', 'REJECTED'], true);
+        return in_array(strtoupper((string) $this->gateway_status), ['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'], true);
+    }
+
+    /**
+     * Whether this refund has already been dispatched to (or is actively
+     * awaiting settlement from) the external payment gateway. While in-flight,
+     * switching to Saldo BimbelKu must stay blocked to prevent double refunds.
+     */
+    public function isGatewayInFlight(): bool
+    {
+        if ($this->status === 'paid' || $this->status === 'failed' || $this->gatewayFailed()) {
+            return false;
+        }
+        if ($this->destination_method !== 'xendit_original') {
+            return false;
+        }
+
+        $gatewayStatus = strtoupper(trim((string) $this->gateway_status));
+        if ($gatewayStatus === 'SUCCEEDED') {
+            return false;
+        }
+
+        return filled($this->gateway_refund_id)
+            || filled($this->gateway_submitted_at)
+            || in_array($gatewayStatus, ['SUBMITTING', 'REQUESTED', 'PENDING', 'PROCESSING', 'ACCEPTED', 'REQUIRES_ACTION'], true);
     }
 
     /**

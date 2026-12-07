@@ -262,6 +262,7 @@ class OrderController extends Controller
             'payment_outstanding_amount' => (float) ($order->payment_outstanding_amount ?: max(0, (float) $order->amount - (float) $order->wallet_reserved_amount - (float) $order->external_received_amount)),
             'payment_reconciliation_status' => $order->payment_reconciliation_status,
             'top_up_due_at' => $order->top_up_due_at,
+            'refund_channel_policy' => XenditPaymentChannel::checkoutPolicy(),
         ]);
     }
 
@@ -380,6 +381,7 @@ class OrderController extends Controller
             $presentation = $this->buildReceiptPresentation($order, $channelCode);
             $isXendit = in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true);
             $supportsAutoRefund = $isXendit && XenditPaymentChannel::supportsAutoRefund($channelCode);
+            $supportsPartialAutoRefund = $isXendit && XenditPaymentChannel::supportsPartialAutoRefund($channelCode);
             $refundPolicyNote = $isXendit
                 ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $order->payment_provider)
                 : null;
@@ -442,6 +444,7 @@ class OrderController extends Controller
                 'gateway_channel_code' => $channelCode,
                 'payment_channel_label' => $presentation['payment_channel_label'],
                 'supports_auto_refund' => $supportsAutoRefund,
+                'supports_partial_auto_refund' => $supportsPartialAutoRefund,
                 'refund_policy_note' => $refundPolicyNote,
                 'payment_reference' => $presentation['payment_reference'],
                 'receipt_eligible' => $presentation['receipt_eligible'],

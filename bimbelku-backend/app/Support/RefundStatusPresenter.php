@@ -37,9 +37,25 @@ class RefundStatusPresenter
             $channelCode = XenditPaymentChannel::resolveForOrder($refund->order);
         }
         $supportsAutoRefund = $isXendit && XenditPaymentChannel::supportsAutoRefund($channelCode);
+        $supportsPartialAutoRefund = $isXendit && XenditPaymentChannel::supportsPartialAutoRefund($channelCode);
+        $breakdown = $refund->tenderBreakdown();
+        $order = $refund->order;
+        $originalExternal = $order
+            ? round(max(0, (float) $order->external_received_amount > 0
+                ? (float) $order->external_received_amount
+                : max(0, (float) $order->amount - (float) $order->wallet_applied_amount)), 2)
+            : 0.0;
+        $refundExternal = round((float) $breakdown['external_funded_amount'], 2);
+        $isPartialRefund = $originalExternal > 0.009 && ($refundExternal + 0.009) < $originalExternal;
+        $eligibleForOriginalRefund = $supportsAutoRefund && (! $isPartialRefund || $supportsPartialAutoRefund);
+
         $refundPolicyNote = $isXendit
             ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $provider)
             : null;
+        if ($isXendit && $isPartialRefund && $supportsAutoRefund && ! $supportsPartialAutoRefund) {
+            $label = XenditPaymentChannel::label($channelCode);
+            $refundPolicyNote = "Kanal {$label} hanya mendukung auto-refund penuh ke metode asal. Untuk pengembalian dana sebagian (sisa sesi), dana diproses langsung ke Saldo BimbelKu (instan).";
+        }
 
         $timeline = self::timeline($refund, $stage);
         $lastReconciledAt = $refund->last_reconciled_at;
@@ -53,12 +69,20 @@ class RefundStatusPresenter
             $lastReconciledIso = self::iso($lastReconciledAt);
         }
 
+        $isTerminalFailure = $refund->status === 'failed' || $refund->gatewayFailed();
+        $isInFlight = $refund->isGatewayInFlight();
+
         return [
             'stage' => $stage,
             'stage_label' => self::label($stage),
-            'status_message' => self::message($refund, $stage),
+            'status_message' => self::message($refund, $stage, $channelCode),
             'can_switch_to_balance' => self::canSwitchToBalance($refund),
+            'is_in_flight' => $isInFlight,
+            'is_terminal_failure' => $isTerminalFailure,
             'supports_auto_refund' => $supportsAutoRefund,
+            'supports_partial_auto_refund' => $supportsPartialAutoRefund,
+            'is_partial_refund' => $isPartialRefund,
+            'eligible_for_original_refund' => $eligibleForOriginalRefund,
             'refund_policy_note' => $refundPolicyNote,
             'timeline' => $timeline,
             'last_reconciled_at' => $lastReconciledIso,
@@ -74,7 +98,8 @@ class RefundStatusPresenter
         if ($refund->status === 'failed' || $refund->gatewayFailed()) {
             return self::STAGE_FAILED;
         }
-        if ($refund->gateway_status === 'SUCCEEDED') {
+        $gatewayStatus = strtoupper(trim((string) $refund->gateway_status));
+        if ($gatewayStatus === 'SUCCEEDED') {
             // The provider already returned the money but local settlement has
             // not completed. Never show this as a normal in-progress refund.
             return self::STAGE_NEEDS_REVIEW;
@@ -82,10 +107,10 @@ class RefundStatusPresenter
         if (! $refund->destination_selected_at) {
             return self::STAGE_ELIGIBLE;
         }
-        if ($refund->gateway_status === 'SUBMITTING') {
+        if ($gatewayStatus === 'SUBMITTING') {
             return self::STAGE_PREPARING;
         }
-        if (in_array($refund->gateway_status, ['REQUESTED', 'PENDING', 'PROCESSING', 'ACCEPTED'], true)) {
+        if (in_array($gatewayStatus, ['REQUESTED', 'PENDING', 'PROCESSING', 'ACCEPTED', 'REQUIRES_ACTION'], true)) {
             return self::STAGE_PROCESSING;
         }
         if ($refund->gateway_submitted_at) {
@@ -109,16 +134,28 @@ class RefundStatusPresenter
         };
     }
 
-    public static function message(Refund $refund, ?string $stage = null): string
+    public static function message(Refund $refund, ?string $stage = null, ?string $channelCode = null): string
     {
         $stage ??= self::stage($refund);
+
+        $processingMessage = 'Pengembalian dana sedang diproses. Status diperiksa otomatis; perbarui halaman untuk melihat perubahan terbaru.';
+        if ($stage === self::STAGE_PROCESSING && $refund->destination_method === 'xendit_original') {
+            $resolvedChannel = $channelCode ?? ($refund->order ? XenditPaymentChannel::resolveForOrder($refund->order) : null);
+            $channelLabel = XenditPaymentChannel::label($resolvedChannel);
+            $shortChannel = $channelLabel !== XenditPaymentChannel::FALLBACK
+                ? preg_replace('/^Xendit \((.+)\)$/', '$1', $channelLabel)
+                : null;
+            $processingMessage = $shortChannel
+                ? "Menunggu konfirmasi refund dari {$shortChannel} / Xendit. Dana sedang diproses otomatis dan status diperiksa berkala."
+                : 'Menunggu konfirmasi refund dari Xendit. Dana sedang diproses otomatis dan status diperiksa berkala.';
+        }
 
         return match ($stage) {
             self::STAGE_ELIGIBLE => 'Refund memenuhi syarat. Pilih tujuan pengembalian dana untuk melanjutkan.',
             self::STAGE_DESTINATION_SELECTED => 'Tujuan refund sudah dipilih. Sistem akan memproses pengembalian dana.',
             self::STAGE_PREPARING => 'Nominal dan metode pengembalian sedang disiapkan.',
             self::STAGE_SUBMITTED => 'Permintaan pengembalian dana sudah dikirim ke penyedia pembayaran.',
-            self::STAGE_PROCESSING => 'Pengembalian dana sedang diproses. Status diperiksa otomatis; perbarui halaman untuk melihat perubahan terbaru.',
+            self::STAGE_PROCESSING => $processingMessage,
             self::STAGE_SUCCEEDED => $refund->destination_method === 'bimbelku_balance'
                 ? 'Refund sudah masuk ke Saldo BimbelKu.'
                 : 'Pengembalian dana sudah berhasil diselesaikan.',
@@ -133,15 +170,21 @@ class RefundStatusPresenter
             return false;
         }
 
-        // A terminal failure has no remaining automatic path: the student can
-        // always move it to Saldo BimbelKu in one click. This covers both a
-        // failed external refund and a failed wallet refund whose first
-        // automatic settlement never ran (e.g. an old under-quota Kelas
-        // Bersama refund). The wallet credit is idempotent per refund, so a
-        // switch after a failed attempt never double-credits.
-        return $refund->status === 'failed'
-            || $refund->gatewayFailed()
-            || $refund->destination_method === 'xendit_original';
+        // Terminal failures always allow one-click switching to Saldo BimbelKu.
+        if ($refund->status === 'failed' || $refund->gatewayFailed()) {
+            return true;
+        }
+
+        // Never offer a wallet switch while an external gateway refund is
+        // in-flight (PENDING, REQUESTED, PROCESSING, ACCEPTED, REQUIRES_ACTION,
+        // SUBMITTING, or already carries a gateway_refund_id/submitted timestamp).
+        if ($refund->isGatewayInFlight()) {
+            return false;
+        }
+
+        return $refund->destination_method === 'xendit_original'
+            && blank($refund->gateway_refund_id)
+            && blank($refund->gateway_submitted_at);
     }
 
     /**

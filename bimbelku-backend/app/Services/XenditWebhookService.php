@@ -7,6 +7,7 @@ use App\Models\Payout;
 use App\Models\Refund;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -60,6 +61,17 @@ class XenditWebhookService
         }
 
         $incomingStatus = strtoupper((string) (Arr::get($data, 'status') ?: Str::afterLast($eventType, '.')));
+        if ($refund->status === 'paid' && $refund->destination_method === 'bimbelku_balance' && $incomingStatus === 'SUCCEEDED') {
+            Log::channel('payments')->critical('xendit_late_refund_succeeded_after_wallet_fallback', [
+                'refund_id' => $refund->id,
+                'order_id' => $refund->order_id,
+                'gateway_refund_id' => $id ?: $refund->gateway_refund_id,
+                'event_id' => $eventId,
+            ]);
+            $event->update(['status' => 'ignored', 'error' => 'Refund sudah diselesaikan ke Saldo BimbelKu; notifikasi sukses terlambat dicatat untuk rekonsiliasi.', 'processed_at' => now()]);
+
+            return;
+        }
         if ($refund->status === 'paid' || ($refund->gateway_status === 'SUCCEEDED' && $incomingStatus !== 'SUCCEEDED')) {
             $event->update(['status' => 'ignored', 'error' => 'Refund berhasil tidak boleh ditimpa notifikasi lama.', 'processed_at' => now()]);
 
@@ -78,7 +90,7 @@ class XenditWebhookService
             ])->save();
             if ($eventType === 'refund.succeeded' || $status === 'SUCCEEDED') {
                 $this->refunds->settle($refund->fresh(), 'xendit_original');
-            } elseif (in_array($status, ['FAILED', 'REJECTED'], true)) {
+            } elseif (in_array($status, ['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'], true)) {
                 $this->refunds->markGatewayFailure($refund->fresh());
             }
             $event->update(['status' => 'processed', 'error' => null, 'processed_at' => now()]);
