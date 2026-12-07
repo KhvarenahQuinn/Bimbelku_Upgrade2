@@ -52,6 +52,9 @@ interface RefundItem {
   wallet_settled_amount?: number;
   external_settled_amount?: number;
   supports_auto_refund?: boolean;
+  supports_partial_auto_refund?: boolean;
+  is_partial_refund?: boolean;
+  eligible_for_original_refund?: boolean;
   refund_policy_note?: string | null;
   gateway_status?: string | null;
   gateway_refund_id?: string | null;
@@ -64,6 +67,8 @@ interface RefundItem {
   stage_label?: string | null;
   status_message?: string | null;
   can_switch_to_balance?: boolean;
+  is_in_flight?: boolean;
+  is_terminal_failure?: boolean;
   timeline?: RefundTimelineStep[];
   created_at?: string;
   updated_at?: string;
@@ -110,6 +115,7 @@ interface OrderItem {
   gateway_channel_code?: string | null;
   payment_channel_label?: string | null;
   supports_auto_refund?: boolean;
+  supports_partial_auto_refund?: boolean;
   refund_policy_note?: string | null;
   payment_reference?: string | null;
   receipt_eligible?: boolean;
@@ -182,11 +188,12 @@ const formatTutorDisplay = (name?: string | null) => (isPlaceholderTutor(name) ?
 const rupiah = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const refundStage = (refund: RefundItem) => {
   if (refund.stage_label) return refund.stage_label;
-  if (refund.status === "paid") return "Berhasil";
-  if (refund.status === "failed" || refund.gateway_status === "FAILED" || refund.gateway_status === "REJECTED") return "Gagal";
+  const gw = (refund.gateway_status || "").toUpperCase();
+  if (refund.status === "paid" || gw === "SUCCEEDED" || gw === "COMPLETED") return "Berhasil";
+  if (refund.status === "failed" || refund.is_terminal_failure || ["FAILED", "REJECTED", "CANCELLED", "EXPIRED"].includes(gw)) return "Gagal";
   if (!refund.destination_selected_at) return "Memenuhi syarat";
-  if (refund.gateway_status === "SUBMITTING") return "Sedang disiapkan";
-  if (refund.gateway_submitted_at && ["REQUESTED", "PENDING", "PROCESSING", "ACCEPTED"].includes(refund.gateway_status || "")) return "Sedang diproses";
+  if (gw === "SUBMITTING") return "Sedang disiapkan";
+  if (refund.gateway_submitted_at && ["REQUESTED", "PENDING", "PROCESSING", "ACCEPTED", "REQUIRES_ACTION"].includes(gw)) return "Sedang diproses";
   if (refund.gateway_submitted_at) return "Dikirim";
   return "Dipilih murid";
 };
@@ -438,7 +445,7 @@ export default function TransactionHistory() {
 
   const confirmRefundChoice = async () => {
     if (!refundChoice || refundSubmitting !== null) return;
-    const switchAfterFailure = refundChoice.refund.status === "failed" && refundChoice.method === "bimbelku_balance";
+    const switchAfterFailure = (refundChoice.refund.status === "failed" || refundChoice.refund.is_terminal_failure) && refundChoice.method === "bimbelku_balance";
     if (refundChoice.refund.status !== "pending" && !switchAfterFailure) return;
     setRefundSubmitting(refundChoice.refund.id);
     try {
@@ -625,8 +632,12 @@ export default function TransactionHistory() {
               const canBankRefund = tenderExternalAmount > 0.009;
               const isXenditOrder = ["xendit", "wallet_plus_xendit"].includes(order.payment_provider || "");
               const refundSupportsAuto = (refund?.supports_auto_refund ?? order.supports_auto_refund) !== false;
+              const eligibleOriginalRefund = refund?.eligible_for_original_refund
+                ?? (refundSupportsAuto && (!refund?.is_partial_refund || (refund?.supports_partial_auto_refund ?? order.supports_partial_auto_refund) !== false));
               const refundPolicyNote = refund?.refund_policy_note ?? order.refund_policy_note;
-              const canReturnToXenditOrigin = canBankRefund && (order.payment_provider !== "xendit" || refundSupportsAuto);
+              const canReturnToXenditOrigin = canBankRefund && (!isXenditOrder || eligibleOriginalRefund);
+              const isTerminalRefundFailure = Boolean(refund && (refund.is_terminal_failure || refund.status === "failed") && !refund.is_in_flight);
+              const canShowFallbackSwitch = Boolean(refund?.can_switch_to_balance && isTerminalRefundFailure);
               return <article key={order.id} className="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-5">
                 <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
                   <div className="flex min-w-0 gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Receipt /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{order.order_id}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">{orderKindLabel(order.order_kind, order.renewal_of_id)}</span></div><h2 className="mt-1 truncate text-lg font-black text-slate-900">{order.subject}</h2><p className="mt-1 text-sm text-slate-500">{isPlaceholderTutor(order.tutor_name) ? order.type : `${order.tutor_name} · ${order.type}`}</p></div></div>
@@ -652,7 +663,7 @@ export default function TransactionHistory() {
                         <p className="font-black">Refund · {rupiah(order.refund.amount)}</p>
                         <p className="mt-1 text-xs leading-5 text-violet-700">{order.refund.reason}</p>
                       </div>
-                      <span className="w-fit rounded-full bg-white px-3 py-1 text-[10px] font-black uppercase tracking-wide text-violet-700 shadow-sm">
+                      <span className={`w-fit rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wide shadow-sm ${isTerminalRefundFailure ? "bg-rose-100 text-rose-800" : "bg-white text-violet-700"}`}>
                         {refundStage(order.refund)}
                       </span>
                     </div>
@@ -661,7 +672,7 @@ export default function TransactionHistory() {
                       <p className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs font-semibold leading-5 text-violet-900">{order.refund.status_message}</p>
                     )}
 
-                    {isXenditOrder && !refundSupportsAuto && refundPolicyNote && (
+                    {isXenditOrder && !eligibleOriginalRefund && refundPolicyNote && (
                       <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900" data-testid={`refund-policy-note-${order.id}`}>
                         {refundPolicyNote}
                       </p>
@@ -694,7 +705,7 @@ export default function TransactionHistory() {
                       </>
                     )}
 
-                    {order.refund.can_switch_to_balance && (
+                    {canShowFallbackSwitch && (
                       <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
                         <p className="text-xs font-bold leading-5 text-rose-700">{order.refund.gateway_failure_message || "Pengembalian dana otomatis gagal. Pindahkan ke Saldo BimbelKu agar dana tetap kembali."}</p>
                         <Button
@@ -723,7 +734,7 @@ export default function TransactionHistory() {
                               : `${rupiah(walletRefundAmount)} dikembalikan ke Saldo BimbelKu.`}
                           </p>
                         ) : canBankRefund ? (
-                          <p className="mt-1">{rupiah(walletRefundAmount)} berasal dari Saldo BimbelKu dan <strong>selalu kembali ke saldo</strong>. Hanya {rupiah(externalRefundAmount)} yang berasal dari transfer dan dapat dikembalikan ke rekening/e-wallet.</p>
+                          <p className="mt-1">{rupiah(walletRefundAmount)} berasal dari Saldo BimbelKu dan <strong>selalu kembali ke saldo</strong>. Hanya {rupiah(externalRefundAmount)} yang berasal dari pembayaran eksternal dan mengikuti jalur pengembalian kanal pembayaran.</p>
                         ) : (
                           <p className="mt-1">Seluruh {rupiah(walletRefundAmount)} berasal dari Saldo BimbelKu, jadi refund wajib kembali ke Saldo BimbelKu dan tidak dapat dicairkan ke rekening/e-wallet.</p>
                         )}
@@ -752,20 +763,22 @@ export default function TransactionHistory() {
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => order.payment_provider === "xendit" ? setRefundChoice({ refund: order.refund!, method: "xendit_original" }) : openBankRefund(order.refund!)}
+                            onClick={() => isXenditOrder ? setRefundChoice({ refund: order.refund!, method: "xendit_original" }) : openBankRefund(order.refund!)}
                             disabled={!canReturnToXenditOrigin}
                             className="min-h-12 justify-start rounded-xl border-violet-200 bg-white px-3 text-left text-violet-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                           >
                             <Building2 size={16} className="mr-2 shrink-0" />
                             <span>
-                              <span className="block font-black">{order.payment_provider === "xendit" ? "Metode pembayaran asal" : "Rekening / e-wallet"}</span>
+                              <span className="block font-black">{isXenditOrder ? "Metode pembayaran asal" : "Rekening / e-wallet"}</span>
                               <span className="block text-[10px] font-medium">
                                 {!canBankRefund
                                   ? "Tidak tersedia untuk pembayaran 100% saldo"
-                                  : order.payment_provider === "xendit"
-                                    ? (refundSupportsAuto
+                                  : isXenditOrder
+                                    ? (eligibleOriginalRefund
                                         ? `${rupiah(tenderExternalAmount)} kembali lewat penyedia pembayaran`
-                                        : "Kanal ini tidak mendukung auto-refund penyedia")
+                                        : (order.refund.is_partial_refund && refundSupportsAuto
+                                            ? "Kanal ini hanya mendukung auto-refund penuh"
+                                            : "Kanal ini tidak mendukung auto-refund penyedia"))
                                     : `Admin transfer ${rupiah(tenderExternalAmount)} ke data yang kamu isi`}
                               </span>
                             </span>
@@ -774,7 +787,7 @@ export default function TransactionHistory() {
                       </div>
                     )}
 
-                    {order.refund.destination_selected_at && order.refund.status !== "failed" && isRefundExpanded && (
+                    {order.refund.destination_selected_at && !isTerminalRefundFailure && isRefundExpanded && (
                       <div className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3">
                         <div className="flex items-start gap-2">
                           <ShieldCheck size={17} className="mt-0.5 shrink-0 text-violet-600" />
@@ -1046,7 +1059,7 @@ export default function TransactionHistory() {
                     <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
                   </div>
                   <div className="flex justify-between gap-4 text-slate-600">
-                    <span>{isReceiptEligible(selectedOrder) ? (selectedOrder.payment_provider === "xendit" ? "Pembayaran Xendit" : externalAmountFor(selectedOrder) > 0 ? "Transfer / kanal pembayaran" : "Tidak ada") : "Sisa tagihan eksternal"}</span>
+                    <span>{isReceiptEligible(selectedOrder) ? (["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "") ? "Pembayaran Xendit" : externalAmountFor(selectedOrder) > 0 ? "Transfer / kanal pembayaran" : "Tidak ada") : "Sisa tagihan eksternal"}</span>
                     <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
                   </div>
                   <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">

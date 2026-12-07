@@ -60,6 +60,27 @@ interface EmbeddedSession {
   amount: number;
 }
 
+interface RefundPolicyAutoChannel {
+  code: string;
+  label: string;
+  category: string;
+  supports_partial_refund: boolean;
+}
+
+interface RefundPolicyWalletChannel {
+  code: string;
+  label: string;
+  category: string;
+}
+
+interface RefundChannelPolicy {
+  mode: "all_active_channels" | "configured_channels" | "settled_channel";
+  settled_channel_code?: string | null;
+  auto_refund_channels: RefundPolicyAutoChannel[];
+  wallet_refund_channels: RefundPolicyWalletChannel[];
+  refund_policy_note?: string | null;
+}
+
 interface PaymentSettings {
   provider?: "xendit";
   xendit_configured?: boolean;
@@ -69,6 +90,7 @@ interface PaymentSettings {
   account_name: string;
   qris_available?: boolean;
   qris_endpoint?: string | null;
+  refund_channel_policy?: RefundChannelPolicy | null;
 }
 
 interface WalletQuote {
@@ -109,6 +131,12 @@ interface OrderData {
   topUpDueAt?: string | null;
   gatewayStatus?: string | null;
   gatewayExpiresAt?: string | null;
+  gatewayChannelCode?: string | null;
+  paymentChannelLabel?: string | null;
+  supportsAutoRefund?: boolean;
+  supportsPartialAutoRefund?: boolean;
+  refundPolicyNote?: string | null;
+  refundChannelPolicy?: RefundChannelPolicy | null;
 }
 
 type State = "loading" | "pending" | "submitted" | "paid" | "expired" | "cancelled" | "refund_pending" | "refunded";
@@ -277,6 +305,12 @@ export default function PaymentPage() {
         paymentDueAt: response.data.top_up_due_at ?? current.paymentDueAt,
         gatewayStatus: response.data.gateway_status ?? current.gatewayStatus ?? null,
         gatewayExpiresAt: response.data.gateway_expires_at ?? current.gatewayExpiresAt ?? null,
+        gatewayChannelCode: response.data.gateway_channel_code ?? current.gatewayChannelCode ?? null,
+        paymentChannelLabel: response.data.payment_channel_label ?? current.paymentChannelLabel ?? null,
+        supportsAutoRefund: typeof response.data.supports_auto_refund === "boolean" ? response.data.supports_auto_refund : current.supportsAutoRefund,
+        supportsPartialAutoRefund: typeof response.data.supports_partial_auto_refund === "boolean" ? response.data.supports_partial_auto_refund : current.supportsPartialAutoRefund,
+        refundPolicyNote: response.data.refund_policy_note ?? current.refundPolicyNote ?? null,
+        refundChannelPolicy: response.data.refund_channel_policy ?? current.refundChannelPolicy ?? null,
       } : current);
       if (status === "paid") {
         setState("paid");
@@ -293,7 +327,7 @@ export default function PaymentPage() {
       } else if (status === "refund_pending") {
         setState("refund_pending");
         sessionStorage.removeItem("bimbelku_payment_order");
-      } else if (status === "refunded") {
+      } else if (status === "refunded" || status === "partially_refunded") {
         setState("refunded");
         sessionStorage.removeItem("bimbelku_payment_order");
       } else if (status === "expired") {
@@ -387,6 +421,12 @@ export default function PaymentPage() {
             topUpDueAt: response.data.top_up_due_at ?? null,
             gatewayStatus: response.data.gateway_status ?? null,
             gatewayExpiresAt: response.data.gateway_expires_at ?? null,
+            gatewayChannelCode: response.data.gateway_channel_code ?? null,
+            paymentChannelLabel: response.data.payment_channel_label ?? null,
+            supportsAutoRefund: typeof response.data.supports_auto_refund === "boolean" ? response.data.supports_auto_refund : undefined,
+            supportsPartialAutoRefund: typeof response.data.supports_partial_auto_refund === "boolean" ? response.data.supports_partial_auto_refund : undefined,
+            refundPolicyNote: response.data.refund_policy_note ?? null,
+            refundChannelPolicy: response.data.refund_channel_policy ?? null,
           };
         } else {
           const stored = sessionStorage.getItem("bimbelku_payment_order");
@@ -944,7 +984,13 @@ export default function PaymentPage() {
   }
 
   if (state === "refund_pending" || state === "refunded") {
-    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : "Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memilih tujuan: Saldo BimbelKu atau metode pembayaran asal. Auto-refund ke metode asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater (Akulaku, Atome, Indodana, Kredivo), dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, NexCash, dan OVO, dana dikembalikan 100% ke Saldo BimbelKu (instan)."} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
+    const activePolicy = order?.refundChannelPolicy ?? settings?.refund_channel_policy ?? null;
+    const autoList = activePolicy?.auto_refund_channels?.map((c) => c.supports_partial_refund ? c.label : `${c.label} (penuh saja)`).join(", ");
+    const walletList = activePolicy?.wallet_refund_channels?.map((c) => c.label).join(", ");
+    const pendingFallbackText = activePolicy?.mode === "settled_channel" && activePolicy.refund_policy_note
+      ? `Pembayaranmu (${order?.paymentChannelLabel || activePolicy.settled_channel_code || "Xendit"}) masuk antrean refund. ${activePolicy.refund_policy_note}`
+      : `Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memantau atau memilih tujuan pengembalian dana.${autoList ? ` Auto-refund ke metode asal tersedia untuk: ${autoList}.` : ""}${walletList ? ` Pengembalian ke Saldo BimbelKu (instan) berlaku untuk: ${walletList}.` : ""}`;
+    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : pendingFallbackText} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
   }
 
   if (state === "expired" || state === "cancelled" || !order || !settings) {
@@ -1075,21 +1121,58 @@ export default function PaymentPage() {
                 <div className="flex items-center gap-3 text-[10px] font-black uppercase tracking-widest text-slate-400"><span className="h-px flex-1 bg-slate-200" />atau<span className="h-px flex-1 bg-slate-200" /></div>
                 <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="xendit-payment-card">
                   {!useWallet && <button type="button" disabled={submitting || paymentExpired || !settings.xendit_configured} onClick={() => void openXenditCheckout()} className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition hover:border-[#d45e27] hover:bg-[#fff8f3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d45e27] disabled:cursor-not-allowed disabled:opacity-50"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#fff0e6] text-[#bb5526]"><CreditCard size={20} /></div><div className="min-w-0"><p className="font-bold text-slate-900">{submitting ? "Menyiapkan metode…" : "Lanjut ke Xendit"}</p><p className="text-xs leading-5 text-slate-500">Pilih QRIS, VA, atau e-wallet di halaman pembayaran aman</p></div>{submitting ? <Loader2 size={18} className="ml-auto shrink-0 animate-spin text-[#d45e27]" /> : <ArrowRight size={18} className="ml-auto shrink-0 text-[#d45e27]" />}</button>}
-                  {(!useWallet || externalDue > 0.01) && (
-                    <div className={`${!useWallet ? "mt-3 " : ""}rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs leading-5 text-slate-700`} data-testid="xendit-refund-eligibility-notice">
-                      <p className="font-black text-[#102b3f]">Ketentuan pengembalian dana (refund) kanal Xendit</p>
-                      <ul className="mt-1.5 space-y-1">
-                        <li>
-                          <strong className="text-emerald-800">Auto-refund ke metode asal:</strong>{" "}
-                          QRIS, GoPay, DANA, ShopeePay, Jenius Pay, LinkAja, BRI Direct Debit, PayLater (Akulaku, Atome, Indodana, Kredivo), dan Kartu.
-                        </li>
-                        <li>
-                          <strong className="text-amber-900">Pengembalian dana via Saldo BimbelKu (instan):</strong>{" "}
-                          Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, NexCash, dan OVO (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% ke Saldo BimbelKu).
-                        </li>
-                      </ul>
-                    </div>
-                  )}
+                  {(!useWallet || externalDue > 0.01) && (() => {
+                    const activePolicy = order.refundChannelPolicy ?? settings.refund_channel_policy ?? null;
+                    const autoChannels = activePolicy?.auto_refund_channels ?? [];
+                    const walletChannels = activePolicy?.wallet_refund_channels ?? [];
+                    const fullAndPartialLabels = autoChannels.filter((c) => c.supports_partial_refund).map((c) => c.label);
+                    const fullOnlyLabels = autoChannels.filter((c) => !c.supports_partial_refund).map((c) => c.label);
+                    const vaCount = walletChannels.filter((c) => c.category === "virtual_account").length;
+                    const nonVaWalletLabels = walletChannels.filter((c) => c.category !== "virtual_account").map((c) => c.label);
+                    const walletSummaryParts = [
+                      ...(vaCount > 0 ? [`Virtual Account (${vaCount} bank)`] : []),
+                      ...nonVaWalletLabels,
+                    ];
+
+                    return (
+                      <div className={`${!useWallet ? "mt-3 " : ""}rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs leading-5 text-slate-700`} data-testid="xendit-refund-eligibility-notice">
+                        <p className="font-black text-[#102b3f]">
+                          {activePolicy?.mode === "settled_channel"
+                            ? `Ketentuan pengembalian dana (${order.paymentChannelLabel || activePolicy.settled_channel_code})`
+                            : "Ketentuan pengembalian dana (refund) kanal Xendit"}
+                        </p>
+                        {activePolicy?.mode === "settled_channel" && activePolicy.refund_policy_note ? (
+                          <p className="mt-1.5 text-slate-700">{activePolicy.refund_policy_note}</p>
+                        ) : (
+                          <ul className="mt-1.5 space-y-1">
+                            {autoChannels.length > 0 && (
+                              <li>
+                                <strong className="text-emerald-800">Auto-refund ke metode asal:</strong>{" "}
+                                {[
+                                  ...fullAndPartialLabels,
+                                  ...(fullOnlyLabels.length > 0 ? [`${fullOnlyLabels.join(", ")} (refund penuh saja; sebagian ke Saldo BimbelKu)`] : []),
+                                ].join(", ")}.
+                              </li>
+                            )}
+                            {walletSummaryParts.length > 0 && (
+                              <li>
+                                <strong className="text-amber-900">Pengembalian dana via Saldo BimbelKu (instan):</strong>{" "}
+                                {walletSummaryParts.join(", ")} (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% ke Saldo BimbelKu).
+                              </li>
+                            )}
+                            {!activePolicy && (
+                              <li>{activePolicy?.refund_policy_note || "Pengembalian dana mengikuti ketentuan kanal Xendit yang dipilih; bagian Saldo BimbelKu pada pembayaran campuran selalu kembali ke Saldo BimbelKu."}</li>
+                            )}
+                            {useWallet && walletAmount > 0.009 && (
+                              <li className="text-indigo-900">
+                                <strong>Pembayaran campuran:</strong> porsi Saldo BimbelKu ({rupiah(walletAmount)}) selalu kembali ke Saldo BimbelKu.
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-start gap-3 rounded-xl bg-[#f4f7fa] p-4 text-sm leading-6 text-slate-600"><CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />Status diperbarui otomatis setelah pembayaran berhasil. Kamu tidak perlu mengunggah bukti transfer.</div>
               </div>

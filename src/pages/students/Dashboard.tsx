@@ -54,6 +54,8 @@ type PackageData = {
     stage_label?: string | null;
     status_message?: string | null;
     can_switch_to_balance?: boolean;
+    is_in_flight?: boolean;
+    is_terminal_failure?: boolean;
   } | null;
 };
 type DashboardData = {
@@ -452,11 +454,11 @@ function AdaptiveCard({ packageData, nextSession, dismissedRefundIds = new Set<n
       if (refund.id && dismissedRefundIds.has(refund.id)) return null;
       return <ActionCard icon={RefreshCw} eyebrow="Refund selesai" title="Dana Sudah Dikembalikan" description={refund.destination_method === "bimbelku_balance" ? "Refund sudah masuk ke Saldo BimbelKu dan dapat dipakai untuk belajar." : "Pengembalian dana sudah selesai. Detail tujuan dan mutasi dapat dilihat di riwayat transaksi."} to="/student/history" action="Lihat Detail" onDismiss={refund.id && onDismissRefund ? () => onDismissRefund(refund.id) : undefined} />;
     }
-    if (refund?.can_switch_to_balance) {
+    if (refund?.can_switch_to_balance && (refund?.is_terminal_failure || refund?.status === "failed") && !refund?.is_in_flight) {
       return <ActionCard icon={RefreshCw} eyebrow="Perlu keputusan" title="Refund ke Metode Asal Gagal" description="Pilih Saldo BimbelKu agar dana tetap dapat dipakai untuk Paket Belajar atau Kelas Bersama." to="/student/packages" action="Pilih Saldo" />;
     }
     if (refund && !refund.destination_selected_at) {
-      return <ActionCard icon={RefreshCw} eyebrow="Dana aman" title="Pilih Tujuan Refund" description="Pilih Saldo BimbelKu atau metode pembayaran asal. Pembayaran melalui penyedia pembayaran (QRIS, e-wallet, VA) dikembalikan otomatis ke metode asal." to="/student/packages" action="Pilih Tujuan" />;
+      return <ActionCard icon={RefreshCw} eyebrow="Dana aman" title="Pilih Tujuan Refund" description="Pilih Saldo BimbelKu atau metode pembayaran asal (tersedia untuk kanal yang mendukung auto-refund; kanal lain kembali instan ke Saldo BimbelKu)." to="/student/packages" action="Pilih Tujuan" />;
     }
     if (refund?.destination_method === "xendit_original") {
       return <ActionCard icon={RefreshCw} eyebrow="Diproses otomatis" title="Refund ke Metode Pembayaran Asal" description="Dana dikembalikan otomatis ke metode pembayaran asal. Tidak perlu menunggu bukti transfer admin." to="/student/history" action="Lihat Status" />;
