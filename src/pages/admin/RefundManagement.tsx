@@ -307,16 +307,16 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
 
         <section className="overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-4 border-b border-slate-100 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex rounded-xl bg-slate-100 p-1">
-              <button type="button" onClick={() => setTab("pending")} className={`flex min-h-10 items-center gap-2 rounded-lg px-4 text-sm font-black ${tab === "pending" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Perlu diproses ({data?.pending.length || 0}){pendingActionCount > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-black text-rose-700" aria-label={`${pendingActionCount} refund perlu tindakan`}><span className="h-2 w-2 rounded-full bg-rose-600" />{pendingActionCount}</span>}</button>
-              <button type="button" onClick={() => setTab("history")} className={`min-h-10 rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Riwayat</button>
+            <div className="flex w-fit shrink-0 rounded-xl bg-slate-100 p-1">
+              <button type="button" onClick={() => setTab("pending")} className={`flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "pending" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Perlu diproses ({data?.pending.length || 0}){pendingActionCount > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-black text-rose-700" aria-label={`${pendingActionCount} refund perlu tindakan`}><span className="h-2 w-2 rounded-full bg-rose-600" />{pendingActionCount}</span>}</button>
+              <button type="button" onClick={() => setTab("history")} className={`min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Riwayat</button>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <label className="relative sm:w-64"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari RFD, Invoice, atau murid" className="h-11 rounded-xl pl-9" /></label>
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:flex-nowrap">
+              <label className="relative min-w-0 sm:w-64 sm:shrink-0"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari RFD, Invoice, atau murid" className="h-11 rounded-xl pl-9 text-sm" /></label>
               <ResponsiveSelect
                 value={destinationFilter}
                 ariaLabel="Filter tujuan refund"
-                className="h-11 min-w-44 rounded-xl border-slate-200 bg-white text-sm text-slate-600"
+                className="h-11 w-full rounded-xl border-slate-200 bg-white text-sm text-slate-600 sm:w-52 sm:shrink-0"
                 options={[
                   { value: "all", label: "Semua tujuan" },
                   { value: "xendit_original", label: "Metode pembayaran asal" },
@@ -326,7 +326,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                 ]}
                 onValueChange={setDestinationFilter}
               />
-              <Button variant="outline" onClick={() => void load()} disabled={loading} className="h-11 rounded-xl"><RefreshCw size={16} className={loading ? "mr-2 animate-spin" : "mr-2"} />Muat ulang</Button>
+              <Button variant="outline" onClick={() => void load()} disabled={loading} className="h-11 shrink-0 whitespace-nowrap rounded-xl"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Muat ulang</Button>
             </div>
           </div>
 
