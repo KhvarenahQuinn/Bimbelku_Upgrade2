@@ -51,7 +51,7 @@ class AdminPermissionCatalog
                 'key' => 'finance',
                 'label' => 'Keuangan',
                 'permissions' => [
-                    self::definition(self::FINANCE_PAYMENTS, 'Kelola pembayaran murid', 'Memeriksa bukti pembayaran dan rekening penerimaan.'),
+                    self::definition(self::FINANCE_PAYMENTS, 'Kelola pembayaran murid', 'Memeriksa pembayaran murid, kanal Xendit aktif, dan rekening penerimaan.'),
                     self::definition(self::FINANCE_PAYOUTS, 'Kelola pencairan tutor', 'Memeriksa saldo, persetujuan, komisi, dan transfer pencairan.'),
                     self::definition(self::FINANCE_REFUNDS, 'Kelola refund dan saldo', 'Memproses refund ke rekening atau Saldo BimbelKu.'),
                     self::definition(self::FINANCE_REPORTS, 'Lihat laporan keuangan', 'Melihat buku besar keuangan lintas pembayaran, refund, dan pencairan.'),

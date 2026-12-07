@@ -52,13 +52,17 @@
   $accountLabel = $filterLabels['account_code'] ?? 'Semua akun buku besar';
   $filteredCount = (int) ($filteredSummary['count'] ?? $rows->count());
   $filteredTotal = (float) ($filteredSummary['total_amount'] ?? $rows->sum('total_debit'));
+  $filteredDebit = (float) ($filteredSummary['total_debit'] ?? $filteredTotal);
+  $filteredCredit = (float) ($filteredSummary['total_credit'] ?? $filteredDebit);
+  $filteredBalanced = (bool) ($filteredSummary['is_balanced'] ?? (abs($filteredDebit - $filteredCredit) < 0.01));
+  $globalBalanced = (bool) ($ledgerBalance['is_balanced'] ?? true);
 @endphp
 
 <table class="header-table">
   <tr>
     <td class="header-left">
       <h1>Laporan keuangan BimbelKu</h1>
-      <p class="header-subtitle">Catatan permanen transaksi keuangan · Maksimal 2.000 jurnal per ekspor</p>
+      <p class="header-subtitle">Catatan permanen transaksi keuangan · Maksimal 2.000 jurnal per ekspor · {{ $globalBalanced ? 'Buku besar seimbang (Debit = Kredit)' : 'Buku besar perlu pemeriksaan' }}</p>
     </td>
     <td class="header-right">
       <div class="meta-box">
@@ -86,11 +90,13 @@
 
 <table class="filter-bar">
   <tr>
-    <td class="filter-title">Ringkasan hasil filter</td>
+    <td class="filter-title">Ringkasan hasil filter <span style="font-weight: normal; text-transform: none;">(akumulasi sisi jurnal double-entry, bukan omzet bersih)</span></td>
     <td class="filter-metrics">
       Jumlah jurnal: <strong>{{ number_format($filteredCount, 0, ',', '.') }} jurnal</strong>
       &nbsp;&nbsp;|&nbsp;&nbsp;
       Total nominal terfilter: <strong>Rp {{ number_format($filteredTotal, 0, ',', '.') }}</strong>
+      &nbsp;&nbsp;|&nbsp;&nbsp;
+      Total Debit / Kredit: <strong>Rp {{ number_format($filteredDebit, 0, ',', '.') }} / Rp {{ number_format($filteredCredit, 0, ',', '.') }} ({{ $filteredBalanced ? 'Seimbang' : 'Tidak seimbang' }})</strong>
     </td>
   </tr>
 </table>

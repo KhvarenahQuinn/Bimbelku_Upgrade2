@@ -1063,51 +1063,82 @@ class AdminController extends Controller
         Carbon::setLocale('id');
         $currentGlobalFee = 20.0;
         $tz = config('app.timezone', 'Asia/Jakarta');
-        $history = Payout::with('user')->latest()->limit(200)->get()->map(function ($p) use ($tz) {
-            $effectiveAt = ($p->processed_at ?? $p->created_at)?->copy()->timezone($tz);
-
-            return [
-                'id' => $p->id,
-                'name' => $p->user?->name ?? 'Tutor',
-                'period' => $p->period,
-                'grossAmount' => (float) ($p->gross_amount ?? 0),
-                'commissionAmount' => (float) ($p->commission_amount ?? 0),
-                'netAmount' => (float) $p->amount,
-                'createdAt' => $effectiveAt?->toIso8601String(),
-                'transferDate' => $effectiveAt?->format('d M Y H:i'),
-                'proof_url' => $p->proof_url ? "payouts/{$p->id}/proof" : null,
-                'bookingIds' => $p->booking_ids ?? ($p->booking_id ? [$p->booking_id] : []),
-                'status' => match ($p->status) {
-                    'completed' => 'Berhasil',
-                    'processing' => 'Sedang diproses',
-                    'on_hold' => 'Menunggu dokumen Xendit',
-                    'reversed' => 'Dikembalikan bank',
-                    default => 'Gagal',
-                },
-            ];
-        });
-
-        $pending = Payout::query()
-            ->with('user:id,name')
-            ->whereIn('status', ['processing', 'on_hold'])
+        $history = Payout::with([
+            'user:id,name',
+            'user.teacherProfile:id,user_id,bank_name,account_number,payout_channel_code',
+            'payoutRequest:id,payout_id,bank_name,account_number,payout_channel_code',
+        ])
+            ->whereNotIn('status', Payout::ACTIVE_STATUSES)
             ->latest()
             ->limit(200)
             ->get()
-            ->map(fn (Payout $payout) => [
-                'queueKey' => 'payout:'.$payout->id,
-                'id' => $payout->id,
-                'teacherId' => $payout->user_id,
-                'name' => $payout->user?->name ?? 'Tutor',
-                'period' => $payout->period,
-                'netAmount' => (float) $payout->amount,
-                'requestedAmount' => (float) ($payout->requested_amount ?? $payout->amount),
-                'taxAmount' => (float) ($payout->tax_amount ?? 0),
-                'status' => $payout->status === 'on_hold' ? 'Menunggu dokumen Xendit' : 'Sedang diproses',
-                'statusKey' => $payout->status,
-                'gatewayStatus' => $payout->gateway_status,
-                'gatewayLastCheckedAt' => $payout->gateway_last_checked_at?->copy()->timezone($tz)->toIso8601String(),
-                'createdAt' => $payout->created_at?->copy()->timezone($tz)->toIso8601String(),
-            ]);
+            ->map(function (Payout $p) use ($tz) {
+                $effectiveAt = ($p->processed_at ?? $p->created_at)?->copy()->timezone($tz);
+                $destination = $this->formatPayoutDestination($p);
+
+                return [
+                    'id' => $p->id,
+                    'payoutCode' => 'WD-'.str_pad((string) $p->id, 8, '0', STR_PAD_LEFT),
+                    'name' => $p->user?->name ?? 'Tutor',
+                    'period' => $p->period,
+                    'grossAmount' => (float) ($p->gross_amount ?? 0),
+                    'commissionAmount' => (float) ($p->commission_amount ?? 0),
+                    'netAmount' => (float) $p->amount,
+                    'createdAt' => $effectiveAt?->toIso8601String(),
+                    'transferDate' => $effectiveAt?->format('d M Y H:i'),
+                    'proof_url' => $p->proof_url ? "payouts/{$p->id}/proof" : null,
+                    'bookingIds' => $p->booking_ids ?? ($p->booking_id ? [$p->booking_id] : []),
+                    'gatewayPayoutId' => $p->gateway_payout_id,
+                    'gatewayReferenceId' => $p->gateway_reference_id,
+                    'gatewayStatus' => $p->gateway_status,
+                    'destinationChannel' => $destination['channel'],
+                    'maskedAccountNumber' => $destination['masked_account'],
+                    'destinationSummary' => $destination['summary'],
+                    'status' => match ($p->status) {
+                        'completed' => 'Berhasil',
+                        'processing' => 'Sedang diproses',
+                        'on_hold' => 'Menunggu dokumen Xendit',
+                        'reversed' => 'Dikembalikan bank',
+                        default => 'Gagal',
+                    },
+                ];
+            });
+
+        $pending = Payout::query()
+            ->with([
+                'user:id,name',
+                'user.teacherProfile:id,user_id,bank_name,account_number,payout_channel_code',
+                'payoutRequest:id,payout_id,bank_name,account_number,payout_channel_code',
+            ])
+            ->whereIn('status', Payout::ACTIVE_STATUSES)
+            ->latest()
+            ->limit(200)
+            ->get()
+            ->map(function (Payout $payout) use ($tz) {
+                $destination = $this->formatPayoutDestination($payout);
+
+                return [
+                    'queueKey' => 'payout:'.$payout->id,
+                    'id' => $payout->id,
+                    'payoutCode' => 'WD-'.str_pad((string) $payout->id, 8, '0', STR_PAD_LEFT),
+                    'teacherId' => $payout->user_id,
+                    'name' => $payout->user?->name ?? 'Tutor',
+                    'period' => $payout->period,
+                    'netAmount' => (float) $payout->amount,
+                    'requestedAmount' => (float) ($payout->requested_amount ?? $payout->amount),
+                    'taxAmount' => (float) ($payout->tax_amount ?? 0),
+                    'status' => $payout->status === 'on_hold' ? 'Menunggu dokumen Xendit' : 'Sedang diproses',
+                    'statusKey' => $payout->status,
+                    'gatewayStatus' => $payout->gateway_status,
+                    'gatewayPayoutId' => $payout->gateway_payout_id,
+                    'gatewayReferenceId' => $payout->gateway_reference_id,
+                    'destinationChannel' => $destination['channel'],
+                    'maskedAccountNumber' => $destination['masked_account'],
+                    'destinationSummary' => $destination['summary'],
+                    'gatewayLastCheckedAt' => $payout->gateway_last_checked_at?->copy()->timezone($tz)->toIso8601String(),
+                    'createdAt' => $payout->created_at?->copy()->timezone($tz)->toIso8601String(),
+                ];
+            });
 
         $sevenDaysAgo = Carbon::now()->subDays(7);
         $paidPayouts7Days = Payout::query()
@@ -1132,6 +1163,50 @@ class AdminController extends Controller
                 'admin_fee_percent' => $currentGlobalFee,
             ],
         ]);
+    }
+
+    /**
+     * @return array{channel: ?string, masked_account: ?string, summary: ?string}
+     */
+    private function formatPayoutDestination(Payout $payout): array
+    {
+        $code = $payout->payout_channel_code
+            ?: $payout->payoutRequest?->payout_channel_code
+            ?: $payout->user?->teacherProfile?->payout_channel_code;
+        $catalogEntry = is_string($code) && $code !== '' ? XenditPayoutChannelCatalog::get($code) : null;
+        $channel = $catalogEntry['name']
+            ?? $payout->bank_name
+            ?? $payout->payoutRequest?->bank_name
+            ?? $payout->user?->teacherProfile?->bank_name;
+        $channel = is_string($channel) && trim($channel) !== '' ? trim($channel) : null;
+
+        $rawAccount = $payout->account_number
+            ?: $payout->payoutRequest?->account_number
+            ?: $payout->user?->teacherProfile?->account_number;
+        $maskedAccount = $this->maskAccountNumber(is_string($rawAccount) ? $rawAccount : null);
+
+        $summary = match (true) {
+            $channel !== null && $maskedAccount !== null => "{$channel} · {$maskedAccount}",
+            $channel !== null => $channel,
+            $maskedAccount !== null => $maskedAccount,
+            default => null,
+        };
+
+        return [
+            'channel' => $channel,
+            'masked_account' => $maskedAccount,
+            'summary' => $summary,
+        ];
+    }
+
+    private function maskAccountNumber(?string $number): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $number) ?? '';
+        if ($digits === '') {
+            return null;
+        }
+
+        return '•••• '.substr($digits, -4);
     }
 
     public function processPayout(Request $request, XenditMoneyMovementService $xendit)

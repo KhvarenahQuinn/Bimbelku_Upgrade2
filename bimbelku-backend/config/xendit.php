@@ -36,7 +36,6 @@ return [
         'JENIUSPAY',
         'OVO',
         'ASTRAPAY',
-        'NEXCASH',
         'BCA_VIRTUAL_ACCOUNT',
         'MANDIRI_VIRTUAL_ACCOUNT',
         'BRI_VIRTUAL_ACCOUNT',

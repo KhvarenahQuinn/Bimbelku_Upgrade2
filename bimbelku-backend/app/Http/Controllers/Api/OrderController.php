@@ -447,6 +447,9 @@ class OrderController extends Controller
                 'supports_partial_auto_refund' => $supportsPartialAutoRefund,
                 'refund_policy_note' => $refundPolicyNote,
                 'payment_reference' => $presentation['payment_reference'],
+                'xendit_reference' => $presentation['xendit_reference'],
+                'gateway_payment_id' => $order->gateway_payment_id,
+                'gateway_payment_request_id' => $order->gateway_payment_request_id ?? $order->xendit_payment_request_id,
                 'receipt_eligible' => $presentation['receipt_eligible'],
                 'refund_receipt_eligible' => $refundReceiptEligible,
                 'refund_summary' => $refundSummary,
@@ -685,11 +688,18 @@ class OrderController extends Controller
                 ? round(max(0, $amount - $walletAppliedAmount), 2)
                 : 0.0);
 
-        $xenditLabel = XenditPaymentChannel::label($xenditChannelCode);
+        $isTerminalUnpaid = in_array((string) $order->status, ['expired', 'cancelled', 'failed'], true);
+        $xenditLabel = XenditPaymentChannel::isSpecific($xenditChannelCode)
+            ? XenditPaymentChannel::label($xenditChannelCode)
+            : ($isTerminalUnpaid
+                ? ((string) $order->status === 'expired'
+                    ? 'Xendit (Belum dipilih sebelum kedaluwarsa)'
+                    : 'Xendit (Belum dipilih)')
+                : XenditPaymentChannel::FALLBACK);
         $paymentChannelLabel = match ($order->payment_provider) {
             'bimbelku_wallet' => 'Saldo BimbelKu',
             'xendit' => $xenditLabel,
-            'wallet_plus_xendit' => ($xenditChannelCode !== null && $xenditLabel !== XenditPaymentChannel::FALLBACK)
+            'wallet_plus_xendit' => ($xenditChannelCode !== null && XenditPaymentChannel::isSpecific($xenditChannelCode))
                 ? 'Saldo BimbelKu + '.$xenditLabel
                 : 'Saldo BimbelKu + Xendit',
             'manual_transfer' => 'Transfer Manual',
@@ -702,6 +712,18 @@ class OrderController extends Controller
             $order->gateway_reference_id,
             $order->xendit_payment_request_id,
             $order->gateway_payment_request_id,
+        ])->first(fn ($value) => filled($value));
+
+        $distinctGatewayReference = filled($order->gateway_reference_id)
+            && (string) $order->gateway_reference_id !== (string) $order->order_id
+            ? (string) $order->gateway_reference_id
+            : null;
+        $xenditReference = collect([
+            $order->gateway_payment_id,
+            $order->gateway_payment_request_id,
+            $order->xendit_payment_request_id,
+            $order->gateway_session_id,
+            $distinctGatewayReference,
         ])->first(fn ($value) => filled($value));
 
         $paidAtRaw = $receiptEligible
@@ -734,6 +756,7 @@ class OrderController extends Controller
             'payment_provider' => $order->payment_provider,
             'payment_channel_label' => $paymentChannelLabel,
             'payment_reference' => $paymentReference ? (string) $paymentReference : null,
+            'xendit_reference' => $xenditReference ? (string) $xenditReference : null,
             'paid_at' => $paidAtWib?->toIso8601String(),
             'paid_at_wib_label' => $paidAtWib ? $paidAtWib->format('d M Y, H:i').' WIB' : null,
             'receipt_eligible' => $receiptEligible,

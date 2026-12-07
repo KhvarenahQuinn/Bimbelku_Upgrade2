@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\CustomerWalletTransaction;
 use App\Models\FinancialJournal;
 use App\Models\FinancialLedgerEntry;
 use App\Models\Order;
@@ -11,6 +12,7 @@ use App\Models\PaymentSubmission;
 use App\Models\Payout;
 use App\Models\Refund;
 use App\Support\SimpleXlsxExporter;
+use App\Support\XenditPaymentChannel;
 use Carbon\Carbon;
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -100,7 +102,12 @@ class AdminFinanceReportController extends Controller
             ->withQueryString();
         $this->decorateRows($rows->getCollection());
 
-        $eventTypes = FinancialJournal::query()->distinct()->orderBy('event_type')->pluck('event_type')->values();
+        $dbEventTypes = FinancialJournal::query()->distinct()->pluck('event_type')->map(fn ($v) => (string) $v)->all();
+        $eventTypes = collect(array_keys(self::EVENT_TYPE_LABELS))
+            ->merge($dbEventTypes)
+            ->filter(fn (string $code) => $code !== '')
+            ->unique()
+            ->values();
         $accountCodes = FinancialLedgerEntry::query()->distinct()->orderBy('account_code')->pluck('account_code')->values();
 
         $eventTypeLabels = self::EVENT_TYPE_LABELS;
@@ -116,6 +123,7 @@ class AdminFinanceReportController extends Controller
         return response()->json([
             'summary' => $this->summary($filters),
             'filtered_summary' => $this->filteredSummary($filters),
+            'ledger_balance' => $this->ledgerBalance(),
             'filters' => $filters,
             'event_types' => $eventTypes,
             'account_codes' => $accountCodes,
@@ -151,6 +159,7 @@ class AdminFinanceReportController extends Controller
 
         $summary = $this->summary($filters);
         $filteredSummary = $this->filteredSummary($filters);
+        $ledgerBalance = $this->ledgerBalance();
         $generatedAt = now()->timezone('Asia/Jakarta');
 
         $options = new Options;
@@ -162,6 +171,7 @@ class AdminFinanceReportController extends Controller
             'rows' => $rows,
             'summary' => $summary,
             'filteredSummary' => $filteredSummary,
+            'ledgerBalance' => $ledgerBalance,
             'filters' => $filters,
             'filterLabels' => $this->filterLabels($filters),
             'generatedAt' => $generatedAt,
@@ -195,6 +205,7 @@ class AdminFinanceReportController extends Controller
 
         $summary = $this->summary($filters);
         $filteredSummary = $this->filteredSummary($filters);
+        $ledgerBalance = $this->ledgerBalance();
         $filterLabels = $this->filterLabels($filters);
         $generatedAt = now()->timezone('Asia/Jakarta');
 
@@ -232,6 +243,11 @@ class AdminFinanceReportController extends Controller
             ['section' => 'Ringkasan hasil filter'],
             ['height' => 21, 'cells' => [$labelCell('Jumlah jurnal'), $countValueCell((int) $filteredSummary['count'])]],
             ['height' => 21, 'cells' => [$labelCell('Total nominal terfilter (Rp)'), $currencyValueCell($filteredSummary['total_amount'])]],
+            ['height' => 21, 'cells' => [$labelCell('Total debit terfilter (Rp)'), $currencyValueCell($filteredSummary['total_debit'])]],
+            ['height' => 21, 'cells' => [$labelCell('Total kredit terfilter (Rp)'), $currencyValueCell($filteredSummary['total_credit'])]],
+            ['height' => 21, 'cells' => [$labelCell('Keseimbangan jurnal terfilter'), $textValueCell($filteredSummary['is_balanced'] ? 'Seimbang (Debit = Kredit)' : 'Tidak seimbang')]],
+            ['height' => 21, 'cells' => [$labelCell('Keterangan nominal terfilter'), $textValueCell('Akumulasi seluruh baris jurnal double-entry terfilter, bukan omzet bersih')]],
+            ['height' => 21, 'cells' => [$labelCell('Audit buku besar keseluruhan'), $textValueCell($ledgerBalance['is_balanced'] ? 'Seimbang (Total Debit == Total Kredit)' : 'Perlu audit')]],
             ['section' => 'Ringkasan periode (semua akun)'],
             ['height' => 21, 'cells' => [$labelCell('Pembayaran diterima (Rp)'), $currencyValueCell($summary['payments_received'])]],
             ['height' => 21, 'cells' => [$labelCell('Pendapatan platform (Rp)'), $currencyValueCell($summary['platform_revenue'])]],
@@ -386,10 +402,42 @@ class AdminFinanceReportController extends Controller
         }
 
         $orders = $this->loadReferenceMap(Order::class, $ids['Order'] ?? [], ['user:id,name,email']);
-        $refunds = $this->loadReferenceMap(Refund::class, $ids['Refund'] ?? [], ['user:id,name,email', 'order:id,order_id,payment_provider']);
+        $refunds = $this->loadReferenceMap(Refund::class, $ids['Refund'] ?? [], ['user:id,name,email', 'order:id,order_id,payment_provider,gateway_channel_code']);
         $payouts = $this->loadReferenceMap(Payout::class, $ids['Payout'] ?? [], ['user:id,name,email']);
         $bookings = $this->loadReferenceMap(Booking::class, $ids['Booking'] ?? [], ['student:id,name,email']);
-        $submissions = $this->loadReferenceMap(PaymentSubmission::class, $ids['PaymentSubmission'] ?? [], ['order:id,order_id,user_id,payment_provider', 'order.user:id,name,email']);
+        $submissions = $this->loadReferenceMap(PaymentSubmission::class, $ids['PaymentSubmission'] ?? [], ['order:id,order_id,user_id,payment_provider,gateway_channel_code', 'order.user:id,name,email']);
+
+        // Pemulihan read-time untuk jurnal refund lama yang baris `refunds`-nya terhapus
+        // sebelum migrasi restrictOnDelete: baca pengguna & kanal dari mutasi wallet.
+        $missingRefundIds = collect($ids['Refund'] ?? [])
+            ->filter(fn (int $refundId) => ! $refunds->has($refundId))
+            ->unique()
+            ->values()
+            ->all();
+        $orphanRefundWallets = collect();
+        if ($missingRefundIds !== []) {
+            $eventKeys = array_map(fn (int $refundId) => "refund:{$refundId}:wallet_credit", $missingRefundIds);
+            $refIdStrings = array_map(static fn (int $refundId): string => (string) $refundId, $missingRefundIds);
+            $orphanRefundWallets = CustomerWalletTransaction::query()
+                ->with('user:id,name,email')
+                ->where(function (Builder $q) use ($refIdStrings, $eventKeys) {
+                    $q->where(function (Builder $byRef) use ($refIdStrings) {
+                        $byRef->where('reference_type', 'refund')
+                            ->whereIn('reference_id', $refIdStrings);
+                    })->orWhereIn('event_key', $eventKeys);
+                })
+                ->get()
+                ->mapWithKeys(function (CustomerWalletTransaction $txn): array {
+                    $rid = null;
+                    if ($txn->reference_type === 'refund' && is_numeric($txn->reference_id)) {
+                        $rid = (int) $txn->reference_id;
+                    } elseif (preg_match('/^refund:(\d+):/', (string) $txn->event_key, $matches)) {
+                        $rid = (int) $matches[1];
+                    }
+
+                    return $rid ? [$rid => $txn] : [];
+                });
+        }
 
         foreach ($rows as $row) {
             $type = class_basename((string) $row->reference_type);
@@ -402,7 +450,7 @@ class AdminFinanceReportController extends Controller
             if ($type === 'Order' && ($order = $orders->get($id))) {
                 $user = $order->user;
                 $label = 'Pesanan '.($order->order_id ?: '#'.$order->id);
-                $channel = $this->paymentChannel($order->payment_provider);
+                $channel = $this->paymentChannel($order->payment_provider, $order->gateway_channel_code);
                 $references = array_values(array_filter([
                     $this->externalReference('Payment Request', $order->xendit_payment_request_id ?? $order->gateway_payment_request_id),
                     $this->externalReference('Payment ID', $order->gateway_payment_id),
@@ -415,11 +463,22 @@ class AdminFinanceReportController extends Controller
                 $label = 'Refund '.($refund->refund_code ?: '#'.$refund->id);
                 $channel = $refund->destination_method === 'bimbelku_balance'
                     ? 'Saldo BimbelKu'
-                    : ($refund->destination_method === 'xendit_original' ? 'Xendit' : null);
+                    : ($refund->destination_method === 'xendit_original'
+                        ? ($refund->order?->gateway_channel_code
+                            ? XenditPaymentChannel::label($refund->order->gateway_channel_code)
+                            : 'Xendit')
+                        : null);
                 $references = array_values(array_filter([
                     $this->externalReference('Refund ID', $refund->gateway_refund_id),
                     $this->externalReference('Xendit Ref', $refund->gateway_reference_id),
                 ]));
+            } elseif ($type === 'Refund' && $id > 0) {
+                $orphan = $orphanRefundWallets->get($id);
+                $user = $orphan?->user;
+                $label = 'Refund #'.$id;
+                $channel = ($orphan || in_array((string) $row->event_type, ['refund_wallet_credited'], true))
+                    ? 'Saldo BimbelKu'
+                    : null;
             } elseif ($type === 'Payout' && ($payout = $payouts->get($id))) {
                 $user = $payout->user;
                 $label = 'Pencairan #'.$payout->id;
@@ -434,7 +493,7 @@ class AdminFinanceReportController extends Controller
             } elseif ($type === 'PaymentSubmission' && ($submission = $submissions->get($id))) {
                 $user = $submission->order?->user;
                 $label = 'Bukti transfer #'.$submission->id;
-                $channel = $this->paymentChannel($submission->order?->payment_provider);
+                $channel = $this->paymentChannel($submission->order?->payment_provider, $submission->order?->gateway_channel_code);
             } elseif ($row->reference_id) {
                 $label = ($type ?: 'Referensi').' #'.$row->reference_id;
             }
@@ -472,12 +531,14 @@ class AdminFinanceReportController extends Controller
         return filled($value) ? ['label' => $label, 'value' => (string) $value] : null;
     }
 
-    private function paymentChannel(?string $provider): ?string
+    private function paymentChannel(?string $provider, ?string $channelCode = null): ?string
     {
+        $specific = XenditPaymentChannel::isSpecific($channelCode) ? XenditPaymentChannel::label($channelCode) : null;
+
         return match ($provider) {
             'bimbelku_wallet' => 'Saldo BimbelKu',
-            'xendit' => 'Xendit',
-            'wallet_plus_xendit' => 'Saldo BimbelKu + Xendit',
+            'xendit' => $specific ?? 'Xendit',
+            'wallet_plus_xendit' => $specific ? 'Saldo BimbelKu + '.$specific : 'Saldo BimbelKu + Xendit',
             'manual_transfer', 'wallet_plus_manual_transfer' => 'Transfer manual',
             default => null,
         };
@@ -568,20 +629,43 @@ class AdminFinanceReportController extends Controller
     }
 
     /**
-     * @return array{count: int, total_amount: float}
+     * @return array{count: int, total_amount: float, total_debit: float, total_credit: float, is_balanced: bool}
      */
     private function filteredSummary(array $filters): array
     {
         $base = $this->filteredBaseQuery($filters);
         $count = (int) (clone $base)->count();
-        $totalAmount = round((float) FinancialLedgerEntry::query()
+        $journalIds = (clone $base)->select('financial_journals.id');
+        $totalDebit = round((float) FinancialLedgerEntry::query()
             ->where('side', 'debit')
+            ->whereIn('financial_journal_id', $journalIds)
+            ->sum('amount'), 2);
+        $totalCredit = round((float) FinancialLedgerEntry::query()
+            ->where('side', 'credit')
             ->whereIn('financial_journal_id', (clone $base)->select('financial_journals.id'))
             ->sum('amount'), 2);
 
         return [
             'count' => $count,
-            'total_amount' => $totalAmount,
+            'total_amount' => $totalDebit,
+            'total_debit' => $totalDebit,
+            'total_credit' => $totalCredit,
+            'is_balanced' => abs($totalDebit - $totalCredit) < 0.01,
+        ];
+    }
+
+    /**
+     * @return array{total_debit: float, total_credit: float, is_balanced: bool}
+     */
+    private function ledgerBalance(): array
+    {
+        $totalDebit = round((float) FinancialLedgerEntry::query()->where('side', 'debit')->sum('amount'), 2);
+        $totalCredit = round((float) FinancialLedgerEntry::query()->where('side', 'credit')->sum('amount'), 2);
+
+        return [
+            'total_debit' => $totalDebit,
+            'total_credit' => $totalCredit,
+            'is_balanced' => abs($totalDebit - $totalCredit) < 0.01,
         ];
     }
 

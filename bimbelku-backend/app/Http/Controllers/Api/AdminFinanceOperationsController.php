@@ -23,7 +23,18 @@ class AdminFinanceOperationsController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in(['all', 'pending', 'partially_paid', 'paid', 'rejected', 'refund_pending', 'refunded', 'cancelled'])],
+            'status' => ['nullable', Rule::in([
+                'all',
+                'pending',
+                'partially_paid',
+                'paid',
+                'partially_refunded',
+                'rejected',
+                'refund_pending',
+                'refunded',
+                'expired',
+                'cancelled',
+            ])],
         ]);
         $search = trim((string) ($validated['search'] ?? ''));
         $status = trim((string) ($validated['status'] ?? ''));
@@ -32,7 +43,15 @@ class AdminFinanceOperationsController extends Controller
             ->where(function (Builder $orders) {
                 $orders
                     ->whereNotNull('payment_proof')
-                    ->orWhereIn('status', ['paid', 'rejected', 'refund_pending', 'refunded']);
+                    ->orWhereIn('status', [
+                        'paid',
+                        'partially_refunded',
+                        'rejected',
+                        'refund_pending',
+                        'refunded',
+                        'expired',
+                        'cancelled',
+                    ]);
             })
             ->with([
                 'user:id,name,email',
@@ -59,6 +78,11 @@ class AdminFinanceOperationsController extends Controller
                     ->where('order_id', 'like', "%{$search}%")
                     ->orWhere('sender_name', 'like', "%{$search}%")
                     ->orWhere('bank_name', 'like', "%{$search}%")
+                    ->orWhere('gateway_channel_code', 'like', "%{$search}%")
+                    ->orWhere('gateway_session_id', 'like', "%{$search}%")
+                    ->orWhere('gateway_payment_request_id', 'like', "%{$search}%")
+                    ->orWhere('xendit_payment_request_id', 'like', "%{$search}%")
+                    ->orWhere('gateway_payment_id', 'like', "%{$search}%")
                     ->orWhereHas('user', fn (Builder $users) => $users
                         ->where('name', 'like', "%{$search}%")
                         ->orWhere('email', 'like', "%{$search}%"));
@@ -66,14 +90,15 @@ class AdminFinanceOperationsController extends Controller
         }
 
         $orders = $query->latest('updated_at')->limit(300)->get();
+        $resolvedChannels = XenditPaymentChannel::resolveForOrders($orders);
         $pending = $orders
             ->filter(fn (Order $order) => $order->status === 'submitted' && filled($order->payment_proof))
             ->sortBy(fn (Order $order) => $order->payment_submitted_at?->getTimestamp() ?? $order->updated_at?->getTimestamp() ?? 0)
-            ->map(fn (Order $order) => $this->paymentPayload($order))
+            ->map(fn (Order $order) => $this->paymentPayload($order, $resolvedChannels[$order->id] ?? null))
             ->values();
         $history = $orders
             ->reject(fn (Order $order) => $order->status === 'submitted')
-            ->map(fn (Order $order) => $this->paymentPayload($order))
+            ->map(fn (Order $order) => $this->paymentPayload($order, $resolvedChannels[$order->id] ?? null))
             ->values();
 
         return response()->json([
@@ -88,8 +113,8 @@ class AdminFinanceOperationsController extends Controller
                     ->selectRaw('COALESCE(SUM(amount - wallet_reserved_amount), 0) AS total')
                     ->value('total'), 2),
                 'accepted_30_days' => round((float) Order::query()
-                    ->whereIn('status', ['paid', 'refund_pending', 'refunded'])
-                    ->where('verified_at', '>=', now()->subDays(30))
+                    ->whereIn('status', ['paid', 'partially_refunded', 'refund_pending', 'refunded'])
+                    ->whereRaw('COALESCE(verified_at, gateway_paid_at, updated_at) >= ?', [now()->subDays(30)])
                     ->selectRaw('COALESCE(SUM(amount - wallet_applied_amount), 0) AS total')
                     ->value('total'), 2),
                 'rejected_30_days' => Order::query()
@@ -190,9 +215,11 @@ class AdminFinanceOperationsController extends Controller
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['all', 'pending', 'paid'])],
+            'destination' => ['nullable', Rule::in(['all', 'xendit_original', 'bimbelku_balance', 'bank_transfer', 'unselected'])],
         ]);
         $search = trim((string) ($validated['search'] ?? ''));
         $status = trim((string) ($validated['status'] ?? ''));
+        $destination = trim((string) ($validated['destination'] ?? ''));
 
         // Opening (or polling) the refund page is enough to finish refunds the
         // provider already succeeded on; no manual "Periksa status" required.
@@ -200,7 +227,7 @@ class AdminFinanceOperationsController extends Controller
 
         $query = Refund::query()->with([
             'user:id,name,email',
-            'order:id,order_id,user_id,amount,status,bank_name,sender_name,sender_account_number,class_details_snapshot,wallet_applied_amount',
+            'order:id,order_id,user_id,amount,status,bank_name,sender_name,sender_account_number,class_details_snapshot,wallet_applied_amount,external_received_amount,payment_provider,gateway_channel_code',
             'booking.bookingRequest:id,subject_name',
             'processor:id,name',
             'walletTransaction:id,refund_id,balance_after',
@@ -208,10 +235,22 @@ class AdminFinanceOperationsController extends Controller
         if ($status !== '' && $status !== 'all') {
             $query->where('status', $status);
         }
+        if ($destination !== '' && $destination !== 'all') {
+            if ($destination === 'unselected') {
+                $query->where(function (Builder $unselected) {
+                    $unselected->whereNull('destination_method')
+                        ->orWhereNull('destination_selected_at');
+                });
+            } else {
+                $query->where('destination_method', $destination)
+                    ->whereNotNull('destination_selected_at');
+            }
+        }
         if ($search !== '') {
             $query->where(function (Builder $refunds) use ($search) {
                 $refunds
-                    ->where('reason', 'like', "%{$search}%")
+                    ->where('refund_code', 'like', "%{$search}%")
+                    ->orWhere('reason', 'like', "%{$search}%")
                     ->orWhereHas('order', fn (Builder $orders) => $orders->where('order_id', 'like', "%{$search}%"))
                     ->orWhereHas('user', fn (Builder $users) => $users
                         ->where('name', 'like', "%{$search}%")
@@ -230,6 +269,13 @@ class AdminFinanceOperationsController extends Controller
                 ? $refund->order->class_details_snapshot
                 : [];
             $breakdown = $refund->tenderBreakdown();
+            $resolvedOrderChannel = $refund->order ? XenditPaymentChannel::resolveForOrder($refund->order) : null;
+            $orderPaymentLabel = $refund->order
+                ? (in_array((string) $refund->order->payment_provider, ['xendit', 'wallet_plus_xendit'], true)
+                    ? XenditPaymentChannel::label($resolvedOrderChannel)
+                    : ($refund->order->payment_provider === 'bimbelku_wallet' ? 'Saldo BimbelKu' : 'Transfer manual'))
+                : null;
+            $presented = RefundStatusPresenter::present($refund, $resolvedOrderChannel);
             $needsAction = in_array($refund->status, ['pending', 'failed'], true)
                 && $refund->destination_selected_at !== null
                 && (in_array($refund->destination_method, ['bank_transfer', 'bimbelku_balance'], true)
@@ -243,9 +289,11 @@ class AdminFinanceOperationsController extends Controller
             } : null;
 
             return [
-                ...RefundStatusPresenter::present($refund),
+                ...$presented,
                 'id' => $refund->id,
+                'refund_code' => $refund->refund_code ?: 'RFD-'.str_pad((string) $refund->id, 8, '0', STR_PAD_LEFT),
                 'order_id' => $refund->order?->order_id,
+                'payment_channel_label' => $orderPaymentLabel,
                 'student' => $refund->user ? [
                     'id' => $refund->user->id,
                     'name' => $refund->user->name,
@@ -476,7 +524,7 @@ class AdminFinanceOperationsController extends Controller
         ]);
     }
 
-    private function paymentPayload(Order $order): array
+    private function paymentPayload(Order $order, ?string $resolvedChannelCode = null): array
     {
         $details = is_array($order->class_details_snapshot) ? $order->class_details_snapshot : [];
         $subject = $details['subject'] ?? $details['subject_name'] ?? $order->learningPackage?->plan?->name ?? 'Pesanan belajar';
@@ -507,6 +555,35 @@ class AdminFinanceOperationsController extends Controller
             && in_array($cheapClass?->status, ['open', 'registration_closed', 'awaiting_verification'], true)
             && (int) ($cheapClass->confirmed_payment_count ?? 0) < (int) $cheapClass->maximum_participants;
 
+        $channelCode = XenditPaymentChannel::isSpecific($resolvedChannelCode)
+            ? $resolvedChannelCode
+            : (XenditPaymentChannel::isSpecific($order->gateway_channel_code) ? trim((string) $order->gateway_channel_code) : null);
+        $isSettled = in_array((string) $order->status, ['paid', 'partially_refunded', 'refund_pending', 'refunded'], true);
+        $isTerminalUnpaid = in_array((string) $order->status, ['expired', 'cancelled', 'failed'], true);
+        $walletApplied = round(max(0, (float) $order->wallet_applied_amount), 2);
+        $externalPaidAmount = $isSettled
+            ? ((float) $order->external_received_amount > 0
+                ? round((float) $order->external_received_amount, 2)
+                : round(max(0, (float) $order->amount - $walletApplied), 2))
+            : 0.0;
+        $externalRemainingAmount = round(max(0, (float) $order->amount - (float) $order->wallet_reserved_amount - $walletApplied - (float) $order->external_received_amount), 2);
+        $displayAmount = $isSettled
+            ? ($externalPaidAmount > 0 ? $externalPaidAmount : round((float) $order->amount, 2))
+            : ($isTerminalUnpaid ? round((float) $order->amount, 2) : $externalRemainingAmount);
+        $xenditLabel = XenditPaymentChannel::label($channelCode);
+        $paymentChannelLabel = match ($order->payment_provider) {
+            'xendit' => $channelCode !== null
+                ? $xenditLabel
+                : ($isTerminalUnpaid ? 'Xendit (Belum dipilih sebelum kedaluwarsa)' : XenditPaymentChannel::FALLBACK),
+            'wallet_plus_xendit' => $channelCode !== null
+                ? 'Saldo BimbelKu + '.$xenditLabel
+                : 'Saldo BimbelKu + Xendit',
+            'bimbelku_wallet' => 'Saldo BimbelKu',
+            'manual_transfer', 'wallet_plus_manual_transfer' => 'Transfer manual',
+            default => $order->bank_name ? 'Transfer manual ('.$order->bank_name.')' : 'Pembayaran BimbelKu',
+        };
+        $paidAt = $isSettled ? ($order->gateway_paid_at ?? $order->verified_at ?? $order->created_at)?->toIso8601String() : null;
+
         return [
             'id' => $order->id,
             'order_id' => $order->order_id,
@@ -526,8 +603,17 @@ class AdminFinanceOperationsController extends Controller
             ] : null,
             'wallet_reserved_amount' => (float) $order->wallet_reserved_amount,
             'wallet_applied_amount' => (float) $order->wallet_applied_amount,
-            'external_payment_amount' => round(max(0, (float) $order->amount - (float) $order->wallet_reserved_amount - (float) $order->wallet_applied_amount - (float) $order->external_received_amount), 2),
+            'external_payment_amount' => $externalRemainingAmount,
+            'external_paid_amount' => $externalPaidAmount,
+            'display_amount' => $displayAmount,
             'external_received_amount' => (float) $order->external_received_amount,
+            'payment_provider' => $order->payment_provider,
+            'gateway_channel_code' => $channelCode,
+            'payment_channel_label' => $paymentChannelLabel,
+            'gateway_session_id' => $order->gateway_session_id,
+            'gateway_payment_request_id' => $order->gateway_payment_request_id ?? $order->xendit_payment_request_id,
+            'gateway_payment_id' => $order->gateway_payment_id,
+            'paid_at' => $paidAt,
             'payment_outstanding_amount' => (float) $order->payment_outstanding_amount,
             'payment_surplus_amount' => (float) $order->payment_surplus_amount,
             'payment_reconciliation_status' => $order->payment_reconciliation_status,
