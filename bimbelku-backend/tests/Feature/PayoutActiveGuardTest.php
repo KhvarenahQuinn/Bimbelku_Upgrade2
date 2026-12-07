@@ -104,7 +104,8 @@ class PayoutActiveGuardTest extends TestCase
         ]);
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-active-guard-1'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
             'reason' => 'Transfer ditolak bank tujuan, sudah dikonfirmasi ke Xendit.',
         ])->assertOk();
 
@@ -123,7 +124,8 @@ class PayoutActiveGuardTest extends TestCase
         $payout = Payout::create($this->payoutAttributes($teacher, 'processing'));
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", ['reason' => 'pendek'])
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-active-guard-2'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", ['reason' => 'pendek'])
             ->assertStatus(422);
     }
 
@@ -134,7 +136,8 @@ class PayoutActiveGuardTest extends TestCase
         $payout = Payout::create($this->payoutAttributes($teacher, 'completed'));
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-active-guard-3'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
             'reason' => 'Sudah final, tidak boleh diubah lagi.',
         ])->assertStatus(422);
     }

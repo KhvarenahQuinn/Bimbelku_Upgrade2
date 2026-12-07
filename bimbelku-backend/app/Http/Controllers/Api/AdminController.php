@@ -34,6 +34,7 @@ use App\Support\PublicMedia;
 use App\Support\RegistrationEmailDomain;
 use App\Support\XenditPayoutChannelCatalog;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -1060,15 +1061,49 @@ class AdminController extends Controller
 
     public function getFinanceData(Request $request)
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(['all', 'processing', 'on_hold', 'completed', 'failed', 'reversed'])],
+        ]);
+        $search = trim((string) ($validated['search'] ?? ''));
+        $status = trim((string) ($validated['status'] ?? ''));
+        $wdIdMatch = $search !== '' && preg_match('/^WD-0*(\d+)$/i', $search, $wdMatches) === 1
+            ? (int) $wdMatches[1]
+            : null;
+
+        $applyPayoutSearch = function (Builder $query) use ($search, $wdIdMatch): void {
+            if ($search === '') {
+                return;
+            }
+            $query->where(function (Builder $payouts) use ($search, $wdIdMatch) {
+                $payouts
+                    ->where('gateway_payout_id', 'like', "%{$search}%")
+                    ->orWhere('gateway_reference_id', 'like', "%{$search}%")
+                    ->orWhere('period', 'like', "%{$search}%")
+                    ->orWhereHas('user', fn (Builder $users) => $users
+                        ->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%"));
+                if ($wdIdMatch !== null) {
+                    $payouts->orWhere('id', $wdIdMatch);
+                }
+            });
+        };
+
         Carbon::setLocale('id');
         $currentGlobalFee = 20.0;
         $tz = config('app.timezone', 'Asia/Jakarta');
-        $history = Payout::with([
-            'user:id,name',
+
+        $historyQuery = Payout::with([
+            'user:id,name,email',
             'user.teacherProfile:id,user_id,bank_name,account_number,payout_channel_code',
             'payoutRequest:id,payout_id,bank_name,account_number,payout_channel_code',
-        ])
-            ->whereNotIn('status', Payout::ACTIVE_STATUSES)
+        ])->whereNotIn('status', Payout::ACTIVE_STATUSES);
+        if ($status !== '' && $status !== 'all') {
+            $historyQuery->where('status', $status);
+        }
+        $applyPayoutSearch($historyQuery);
+
+        $history = $historyQuery
             ->latest()
             ->limit(200)
             ->get()
@@ -1080,6 +1115,7 @@ class AdminController extends Controller
                     'id' => $p->id,
                     'payoutCode' => 'WD-'.str_pad((string) $p->id, 8, '0', STR_PAD_LEFT),
                     'name' => $p->user?->name ?? 'Tutor',
+                    'email' => $p->user?->email,
                     'period' => $p->period,
                     'grossAmount' => (float) ($p->gross_amount ?? 0),
                     'commissionAmount' => (float) ($p->commission_amount ?? 0),
@@ -1091,9 +1127,11 @@ class AdminController extends Controller
                     'gatewayPayoutId' => $p->gateway_payout_id,
                     'gatewayReferenceId' => $p->gateway_reference_id,
                     'gatewayStatus' => $p->gateway_status,
+                    'gatewayFailureCode' => $p->gateway_failure_code,
                     'destinationChannel' => $destination['channel'],
                     'maskedAccountNumber' => $destination['masked_account'],
                     'destinationSummary' => $destination['summary'],
+                    'statusKey' => $p->status,
                     'status' => match ($p->status) {
                         'completed' => 'Berhasil',
                         'processing' => 'Sedang diproses',
@@ -1104,13 +1142,19 @@ class AdminController extends Controller
                 ];
             });
 
-        $pending = Payout::query()
+        $pendingQuery = Payout::query()
             ->with([
-                'user:id,name',
+                'user:id,name,email',
                 'user.teacherProfile:id,user_id,bank_name,account_number,payout_channel_code',
                 'payoutRequest:id,payout_id,bank_name,account_number,payout_channel_code',
             ])
-            ->whereIn('status', Payout::ACTIVE_STATUSES)
+            ->whereIn('status', Payout::ACTIVE_STATUSES);
+        if ($status !== '' && $status !== 'all') {
+            $pendingQuery->where('status', $status);
+        }
+        $applyPayoutSearch($pendingQuery);
+
+        $pending = $pendingQuery
             ->latest()
             ->limit(200)
             ->get()
@@ -1123,6 +1167,7 @@ class AdminController extends Controller
                     'payoutCode' => 'WD-'.str_pad((string) $payout->id, 8, '0', STR_PAD_LEFT),
                     'teacherId' => $payout->user_id,
                     'name' => $payout->user?->name ?? 'Tutor',
+                    'email' => $payout->user?->email,
                     'period' => $payout->period,
                     'netAmount' => (float) $payout->amount,
                     'requestedAmount' => (float) ($payout->requested_amount ?? $payout->amount),
@@ -1130,6 +1175,7 @@ class AdminController extends Controller
                     'status' => $payout->status === 'on_hold' ? 'Menunggu dokumen Xendit' : 'Sedang diproses',
                     'statusKey' => $payout->status,
                     'gatewayStatus' => $payout->gateway_status,
+                    'gatewayFailureCode' => $payout->gateway_failure_code,
                     'gatewayPayoutId' => $payout->gateway_payout_id,
                     'gatewayReferenceId' => $payout->gateway_reference_id,
                     'destinationChannel' => $destination['channel'],
@@ -1207,170 +1253,6 @@ class AdminController extends Controller
         }
 
         return '•••• '.substr($digits, -4);
-    }
-
-    public function processPayout(Request $request, XenditMoneyMovementService $xendit)
-    {
-        $validated = $request->validate([
-            'teacher_id' => 'required|exists:users,id',
-            'booking_ids' => 'required|array|min:1|max:200',
-            'booking_ids.*' => 'integer|distinct|exists:bookings,id',
-        ]);
-
-        $teacher = User::query()
-            ->where('role', 'teacher')
-            ->with('teacherProfile')
-            ->find($validated['teacher_id']);
-        $channelCode = $teacher?->teacherProfile?->payout_channel_code
-            ?: XenditPayoutChannelCatalog::inferCode($teacher?->teacherProfile?->bank_name);
-        if (
-            ! $teacher
-            || blank($channelCode)
-            || blank($teacher->teacherProfile?->account_number)
-            || blank($teacher->teacherProfile?->account_name)
-            || blank($teacher->address)
-        ) {
-            return response()->json([
-                'message' => 'Rekening atau alamat tutor belum lengkap. Minta tutor memperbarui profil sebelum pencairan.',
-            ], 422);
-        }
-        if ($teacher->teacherProfile?->payout_hold_until?->isFuture()) {
-            return response()->json([
-                'message' => 'Pencairan ditahan sampai '.$teacher->teacherProfile->payout_hold_until
-                    ->translatedFormat('d M Y, H:i').' WIB setelah perubahan rekening.',
-            ], 422);
-        }
-
-        try {
-            $payout = DB::transaction(function () use (
-                $request,
-                $validated,
-                $channelCode
-            ) {
-                $profile = TeacherProfile::query()
-                    ->where('user_id', $validated['teacher_id'])
-                    ->lockForUpdate()
-                    ->first();
-                if (
-                    ! $profile
-                    || blank($channelCode)
-                    || blank($profile->account_number)
-                    || blank($profile->account_name)
-                ) {
-                    abort(422, 'Rekening tutor belum lengkap atau berubah. Muat ulang data sebelum mencairkan.');
-                }
-                if ($profile->payout_hold_until?->isFuture()) {
-                    abort(
-                        422,
-                        'Pencairan masih ditahan sampai '
-                        .$profile->payout_hold_until->translatedFormat('d M Y, H:i')
-                        .' WIB.'
-                    );
-                }
-                if (blank($profile->payout_channel_code)) {
-                    $profile->forceFill(['payout_channel_code' => $channelCode])->save();
-                }
-
-                $bookings = Booking::query()
-                    ->where('teacher_id', $validated['teacher_id'])
-                    ->whereIn('id', $validated['booking_ids'])
-                    ->where('status', 'completed')
-                    ->whereIn('payout_status', ['ready', 'requested'])
-                    ->lockForUpdate()
-                    ->get();
-
-                if ($bookings->count() !== count(array_unique($validated['booking_ids']))) {
-                    abort(422, 'Sebagian sesi sudah dicairkan atau belum siap dicairkan.');
-                }
-
-                $gross = (float) $bookings->sum('gross_amount');
-                $net = (float) $bookings->sum('teacher_net_amount');
-                $commission = $gross - $net;
-                $bookingIds = $bookings->pluck('id')->sort()->values()->all();
-                $payoutRequestIds = $bookings->pluck('payout_request_id')->filter()->unique()->values();
-                if ($payoutRequestIds->count() > 1) {
-                    abort(422, 'Sesi berasal dari beberapa pengajuan pencairan. Proses setiap pengajuan secara terpisah.');
-                }
-                $teacherPayoutRequest = $payoutRequestIds->isNotEmpty()
-                    ? TeacherPayoutRequest::query()->lockForUpdate()->findOrFail($payoutRequestIds->first())
-                    : null;
-                if ($teacherPayoutRequest) {
-                    $requestBookingIds = collect($teacherPayoutRequest->booking_ids)->map(fn ($id) => (int) $id)->sort()->values()->all();
-                    if (
-                        $teacherPayoutRequest->status !== 'pending'
-                        || (int) $teacherPayoutRequest->teacher_id !== (int) $validated['teacher_id']
-                        || $requestBookingIds !== array_map('intval', $bookingIds)
-                    ) {
-                        abort(422, 'Data pengajuan pencairan telah berubah. Muat ulang halaman keuangan.');
-                    }
-                }
-                $record = Payout::create([
-                    'user_id' => $validated['teacher_id'],
-                    'amount' => $net,
-                    'period' => $bookings->min('completed_at')?->format('d M Y').' - '.now()->format('d M Y'),
-                    'total_classes' => $bookings->count(),
-                    'proof_url' => null,
-                    'status' => 'processing',
-                    'payment_provider' => 'xendit',
-                    'gross_amount' => $gross,
-                    'commission_amount' => $commission,
-                    'processed_by' => $request->user()->id,
-                    'processed_at' => now(),
-                    'booking_ids' => $bookingIds,
-                    'bank_name' => $profile->bank_name,
-                    'account_number' => $profile->account_number,
-                    'account_name' => $profile->account_name,
-                    'payout_channel_code' => $channelCode,
-                ]);
-
-                $bookings->each->update(['payout_status' => 'requested']);
-
-                $teacherPayoutRequest?->update([
-                    'status' => 'processing',
-                    'payout_id' => $record->id,
-                ]);
-
-                Notification::create([
-                    'user_id' => $validated['teacher_id'],
-                    'title' => 'Pencairan sedang diproses',
-                    'message' => 'Pencairan Rp'.number_format($net, 0, ',', '.').' sedang diproses otomatis.',
-                    'type' => 'info',
-                    'target_url' => '/guru/gaji',
-                    'unique_key' => "payout-processing:{$record->id}",
-                ]);
-
-                return $record;
-            });
-            $xendit->createPayout($payout, $teacher);
-        } catch (QueryException $exception) {
-            // The admin path creates the payout directly, so the one-active-
-            // payout unique index can fire here. Report it as a plain business
-            // rejection instead of leaking a duplicate-key error.
-            if (($exception->errorInfo[1] ?? null) === 1062) {
-                return response()->json([
-                    'message' => TeacherPayoutService::activePayoutMessage(
-                        (float) (Payout::query()->where('user_id', $validated['teacher_id'])
-                            ->whereIn('status', Payout::ACTIVE_STATUSES)
-                            ->value('amount') ?? 0)
-                    ),
-                ], 422);
-            }
-            throw $exception;
-        } catch (\RuntimeException $exception) {
-            if (isset($payout)) {
-                DB::transaction(function () use ($payout, $exception) {
-                    $payout->forceFill(['status' => 'failed', 'gateway_status' => 'FAILED', 'gateway_failure_code' => 'CREATE_REQUEST_FAILED'])->save();
-                    Booking::query()->whereIn('id', $payout->booking_ids ?? [])->update(['payout_status' => 'ready', 'payout_request_id' => null]);
-                    TeacherPayoutRequest::query()->where('payout_id', $payout->id)->update(['status' => 'failed', 'processed_at' => now(), 'review_notes' => $exception->getMessage()]);
-                });
-            }
-
-            return response()->json(['message' => $exception->getMessage()], 502);
-        }
-
-        $payload = $payout->toArray();
-
-        return response()->json(['message' => 'Pencairan diterima dan sedang diproses.', 'data' => $payload], 202);
     }
 
     public function getDashboardStats(Request $request)

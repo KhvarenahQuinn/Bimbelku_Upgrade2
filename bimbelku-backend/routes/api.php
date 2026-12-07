@@ -404,7 +404,7 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::post('/finance/payouts/{payout}/reconcile', [AdminFinanceOperationsController::class, 'reconcilePayout'])
             ->middleware(['throttle:admin-payout-reconcile', 'finance.audit:payout_reconcile']);
         Route::post('/finance/payouts/{payout}/force-fail', [AdminFinanceOperationsController::class, 'forceFailPayout'])
-            ->middleware(['throttle:admin-payout-force-fail', 'finance.audit:payout_force_fail']);
+            ->middleware(['throttle:admin-payout-force-fail', 'idempotency', 'finance.audit:payout_force_fail']);
 
         Route::get('/commission-setting', [AdminController::class, 'getCommissionSetting']);
         Route::post('/commission-setting', [AdminController::class, 'updateCommissionSetting'])

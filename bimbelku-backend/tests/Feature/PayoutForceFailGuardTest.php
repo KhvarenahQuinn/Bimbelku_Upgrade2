@@ -23,7 +23,8 @@ class PayoutForceFailGuardTest extends TestCase
         ]);
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-guard-1'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
             'reason' => 'Bank menolak transfer dan dana sudah kembali ke rekening platform.',
         ])->assertUnprocessable();
 
@@ -42,7 +43,8 @@ class PayoutForceFailGuardTest extends TestCase
         ]);
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-guard-1'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
             'reason' => 'Gateway tidak pernah menerima permintaan transfer ini.',
         ])->assertOk();
 
@@ -60,7 +62,8 @@ class PayoutForceFailGuardTest extends TestCase
         ]);
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
+        $this->withHeaders(['Idempotency-Key' => 'force-fail-guard-1'])
+            ->postJson("/api/admin/finance/payouts/{$payout->id}/force-fail", [
             'reason' => 'Pencairan ditahan sebelum dikirim dan dibatalkan oleh admin.',
         ])->assertOk();
 

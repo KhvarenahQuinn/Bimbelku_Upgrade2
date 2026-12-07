@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\CustomerWallet;
 use App\Models\CustomerWalletTransaction;
 use App\Models\FinancialJournal;
 use App\Models\FinancialLedgerEntry;
@@ -11,6 +12,7 @@ use App\Models\Order;
 use App\Models\PaymentSubmission;
 use App\Models\Payout;
 use App\Models\Refund;
+use App\Models\User;
 use App\Support\SimpleXlsxExporter;
 use App\Support\XenditPaymentChannel;
 use Carbon\Carbon;
@@ -25,6 +27,39 @@ use Illuminate\Validation\Rule;
 class AdminFinanceReportController extends Controller
 {
     private const MAX_EXPORT_ROWS = 2000;
+
+    private const ACTIVE_EVENT_TYPES = [
+        'payment_received',
+        'external_payment_received',
+        'overpayment_wallet_credit',
+        'expired_partial_wallet_credit',
+        'booking_settled',
+        'refund_queued',
+        'refund_paid',
+        'refund_wallet_credited',
+        'refund_session_adjusted',
+        'payout_completed',
+        'payout_reversed',
+    ];
+
+    private const ACTIVE_ACCOUNT_CODES = [
+        'customer_funds',
+        'customer_wallet_liability',
+        'customer_payment_deposits',
+        'platform_cash',
+        'platform_revenue',
+        'tutor_payable',
+        'tutor_receivable',
+        'refunds_payable',
+        'tax_payable',
+    ];
+
+    private const SORT_LABELS = [
+        'newest' => 'Terbaru',
+        'oldest' => 'Terlama',
+        'amount_desc' => 'Nominal terbesar',
+        'amount_asc' => 'Nominal terkecil',
+    ];
 
     private const EVENT_TYPE_LABELS = [
         'wallet_credited' => 'Saldo BimbelKu masuk',
@@ -97,18 +132,22 @@ class AdminFinanceReportController extends Controller
         $perPage = (int) ($filters['per_page'] ?? 25);
         $rows = $this->query($filters)
             ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
-            ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
             ->paginate($perPage)
             ->withQueryString();
         $this->decorateRows($rows->getCollection());
 
         $dbEventTypes = FinancialJournal::query()->distinct()->pluck('event_type')->map(fn ($v) => (string) $v)->all();
-        $eventTypes = collect(array_keys(self::EVENT_TYPE_LABELS))
+        $eventTypes = collect(self::ACTIVE_EVENT_TYPES)
             ->merge($dbEventTypes)
             ->filter(fn (string $code) => $code !== '')
             ->unique()
             ->values();
-        $accountCodes = FinancialLedgerEntry::query()->distinct()->orderBy('account_code')->pluck('account_code')->values();
+        $dbAccountCodes = FinancialLedgerEntry::query()->distinct()->pluck('account_code')->map(fn ($v) => (string) $v)->all();
+        $accountCodes = collect(self::ACTIVE_ACCOUNT_CODES)
+            ->merge($dbAccountCodes)
+            ->filter(fn (string $code) => $code !== '')
+            ->unique()
+            ->values();
 
         $eventTypeLabels = self::EVENT_TYPE_LABELS;
         foreach ($eventTypes as $code) {
@@ -152,7 +191,6 @@ class AdminFinanceReportController extends Controller
         $filters = $this->filters($request);
         $rows = $this->query($filters)
             ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
-            ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
             ->limit(self::MAX_EXPORT_ROWS)
             ->get();
         $this->decorateRows($rows);
@@ -175,6 +213,8 @@ class AdminFinanceReportController extends Controller
             'filters' => $filters,
             'filterLabels' => $this->filterLabels($filters),
             'generatedAt' => $generatedAt,
+            'isTruncated' => $filteredSummary['count'] > self::MAX_EXPORT_ROWS,
+            'maxExportRows' => self::MAX_EXPORT_ROWS,
         ])->render());
         $dompdf->render();
 
@@ -198,7 +238,6 @@ class AdminFinanceReportController extends Controller
         $filters = $this->filters($request);
         $rows = $this->query($filters)
             ->with(['entries:id,financial_journal_id,account_code,side,amount,currency'])
-            ->withSum(['entries as total_debit' => fn ($query) => $query->where('side', 'debit')], 'amount')
             ->limit(self::MAX_EXPORT_ROWS)
             ->get();
         $this->decorateRows($rows);
@@ -208,14 +247,27 @@ class AdminFinanceReportController extends Controller
         $ledgerBalance = $this->ledgerBalance();
         $filterLabels = $this->filterLabels($filters);
         $generatedAt = now()->timezone('Asia/Jakarta');
+        $isTruncated = $filteredSummary['count'] > self::MAX_EXPORT_ROWS;
 
-        $subtitle = sprintf(
-            'Dibuat %s WIB | Periode: %s | Jenis: %s | Akun: %s',
-            $generatedAt->format('d M Y H:i'),
-            $filterLabels['period'],
-            $filterLabels['event_type'],
-            $filterLabels['account_code']
-        );
+        $subtitleParts = [
+            'Dibuat '.$generatedAt->format('d M Y H:i').' WIB',
+            'Periode: '.$filterLabels['period'],
+            'Jenis: '.$filterLabels['event_type'],
+            'Akun: '.$filterLabels['account_code'],
+        ];
+        if ($filterLabels['q'] !== null) {
+            $subtitleParts[] = 'Kata kunci: '.$filterLabels['q'];
+        }
+        if ($filterLabels['amount_range'] !== null) {
+            $subtitleParts[] = 'Nominal: '.$filterLabels['amount_range'];
+        }
+        if ($filterLabels['side'] !== null) {
+            $subtitleParts[] = 'Sisi: '.$filterLabels['side'];
+        }
+        if ($filterLabels['sort'] !== self::SORT_LABELS['newest']) {
+            $subtitleParts[] = 'Urutan: '.$filterLabels['sort'];
+        }
+        $subtitle = implode(' | ', $subtitleParts);
 
         $labelCell = fn (string $label): array => [
             'value' => $label,
@@ -240,6 +292,32 @@ class AdminFinanceReportController extends Controller
             ['height' => 21, 'cells' => [$labelCell('Periode'), $textValueCell($filterLabels['period'])]],
             ['height' => 21, 'cells' => [$labelCell('Jenis transaksi'), $textValueCell($filterLabels['event_type'])]],
             ['height' => 21, 'cells' => [$labelCell('Akun buku besar'), $textValueCell($filterLabels['account_code'])]],
+        ];
+        if ($filterLabels['q'] !== null) {
+            $summaryRows[] = ['height' => 21, 'cells' => [$labelCell('Kata kunci'), $textValueCell($filterLabels['q'])]];
+        }
+        if ($filterLabels['amount_range'] !== null) {
+            $summaryRows[] = ['height' => 21, 'cells' => [$labelCell('Rentang nominal'), $textValueCell($filterLabels['amount_range'])]];
+        }
+        if ($filterLabels['side'] !== null) {
+            $summaryRows[] = ['height' => 21, 'cells' => [$labelCell('Sisi entri'), $textValueCell($filterLabels['side'])]];
+        }
+        $summaryRows[] = ['height' => 21, 'cells' => [$labelCell('Urutan'), $textValueCell($filterLabels['sort'])]];
+        if ($isTruncated) {
+            $summaryRows[] = [
+                'height' => 24,
+                'cells' => [
+                    $labelCell('Peringatan batas ekspor'),
+                    $textValueCell(sprintf(
+                        'Menampilkan %s baris pertama dari %s jurnal terfilter (batas maksimal %s baris per ekspor); total ringkasan mencakup seluruh jurnal terfilter.',
+                        number_format(self::MAX_EXPORT_ROWS, 0, ',', '.'),
+                        number_format((int) $filteredSummary['count'], 0, ',', '.'),
+                        number_format(self::MAX_EXPORT_ROWS, 0, ',', '.')
+                    )),
+                ],
+            ];
+        }
+        $summaryRows = array_merge($summaryRows, [
             ['section' => 'Ringkasan hasil filter'],
             ['height' => 21, 'cells' => [$labelCell('Jumlah jurnal'), $countValueCell((int) $filteredSummary['count'])]],
             ['height' => 21, 'cells' => [$labelCell('Total nominal terfilter (Rp)'), $currencyValueCell($filteredSummary['total_amount'])]],
@@ -254,7 +332,10 @@ class AdminFinanceReportController extends Controller
             ['height' => 21, 'cells' => [$labelCell('Refund selesai (Rp)'), $currencyValueCell($summary['refunds_completed'])]],
             ['height' => 21, 'cells' => [$labelCell('Pencairan tutor (Rp)'), $currencyValueCell($summary['payouts_completed'])]],
             ['height' => 21, 'cells' => [$labelCell('Hak tutor tersisa (Rp)'), $currencyValueCell($summary['tutor_payable_balance'])]],
-        ];
+        ]);
+        if (($summary['tutor_receivable_balance'] ?? 0) > 0) {
+            $summaryRows[] = ['height' => 21, 'cells' => [$labelCell('Piutang clawback tutor (Rp)'), $currencyValueCell($summary['tutor_receivable_balance'])]];
+        }
 
         $journalHeaders = [
             'No',
@@ -406,6 +487,7 @@ class AdminFinanceReportController extends Controller
         $payouts = $this->loadReferenceMap(Payout::class, $ids['Payout'] ?? [], ['user:id,name,email']);
         $bookings = $this->loadReferenceMap(Booking::class, $ids['Booking'] ?? [], ['student:id,name,email']);
         $submissions = $this->loadReferenceMap(PaymentSubmission::class, $ids['PaymentSubmission'] ?? [], ['order:id,order_id,user_id,payment_provider,gateway_channel_code', 'order.user:id,name,email']);
+        $wallets = $this->loadReferenceMap(CustomerWallet::class, $ids['CustomerWallet'] ?? [], ['user:id,name,email']);
 
         // Pemulihan read-time untuk jurnal refund lama yang baris `refunds`-nya terhapus
         // sebelum migrasi restrictOnDelete: baca pengguna & kanal dari mutasi wallet.
@@ -494,6 +576,10 @@ class AdminFinanceReportController extends Controller
                 $user = $submission->order?->user;
                 $label = 'Bukti transfer #'.$submission->id;
                 $channel = $this->paymentChannel($submission->order?->payment_provider, $submission->order?->gateway_channel_code);
+            } elseif ($type === 'CustomerWallet' && ($wallet = $wallets->get($id))) {
+                $user = $wallet->user;
+                $label = 'Saldo BimbelKu #'.$wallet->id;
+                $channel = 'Saldo BimbelKu';
             } elseif ($row->reference_id) {
                 $label = ($type ?: 'Referensi').' #'.$row->reference_id;
             }
@@ -551,14 +637,37 @@ class AdminFinanceReportController extends Controller
             'account_code' => ['nullable', 'string', 'max:60'],
             'side' => ['nullable', Rule::in(['debit', 'credit'])],
             'date_from' => ['nullable', 'date_format:Y-m-d'],
-            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'date_to' => [
+                'nullable',
+                'date_format:Y-m-d',
+                Rule::when(filled($request->input('date_from')), ['after_or_equal:date_from']),
+            ],
             'q' => ['nullable', 'string', 'max:120'],
             'min_amount' => ['nullable', 'numeric', 'min:0'],
-            'max_amount' => ['nullable', 'numeric', 'min:0'],
+            'max_amount' => [
+                'nullable',
+                'numeric',
+                'min:0',
+                Rule::when(filled($request->input('min_amount')), ['gte:min_amount']),
+            ],
             'sort' => ['nullable', Rule::in(['newest', 'oldest', 'amount_desc', 'amount_asc'])],
             'per_page' => ['nullable', Rule::in([25, 50, 100])],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
+    }
+
+    private function jakartaDayStart(string $ymd): Carbon
+    {
+        return Carbon::createFromFormat('Y-m-d', $ymd, 'Asia/Jakarta')
+            ->startOfDay()
+            ->setTimezone(config('app.timezone', 'Asia/Jakarta'));
+    }
+
+    private function jakartaDayEnd(string $ymd): Carbon
+    {
+        return Carbon::createFromFormat('Y-m-d', $ymd, 'Asia/Jakarta')
+            ->endOfDay()
+            ->setTimezone(config('app.timezone', 'Asia/Jakarta'));
     }
 
     private function filteredBaseQuery(array $filters): Builder
@@ -568,30 +677,88 @@ class AdminFinanceReportController extends Controller
             $query->where('event_type', $filters['event_type']);
         }
         if (filled($filters['date_from'] ?? null)) {
-            $query->where('occurred_at', '>=', $filters['date_from'].' 00:00:00');
+            $query->where('occurred_at', '>=', $this->jakartaDayStart((string) $filters['date_from']));
         }
         if (filled($filters['date_to'] ?? null)) {
-            $query->where('occurred_at', '<=', $filters['date_to'].' 23:59:59');
+            $query->where('occurred_at', '<=', $this->jakartaDayEnd((string) $filters['date_to']));
         }
-        if (filled($filters['q'] ?? null)) {
-            $needle = trim((string) $filters['q']);
-            $query->where(function (Builder $items) use ($needle) {
+        $needle = trim((string) ($filters['q'] ?? ''));
+        if ($needle !== '') {
+            $payoutIdMatch = preg_match('/^WD-0*(\d+)$/i', $needle, $wdMatches) === 1
+                ? (int) $wdMatches[1]
+                : null;
+            $matchingUserIds = User::query()
+                ->where(function (Builder $users) use ($needle) {
+                    $users->where('name', 'like', '%'.$needle.'%')
+                        ->orWhere('email', 'like', '%'.$needle.'%');
+                })
+                ->select('id');
+
+            $query->where(function (Builder $items) use ($needle, $payoutIdMatch, $matchingUserIds) {
                 $items->where('description', 'like', '%'.$needle.'%')
                     ->orWhere('event_key', 'like', '%'.$needle.'%')
                     ->orWhere('uuid', 'like', '%'.$needle.'%')
-                    // Kode transaksi lokal (PKG-.../INV-...) dan ID Xendit
-                    // (pr-.../py-.../ps-.../BKU-...) harus dapat dicari langsung.
-                    ->orWhere(function (Builder $orderJournals) use ($needle) {
+                    ->orWhere(function (Builder $orderJournals) use ($needle, $matchingUserIds) {
                         $orderJournals->where('reference_type', Order::class)
                             ->whereIn('reference_id', Order::query()
-                                ->where(function (Builder $orders) use ($needle) {
+                                ->where(function (Builder $orders) use ($needle, $matchingUserIds) {
                                     $orders->where('order_id', 'like', '%'.$needle.'%')
+                                        ->orWhere('provider_reference', 'like', '%'.$needle.'%')
                                         ->orWhere('gateway_reference_id', 'like', '%'.$needle.'%')
                                         ->orWhere('xendit_payment_request_id', 'like', '%'.$needle.'%')
                                         ->orWhere('gateway_payment_request_id', 'like', '%'.$needle.'%')
                                         ->orWhere('gateway_payment_id', 'like', '%'.$needle.'%')
-                                        ->orWhere('gateway_session_id', 'like', '%'.$needle.'%');
+                                        ->orWhere('gateway_session_id', 'like', '%'.$needle.'%')
+                                        ->orWhereIn('user_id', $matchingUserIds);
                                 })
+                                ->select('id'));
+                    })
+                    ->orWhere(function (Builder $refundJournals) use ($needle, $matchingUserIds) {
+                        $refundJournals->where('reference_type', Refund::class)
+                            ->whereIn('reference_id', Refund::query()
+                                ->where(function (Builder $refunds) use ($needle, $matchingUserIds) {
+                                    $refunds->where('refund_code', 'like', '%'.$needle.'%')
+                                        ->orWhere('gateway_refund_id', 'like', '%'.$needle.'%')
+                                        ->orWhere('gateway_reference_id', 'like', '%'.$needle.'%')
+                                        ->orWhereIn('user_id', $matchingUserIds)
+                                        ->orWhereHas('order', fn (Builder $orders) => $orders
+                                            ->where('order_id', 'like', '%'.$needle.'%'));
+                                })
+                                ->select('id'));
+                    })
+                    ->orWhere(function (Builder $payoutJournals) use ($needle, $payoutIdMatch, $matchingUserIds) {
+                        $payoutJournals->where('reference_type', Payout::class)
+                            ->where(function (Builder $payoutMatch) use ($needle, $payoutIdMatch, $matchingUserIds) {
+                                $payoutMatch->whereIn('reference_id', Payout::query()
+                                    ->where(function (Builder $payouts) use ($needle, $matchingUserIds) {
+                                        $payouts->where('gateway_payout_id', 'like', '%'.$needle.'%')
+                                            ->orWhere('gateway_reference_id', 'like', '%'.$needle.'%')
+                                            ->orWhereIn('user_id', $matchingUserIds);
+                                    })
+                                    ->select('id'));
+                                if ($payoutIdMatch !== null) {
+                                    $payoutMatch->orWhere('reference_id', $payoutIdMatch);
+                                }
+                            });
+                    })
+                    ->orWhere(function (Builder $bookingJournals) use ($matchingUserIds) {
+                        $bookingJournals->where('reference_type', Booking::class)
+                            ->whereIn('reference_id', Booking::query()
+                                ->whereIn('student_id', $matchingUserIds)
+                                ->select('id'));
+                    })
+                    ->orWhere(function (Builder $submissionJournals) use ($needle, $matchingUserIds) {
+                        $submissionJournals->where('reference_type', PaymentSubmission::class)
+                            ->whereIn('reference_id', PaymentSubmission::query()
+                                ->whereHas('order', fn (Builder $orders) => $orders
+                                    ->where('order_id', 'like', '%'.$needle.'%')
+                                    ->orWhereIn('user_id', $matchingUserIds))
+                                ->select('id'));
+                    })
+                    ->orWhere(function (Builder $walletJournals) use ($matchingUserIds) {
+                        $walletJournals->where('reference_type', CustomerWallet::class)
+                            ->whereIn('reference_id', CustomerWallet::query()
+                                ->whereIn('user_id', $matchingUserIds)
                                 ->select('id'));
                     });
             });
@@ -607,10 +774,16 @@ class AdminFinanceReportController extends Controller
             });
         }
         if (isset($filters['min_amount'])) {
-            $query->whereHas('entries', fn (Builder $entries) => $entries->where('side', 'debit')->where('amount', '>=', $filters['min_amount']));
+            $query->whereRaw(
+                '(SELECT COALESCE(SUM(fle.amount), 0) FROM financial_ledger_entries fle WHERE fle.financial_journal_id = financial_journals.id AND fle.side = ?) >= (? + 0)',
+                ['debit', round((float) $filters['min_amount'], 2)]
+            );
         }
         if (isset($filters['max_amount'])) {
-            $query->whereDoesntHave('entries', fn (Builder $entries) => $entries->where('side', 'debit')->where('amount', '>', $filters['max_amount']));
+            $query->whereRaw(
+                '(SELECT COALESCE(SUM(fle.amount), 0) FROM financial_ledger_entries fle WHERE fle.financial_journal_id = financial_journals.id AND fle.side = ?) <= (? + 0)',
+                ['debit', round((float) $filters['max_amount'], 2)]
+            );
         }
 
         return $query;
@@ -618,12 +791,13 @@ class AdminFinanceReportController extends Controller
 
     private function query(array $filters): Builder
     {
-        $query = $this->filteredBaseQuery($filters);
+        $query = $this->filteredBaseQuery($filters)
+            ->withSum(['entries as total_debit' => fn ($entry) => $entry->where('side', 'debit')], 'amount');
 
         return match ($filters['sort'] ?? 'newest') {
             'oldest' => $query->oldest('occurred_at')->oldest('id'),
-            'amount_desc' => $query->withSum(['entries as sort_amount' => fn ($entry) => $entry->where('side', 'debit')], 'amount')->orderByDesc('sort_amount')->orderByDesc('id'),
-            'amount_asc' => $query->withSum(['entries as sort_amount' => fn ($entry) => $entry->where('side', 'debit')], 'amount')->orderBy('sort_amount')->orderBy('id'),
+            'amount_desc' => $query->orderByDesc('total_debit')->orderByDesc('id'),
+            'amount_asc' => $query->orderBy('total_debit')->orderBy('id'),
             default => $query->latest('occurred_at')->latest('id'),
         };
     }
@@ -670,7 +844,7 @@ class AdminFinanceReportController extends Controller
     }
 
     /**
-     * @return array{period: string, event_type: string, account_code: string}
+     * @return array{period: string, event_type: string, account_code: string, q: ?string, amount_range: ?string, side: ?string, sort: string}
      */
     private function filterLabels(array $filters): array
     {
@@ -687,6 +861,26 @@ class AdminFinanceReportController extends Controller
             $period = 'Semua periode';
         }
 
+        $q = trim((string) ($filters['q'] ?? ''));
+        $minAmount = isset($filters['min_amount']) ? (float) $filters['min_amount'] : null;
+        $maxAmount = isset($filters['max_amount']) ? (float) $filters['max_amount'] : null;
+        if ($minAmount !== null && $maxAmount !== null) {
+            $amountRange = 'Rp '.number_format($minAmount, 0, ',', '.').' s.d. Rp '.number_format($maxAmount, 0, ',', '.');
+        } elseif ($minAmount !== null) {
+            $amountRange = 'Minimal Rp '.number_format($minAmount, 0, ',', '.');
+        } elseif ($maxAmount !== null) {
+            $amountRange = 'Maksimal Rp '.number_format($maxAmount, 0, ',', '.');
+        } else {
+            $amountRange = null;
+        }
+
+        $side = match ($filters['side'] ?? null) {
+            'debit' => 'Debit',
+            'credit' => 'Kredit',
+            default => null,
+        };
+        $sortKey = (string) ($filters['sort'] ?? 'newest');
+
         return [
             'period' => $period,
             'event_type' => filled($filters['event_type'] ?? null)
@@ -695,6 +889,10 @@ class AdminFinanceReportController extends Controller
             'account_code' => filled($filters['account_code'] ?? null)
                 ? self::accountCodeLabel((string) $filters['account_code'])
                 : 'Semua akun buku besar',
+            'q' => $q !== '' ? $q : null,
+            'amount_range' => $amountRange,
+            'side' => $side,
+            'sort' => self::SORT_LABELS[$sortKey] ?? self::SORT_LABELS['newest'],
         ];
     }
 
@@ -715,24 +913,31 @@ class AdminFinanceReportController extends Controller
 
     private function summary(array $filters): array
     {
-        $sum = function (array $events, string $account, string $side) use ($filters): float {
+        $dateFrom = filled($filters['date_from'] ?? null)
+            ? $this->jakartaDayStart((string) $filters['date_from'])
+            : null;
+        $dateTo = filled($filters['date_to'] ?? null)
+            ? $this->jakartaDayEnd((string) $filters['date_to'])
+            : null;
+
+        $sum = function (array $events, string $account, string $side) use ($dateFrom, $dateTo): float {
             return round((float) FinancialLedgerEntry::query()
                 ->join('financial_journals', 'financial_journals.id', '=', 'financial_ledger_entries.financial_journal_id')
                 ->whereIn('financial_journals.event_type', $events)
                 ->where('financial_ledger_entries.account_code', $account)
                 ->where('financial_ledger_entries.side', $side)
-                ->when(filled($filters['date_from'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '>=', $filters['date_from'].' 00:00:00'))
-                ->when(filled($filters['date_to'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '<=', $filters['date_to'].' 23:59:59'))
+                ->when($dateFrom !== null, fn ($q) => $q->where('financial_journals.occurred_at', '>=', $dateFrom))
+                ->when($dateTo !== null, fn ($q) => $q->where('financial_journals.occurred_at', '<=', $dateTo))
                 ->sum('financial_ledger_entries.amount'), 2);
         };
-        $netAccount = function (array $events, string $account) use ($filters): float {
+        $netAccount = function (array $events, string $account) use ($dateFrom, $dateTo): float {
             $credit = round((float) FinancialLedgerEntry::query()
                 ->join('financial_journals', 'financial_journals.id', '=', 'financial_ledger_entries.financial_journal_id')
                 ->whereIn('financial_journals.event_type', $events)
                 ->where('financial_ledger_entries.account_code', $account)
                 ->where('financial_ledger_entries.side', 'credit')
-                ->when(filled($filters['date_from'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '>=', $filters['date_from'].' 00:00:00'))
-                ->when(filled($filters['date_to'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '<=', $filters['date_to'].' 23:59:59'))
+                ->when($dateFrom !== null, fn ($q) => $q->where('financial_journals.occurred_at', '>=', $dateFrom))
+                ->when($dateTo !== null, fn ($q) => $q->where('financial_journals.occurred_at', '<=', $dateTo))
                 ->sum('financial_ledger_entries.amount'), 2);
 
             $debit = round((float) FinancialLedgerEntry::query()
@@ -740,19 +945,19 @@ class AdminFinanceReportController extends Controller
                 ->whereIn('financial_journals.event_type', $events)
                 ->where('financial_ledger_entries.account_code', $account)
                 ->where('financial_ledger_entries.side', 'debit')
-                ->when(filled($filters['date_from'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '>=', $filters['date_from'].' 00:00:00'))
-                ->when(filled($filters['date_to'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '<=', $filters['date_to'].' 23:59:59'))
+                ->when($dateFrom !== null, fn ($q) => $q->where('financial_journals.occurred_at', '>=', $dateFrom))
+                ->when($dateTo !== null, fn ($q) => $q->where('financial_journals.occurred_at', '<=', $dateTo))
                 ->sum('financial_ledger_entries.amount'), 2);
 
             return round($credit - $debit, 2);
         };
-        $allAccount = function (string $account, string $side, bool $respectRange = true) use ($filters): float {
+        $allAccount = function (string $account, string $side, bool $respectRange = true) use ($dateFrom, $dateTo): float {
             return round((float) FinancialLedgerEntry::query()
                 ->join('financial_journals', 'financial_journals.id', '=', 'financial_ledger_entries.financial_journal_id')
                 ->where('financial_ledger_entries.account_code', $account)
                 ->where('financial_ledger_entries.side', $side)
-                ->when($respectRange && filled($filters['date_from'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '>=', $filters['date_from'].' 00:00:00'))
-                ->when($respectRange && filled($filters['date_to'] ?? null), fn ($q) => $q->where('financial_journals.occurred_at', '<=', $filters['date_to'].' 23:59:59'))
+                ->when($respectRange && $dateFrom !== null, fn ($q) => $q->where('financial_journals.occurred_at', '>=', $dateFrom))
+                ->when($respectRange && $dateTo !== null, fn ($q) => $q->where('financial_journals.occurred_at', '<=', $dateTo))
                 ->sum('financial_ledger_entries.amount'), 2);
         };
 

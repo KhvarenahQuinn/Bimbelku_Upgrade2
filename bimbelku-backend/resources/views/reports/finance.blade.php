@@ -15,8 +15,10 @@
   .meta-box { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 6px; padding: 7px 10px; }
   .meta-table { width: 100%; border-collapse: collapse; font-size: 8px; }
   .meta-table td { padding: 1.5px 0; vertical-align: top; }
-  .meta-label { width: 64px; color: #64748b; font-weight: bold; }
+  .meta-label { width: 82px; color: #64748b; font-weight: bold; }
   .meta-value { color: #0f172a; font-weight: bold; }
+  .warn-bar { width: 100%; border-collapse: collapse; margin: 0 0 8px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; }
+  .warn-bar td { padding: 6px 10px; font-size: 8px; color: #92400e; font-weight: bold; }
   .section-title { font-size: 8.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.4px; color: #475569; margin: 0 0 5px; }
   .summary { width: 100%; margin: 0 0 10px; border-collapse: separate; border-spacing: 5px 0; }
   .summary td { width: 20%; border: 1px solid #dbe4ef; background: #f8fafc; border-radius: 6px; padding: 7px 8px; vertical-align: top; }
@@ -50,12 +52,19 @@
   $periodLabel = $filterLabels['period'] ?? 'Semua periode';
   $eventLabel = $filterLabels['event_type'] ?? 'Semua jenis transaksi';
   $accountLabel = $filterLabels['account_code'] ?? 'Semua akun buku besar';
+  $keywordLabel = $filterLabels['q'] ?? null;
+  $amountRangeLabel = $filterLabels['amount_range'] ?? null;
+  $sideLabel = $filterLabels['side'] ?? null;
+  $sortLabel = $filterLabels['sort'] ?? 'Terbaru';
   $filteredCount = (int) ($filteredSummary['count'] ?? $rows->count());
   $filteredTotal = (float) ($filteredSummary['total_amount'] ?? $rows->sum('total_debit'));
   $filteredDebit = (float) ($filteredSummary['total_debit'] ?? $filteredTotal);
   $filteredCredit = (float) ($filteredSummary['total_credit'] ?? $filteredDebit);
   $filteredBalanced = (bool) ($filteredSummary['is_balanced'] ?? (abs($filteredDebit - $filteredCredit) < 0.01));
   $globalBalanced = (bool) ($ledgerBalance['is_balanced'] ?? true);
+  $maxRowsLimit = (int) ($maxExportRows ?? 2000);
+  $truncated = (bool) ($isTruncated ?? ($filteredCount > $maxRowsLimit));
+  $hasTutorReceivable = (float) ($summary['tutor_receivable_balance'] ?? 0) > 0;
 @endphp
 
 <table class="header-table">
@@ -71,6 +80,16 @@
           <tr><td class="meta-label">Periode</td><td class="meta-value">{{ $periodLabel }}</td></tr>
           <tr><td class="meta-label">Jenis</td><td class="meta-value">{{ $eventLabel }}</td></tr>
           <tr><td class="meta-label">Akun</td><td class="meta-value">{{ $accountLabel }}</td></tr>
+          @if ($keywordLabel)
+            <tr><td class="meta-label">Kata kunci</td><td class="meta-value">{{ $keywordLabel }}</td></tr>
+          @endif
+          @if ($amountRangeLabel)
+            <tr><td class="meta-label">Rentang nominal</td><td class="meta-value">{{ $amountRangeLabel }}</td></tr>
+          @endif
+          @if ($sideLabel)
+            <tr><td class="meta-label">Sisi entri</td><td class="meta-value">{{ $sideLabel }}</td></tr>
+          @endif
+          <tr><td class="meta-label">Urutan</td><td class="meta-value">{{ $sortLabel }}</td></tr>
         </table>
       </div>
     </td>
@@ -85,8 +104,19 @@
     <td><span class="kpi-label">Refund selesai</span><strong>Rp {{ number_format($summary['refunds_completed'], 0, ',', '.') }}</strong></td>
     <td><span class="kpi-label">Pencairan tutor</span><strong>Rp {{ number_format($summary['payouts_completed'], 0, ',', '.') }}</strong></td>
     <td><span class="kpi-label">Hak tutor tersisa</span><strong>Rp {{ number_format($summary['tutor_payable_balance'], 0, ',', '.') }}</strong></td>
+    @if ($hasTutorReceivable)
+      <td><span class="kpi-label">Piutang clawback tutor</span><strong>Rp {{ number_format($summary['tutor_receivable_balance'], 0, ',', '.') }}</strong></td>
+    @endif
   </tr>
 </table>
+
+@if ($truncated)
+<table class="warn-bar">
+  <tr>
+    <td>Peringatan batas ekspor: dokumen ini menampilkan {{ number_format($maxRowsLimit, 0, ',', '.') }} jurnal pertama dari total {{ number_format($filteredCount, 0, ',', '.') }} jurnal terfilter. Angka pada ringkasan di atas mencakup seluruh jurnal terfilter.</td>
+  </tr>
+</table>
+@endif
 
 <table class="filter-bar">
   <tr>

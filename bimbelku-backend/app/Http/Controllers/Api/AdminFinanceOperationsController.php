@@ -34,12 +34,13 @@ class AdminFinanceOperationsController extends Controller
                 'refunded',
                 'expired',
                 'cancelled',
+                'failed',
             ])],
         ]);
         $search = trim((string) ($validated['search'] ?? ''));
         $status = trim((string) ($validated['status'] ?? ''));
 
-        $query = Order::query()
+        $baseQuery = Order::query()
             ->where(function (Builder $orders) {
                 $orders
                     ->whereNotNull('payment_proof')
@@ -51,6 +52,7 @@ class AdminFinanceOperationsController extends Controller
                         'refunded',
                         'expired',
                         'cancelled',
+                        'failed',
                     ]);
             })
             ->with([
@@ -65,19 +67,14 @@ class AdminFinanceOperationsController extends Controller
                 ]),
             ]);
 
-        if ($status !== '' && $status !== 'all') {
-            if ($status === 'pending') {
-                $query->where('status', 'submitted')->whereNotNull('payment_proof');
-            } else {
-                $query->where('status', $status);
-            }
-        }
         if ($search !== '') {
-            $query->where(function (Builder $orders) use ($search) {
+            $baseQuery->where(function (Builder $orders) use ($search) {
                 $orders
                     ->where('order_id', 'like', "%{$search}%")
                     ->orWhere('sender_name', 'like', "%{$search}%")
                     ->orWhere('bank_name', 'like', "%{$search}%")
+                    ->orWhere('provider_reference', 'like', "%{$search}%")
+                    ->orWhere('gateway_reference_id', 'like', "%{$search}%")
                     ->orWhere('gateway_channel_code', 'like', "%{$search}%")
                     ->orWhere('gateway_session_id', 'like', "%{$search}%")
                     ->orWhere('gateway_payment_request_id', 'like', "%{$search}%")
@@ -89,15 +86,38 @@ class AdminFinanceOperationsController extends Controller
             });
         }
 
-        $orders = $query->latest('updated_at')->limit(300)->get();
-        $resolvedChannels = XenditPaymentChannel::resolveForOrders($orders);
-        $pending = $orders
-            ->filter(fn (Order $order) => $order->status === 'submitted' && filled($order->payment_proof))
-            ->sortBy(fn (Order $order) => $order->payment_submitted_at?->getTimestamp() ?? $order->updated_at?->getTimestamp() ?? 0)
+        $pendingOrders = ($status === '' || $status === 'all' || $status === 'pending')
+            ? (clone $baseQuery)
+                ->where('status', 'submitted')
+                ->whereNotNull('payment_proof')
+                ->orderByRaw('COALESCE(payment_submitted_at, updated_at) ASC')
+                ->limit(300)
+                ->get()
+            : collect();
+
+        $historyQuery = (clone $baseQuery)->where('status', '!=', 'submitted');
+        if ($status !== '' && $status !== 'all') {
+            if ($status === 'pending') {
+                $historyOrders = collect();
+            } else {
+                $historyOrders = $historyQuery
+                    ->where('status', $status)
+                    ->latest('updated_at')
+                    ->limit(300)
+                    ->get();
+            }
+        } else {
+            $historyOrders = $historyQuery
+                ->latest('updated_at')
+                ->limit(300)
+                ->get();
+        }
+
+        $resolvedChannels = XenditPaymentChannel::resolveForOrders($pendingOrders->concat($historyOrders));
+        $pending = $pendingOrders
             ->map(fn (Order $order) => $this->paymentPayload($order, $resolvedChannels[$order->id] ?? null))
             ->values();
-        $history = $orders
-            ->reject(fn (Order $order) => $order->status === 'submitted')
+        $history = $historyOrders
             ->map(fn (Order $order) => $this->paymentPayload($order, $resolvedChannels[$order->id] ?? null))
             ->values();
 
@@ -214,16 +234,19 @@ class AdminFinanceOperationsController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in(['all', 'pending', 'paid'])],
+            'status' => ['nullable', Rule::in(['all', 'pending', 'failed', 'paid'])],
             'destination' => ['nullable', Rule::in(['all', 'xendit_original', 'bimbelku_balance', 'bank_transfer', 'unselected'])],
+            'reconcile' => ['nullable', 'boolean'],
         ]);
         $search = trim((string) ($validated['search'] ?? ''));
         $status = trim((string) ($validated['status'] ?? ''));
         $destination = trim((string) ($validated['destination'] ?? ''));
 
-        // Opening (or polling) the refund page is enough to finish refunds the
-        // provider already succeeded on; no manual "Periksa status" required.
-        $settlement->reconcileDue(null, 5, 10);
+        // Polling GET default bersifat murni read-only; rekonsiliasi ke gateway
+        // hanya dijalankan saat diminta eksplisit (?reconcile=1).
+        if ($request->boolean('reconcile')) {
+            $settlement->reconcileDue(null, 5, 10);
+        }
 
         $query = Refund::query()->with([
             'user:id,name,email',
@@ -247,14 +270,22 @@ class AdminFinanceOperationsController extends Controller
             }
         }
         if ($search !== '') {
-            $query->where(function (Builder $refunds) use ($search) {
+            $refundIdMatch = preg_match('/^RFD-0*(\d+)$/i', $search, $rfdMatches) === 1
+                ? (int) $rfdMatches[1]
+                : null;
+            $query->where(function (Builder $refunds) use ($search, $refundIdMatch) {
                 $refunds
                     ->where('refund_code', 'like', "%{$search}%")
+                    ->orWhere('gateway_refund_id', 'like', "%{$search}%")
+                    ->orWhere('gateway_reference_id', 'like', "%{$search}%")
                     ->orWhere('reason', 'like', "%{$search}%")
                     ->orWhereHas('order', fn (Builder $orders) => $orders->where('order_id', 'like', "%{$search}%"))
                     ->orWhereHas('user', fn (Builder $users) => $users
                         ->where('name', 'like', "%{$search}%")
                         ->orWhere('email', 'like', "%{$search}%"));
+                if ($refundIdMatch !== null) {
+                    $refunds->orWhere('id', $refundIdMatch);
+                }
             });
         }
 
@@ -322,7 +353,7 @@ class AdminFinanceOperationsController extends Controller
                 'bank_destination' => [
                     'bank_name' => $bankName,
                     'account_name' => $accountName,
-                    'account_number' => $accountNumber,
+                    'account_number' => $this->maskAccountNumber(is_string($accountNumber) ? $accountNumber : null),
                     'is_complete' => filled($bankName) && filled($accountName) && filled($accountNumber),
                 ],
                 'wallet_balance_after' => $refund->walletTransaction
@@ -389,8 +420,8 @@ class AdminFinanceOperationsController extends Controller
 
         return response()->json([
             'summary' => [
-                'pending_count' => Refund::query()->where('status', 'pending')->count(),
-                'pending_amount' => round((float) Refund::query()->where('status', 'pending')->sum('amount'), 2),
+                'pending_count' => Refund::query()->whereIn('status', ['pending', 'failed'])->count(),
+                'pending_amount' => round((float) Refund::query()->whereIn('status', ['pending', 'failed'])->sum('amount'), 2),
                 'failed_count' => Refund::query()->where('status', 'failed')->count(),
                 'bank_paid_30_days' => $bankPaid30Days,
                 'wallet_credited_30_days' => $walletCredited30Days,
@@ -486,10 +517,19 @@ class AdminFinanceOperationsController extends Controller
             'reason' => ['required', 'string', 'min:10', 'max:500'],
         ]);
         $payouts->release($payout, $validated['reason']);
+        $fresh = $payout->fresh();
 
         return response()->json([
             'message' => 'Pencairan ditandai gagal. Tutor dapat mengajukan ulang.',
-            'payout' => $payout->fresh(),
+            'payout' => [
+                'id' => $fresh->id,
+                'payoutCode' => 'WD-'.str_pad((string) $fresh->id, 8, '0', STR_PAD_LEFT),
+                'status' => $fresh->status,
+                'gatewayStatus' => $fresh->gateway_status,
+                'gatewayFailureCode' => $fresh->gateway_failure_code,
+                'netAmount' => (float) $fresh->amount,
+                'maskedAccountNumber' => $this->maskAccountNumber(is_string($fresh->account_number) ? $fresh->account_number : null),
+            ],
         ]);
     }
 
@@ -635,7 +675,7 @@ class AdminFinanceOperationsController extends Controller
             'payment_proof' => $order->payment_proof_url,
             'bank_name' => $order->bank_name,
             'sender_name' => $order->sender_name,
-            'sender_account_number' => $order->sender_account_number,
+            'sender_account_number' => $this->maskAccountNumber(is_string($order->sender_account_number) ? $order->sender_account_number : null),
             'payment_rejection_reason' => $order->payment_rejection_reason
                 ?? ($details['payment_rejection_reason'] ?? null),
             'payment_submitted_at' => $order->payment_submitted_at?->toIso8601String(),
@@ -663,5 +703,15 @@ class AdminFinanceOperationsController extends Controller
             ] : null,
             'updated_at' => $order->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function maskAccountNumber(?string $number): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $number) ?? '';
+        if ($digits === '') {
+            return null;
+        }
+
+        return '•••• '.substr($digits, -4);
     }
 }

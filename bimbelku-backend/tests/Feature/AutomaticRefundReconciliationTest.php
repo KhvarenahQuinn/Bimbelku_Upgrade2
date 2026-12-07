@@ -38,7 +38,7 @@ class AutomaticRefundReconciliationTest extends TestCase
 
         Sanctum::actingAs($admin);
 
-        $this->getJson('/api/admin/finance/refunds')
+        $this->getJson('/api/admin/finance/refunds?reconcile=1')
             ->assertOk();
 
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/refunds/rfd-auto-admin'));
@@ -83,7 +83,7 @@ class AutomaticRefundReconciliationTest extends TestCase
 
         Sanctum::actingAs($admin);
 
-        $this->getJson('/api/admin/finance/refunds')->assertOk();
+        $this->getJson('/api/admin/finance/refunds?reconcile=1')->assertOk();
 
         $this->assertSame('paid', $refund->fresh()->status);
     }
@@ -103,7 +103,7 @@ class AutomaticRefundReconciliationTest extends TestCase
 
         Sanctum::actingAs($admin);
 
-        $this->getJson('/api/admin/finance/refunds')->assertOk();
+        $this->getJson('/api/admin/finance/refunds?reconcile=1')->assertOk();
 
         Http::assertSent(fn ($request) => $request->method() === 'POST'
             && str_ends_with($request->url(), '/refunds'));
