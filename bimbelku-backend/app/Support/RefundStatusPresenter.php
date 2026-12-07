@@ -41,6 +41,18 @@ class RefundStatusPresenter
             ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $provider)
             : null;
 
+        $timeline = self::timeline($refund, $stage);
+        $lastReconciledAt = $refund->last_reconciled_at;
+        $sentStepAt = $timeline[1]['at'] ?? null;
+        $resultStepAt = $timeline[3]['at'] ?? null;
+        if ($stage === self::STAGE_SUCCEEDED && $resultStepAt !== null) {
+            $lastReconciledIso = $resultStepAt;
+        } elseif ($lastReconciledAt && $sentStepAt !== null && $lastReconciledAt->toIso8601String() < $sentStepAt) {
+            $lastReconciledIso = $sentStepAt;
+        } else {
+            $lastReconciledIso = self::iso($lastReconciledAt);
+        }
+
         return [
             'stage' => $stage,
             'stage_label' => self::label($stage),
@@ -48,8 +60,8 @@ class RefundStatusPresenter
             'can_switch_to_balance' => self::canSwitchToBalance($refund),
             'supports_auto_refund' => $supportsAutoRefund,
             'refund_policy_note' => $refundPolicyNote,
-            'timeline' => self::timeline($refund, $stage),
-            'last_reconciled_at' => self::iso($refund->last_reconciled_at),
+            'timeline' => $timeline,
+            'last_reconciled_at' => $lastReconciledIso,
             'gateway_failure_message' => $refund->gateway_failure_message,
         ];
     }
@@ -142,9 +154,41 @@ class RefundStatusPresenter
         $stage ??= self::stage($refund);
         $failed = $stage === self::STAGE_FAILED;
         $succeeded = $stage === self::STAGE_SUCCEEDED;
-        $sentAt = $refund->gateway_submitted_at ?: $refund->destination_selected_at;
-        $processingAt = $refund->last_reconciled_at ?: $refund->gateway_processed_at;
-        $resultAt = $refund->processed_at ?: ($failed ? ($refund->gateway_processed_at ?: $refund->updated_at) : null);
+        $isWalletDestination = $refund->destination_method === 'bimbelku_balance';
+        $isBankTransfer = $refund->destination_method === 'bank_transfer';
+
+        $requestedAt = $refund->created_at?->copy();
+
+        $sentAtRaw = $isWalletDestination || $isBankTransfer
+            ? ($refund->destination_selected_at ?: $refund->gateway_submitted_at)
+            : ($refund->gateway_submitted_at ?: $refund->destination_selected_at);
+        $sentAt = $sentAtRaw?->copy();
+        if ($sentAt && $requestedAt && $sentAt->lt($requestedAt)) {
+            $sentAt = $requestedAt->copy();
+        }
+
+        $resultAtRaw = $refund->processed_at ?: ($failed ? ($refund->gateway_processed_at ?: $refund->updated_at) : null);
+        $resultAt = $resultAtRaw?->copy();
+        if ($resultAt && $sentAt && $resultAt->lt($sentAt)) {
+            $resultAt = $sentAt->copy();
+        }
+        if ($resultAt && $requestedAt && $resultAt->lt($requestedAt)) {
+            $resultAt = $requestedAt->copy();
+        }
+
+        $processingAtRaw = $isWalletDestination
+            ? ($succeeded ? ($refund->processed_at ?: $sentAt) : ($refund->last_reconciled_at ?: $sentAt))
+            : ($refund->last_reconciled_at ?: $refund->gateway_processed_at ?: ($succeeded ? $resultAt : null));
+        $processingAt = $processingAtRaw?->copy();
+        if ($processingAt && $sentAt && $processingAt->lt($sentAt)) {
+            $processingAt = $sentAt->copy();
+        }
+        if ($processingAt && $requestedAt && $processingAt->lt($requestedAt)) {
+            $processingAt = $requestedAt->copy();
+        }
+        if ($processingAt && $resultAt && $processingAt->gt($resultAt)) {
+            $processingAt = $resultAt->copy();
+        }
 
         $sentState = match (true) {
             $succeeded, $failed => 'done',
@@ -164,40 +208,65 @@ class RefundStatusPresenter
             default => 'pending',
         };
 
+        $sentLabel = match (true) {
+            $isWalletDestination, $isBankTransfer => 'Tujuan dipilih',
+            default => 'Dikirim',
+        };
+        $sentDescription = match (true) {
+            $isWalletDestination => 'Tujuan pengembalian dana ke Saldo BimbelKu telah dipilih.',
+            $isBankTransfer => 'Rekening tujuan pengembalian dana telah dipilih.',
+            default => 'Permintaan diteruskan ke penyedia pembayaran.',
+        };
+
+        $processingLabel = match (true) {
+            $isWalletDestination => 'Diproses ke Saldo BimbelKu',
+            $isBankTransfer => 'Diproses oleh Admin',
+            default => 'Sedang diproses',
+        };
+        $processingDescription = match (true) {
+            $isWalletDestination && $failed => 'Pemrosesan saldo terhenti. Silakan ajukan ulang ke Saldo BimbelKu atau hubungi bantuan.',
+            $isWalletDestination => 'Sistem memproses pengkreditan ke Saldo BimbelKu.',
+            $isBankTransfer && $failed => 'Pemrosesan transfer manual gagal atau ditolak.',
+            $isBankTransfer => 'Tim Admin BimbelKu memproses transfer ke rekening tujuan.',
+            $failed => 'Pemrosesan berhenti karena penyedia pembayaran menolak permintaan.',
+            default => 'Penyedia pembayaran memproses pengembalian dana.',
+        };
+
+        $resultDescription = match (true) {
+            $succeeded && $isWalletDestination => 'Dana dikreditkan ke Saldo BimbelKu.',
+            $succeeded => 'Dana sudah dikembalikan.',
+            $failed => self::failureMessage($refund),
+            default => 'Hasil akhir akan diperbarui otomatis.',
+        };
+
         return [
             [
                 'key' => 'requested',
                 'label' => 'Pengajuan',
                 'state' => 'done',
-                'at' => self::iso($refund->created_at),
+                'at' => self::iso($requestedAt),
                 'description' => 'Refund diajukan dan diverifikasi sistem.',
             ],
             [
                 'key' => 'sent',
-                'label' => 'Dikirim',
+                'label' => $sentLabel,
                 'state' => $sentState,
                 'at' => self::iso($sentAt),
-                'description' => 'Permintaan diteruskan ke penyedia pembayaran.',
+                'description' => $sentDescription,
             ],
             [
                 'key' => 'processing',
-                'label' => 'Sedang diproses',
+                'label' => $processingLabel,
                 'state' => $processingState,
                 'at' => self::iso($processingAt),
-                'description' => $failed
-                    ? 'Pemrosesan berhenti karena penyedia pembayaran menolak permintaan.'
-                    : 'Penyedia pembayaran memproses pengembalian dana.',
+                'description' => $processingDescription,
             ],
             [
                 'key' => 'result',
                 'label' => $succeeded ? 'Berhasil' : ($failed ? 'Gagal' : 'Berhasil / gagal'),
                 'state' => $resultState,
                 'at' => self::iso($resultAt),
-                'description' => match (true) {
-                    $succeeded => 'Dana sudah dikembalikan.',
-                    $failed => self::failureMessage($refund),
-                    default => 'Hasil akhir akan diperbarui otomatis.',
-                },
+                'description' => $resultDescription,
             ],
         ];
     }

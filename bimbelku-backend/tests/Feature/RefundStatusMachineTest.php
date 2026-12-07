@@ -9,6 +9,8 @@ use App\Models\Order;
 use App\Models\Refund;
 use App\Models\User;
 use App\Services\XenditMoneyMovementService;
+use App\Support\RefundStatusPresenter;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
@@ -414,6 +416,50 @@ class RefundStatusMachineTest extends TestCase
         }
 
         $this->assertSame('pending', $refund->fresh()->status, 'galat sementara tidak boleh mematikan refund');
+    }
+
+    public function test_wallet_destination_timeline_uses_internal_wallet_copy_and_monotonic_timestamps(): void
+    {
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+        $order = $this->order($student, 'INV-WALLET-TIMELINE');
+        $order->forceFill(['gateway_channel_code' => 'MANDIRI_DIRECT_DEBIT'])->save();
+
+        // Simulate an earlier failed gateway attempt at 16:02 followed by a switch to Saldo BimbelKu at 16:12.
+        $refund = new Refund;
+        $refund->forceFill([
+            'order_id' => $order->id,
+            'user_id' => $student->id,
+            'amount' => 150000,
+            'reason' => 'Tutor tidak ditemukan',
+            'source_type' => 'no_teacher',
+            'status' => 'paid',
+            'payment_provider' => 'xendit',
+            'destination_method' => 'bimbelku_balance',
+            'destination_selected_at' => Carbon::parse('2026-12-05 16:12:00', 'Asia/Jakarta'),
+            'last_reconciled_at' => Carbon::parse('2026-12-05 16:02:00', 'Asia/Jakarta'),
+            'gateway_processed_at' => Carbon::parse('2026-12-05 16:02:00', 'Asia/Jakarta'),
+            'processed_at' => Carbon::parse('2026-12-05 16:12:00', 'Asia/Jakarta'),
+            'created_at' => Carbon::parse('2026-12-05 16:02:00', 'Asia/Jakarta'),
+            'updated_at' => Carbon::parse('2026-12-05 16:12:00', 'Asia/Jakarta'),
+        ]);
+        $refund->save();
+
+        $presented = RefundStatusPresenter::present($refund->fresh('order'));
+        $timeline = $presented['timeline'];
+
+        $this->assertCount(4, $timeline);
+        $this->assertSame('Tujuan dipilih', $timeline[1]['label']);
+        $this->assertSame('Diproses ke Saldo BimbelKu', $timeline[2]['label']);
+        $this->assertSame('Dana dikreditkan ke Saldo BimbelKu.', $timeline[3]['description']);
+
+        $allCopy = json_encode($timeline);
+        $this->assertStringNotContainsString('penyedia pembayaran', (string) $allCopy);
+
+        $timestamps = array_map(fn (array $step) => Carbon::parse($step['at'])->getTimestamp(), $timeline);
+        $this->assertLessThanOrEqual($timestamps[1], $timestamps[0]);
+        $this->assertLessThanOrEqual($timestamps[2], $timestamps[1]);
+        $this->assertLessThanOrEqual($timestamps[3], $timestamps[2]);
+        $this->assertGreaterThanOrEqual($timestamps[1], Carbon::parse($presented['last_reconciled_at'])->getTimestamp());
     }
 
     private function order(User $student, string $code): Order

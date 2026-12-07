@@ -5,6 +5,8 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   Copy,
   CreditCard,
@@ -308,6 +310,8 @@ export default function TransactionHistory() {
   const [refundChoice, setRefundChoice] = useState<{ refund: RefundItem; method: "bimbelku_balance" | "xendit_original" } | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
   const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
+  const [showAllMutations, setShowAllMutations] = useState(false);
+  const [expandedRefundIds, setExpandedRefundIds] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
     void load();
@@ -499,6 +503,39 @@ export default function TransactionHistory() {
     }
   };
 
+  const deduplicatedWalletTransactions = useMemo(() => {
+    const captureKeys = new Set<string>();
+    for (const tx of wallet.transactions) {
+      const isCapture = tx.type === "payment_capture" || tx.description.startsWith("Saldo BimbelKu diterapkan ke tagihan ");
+      if (!isCapture) continue;
+      const orderCode = tx.order?.order_id || tx.description.replace("Saldo BimbelKu diterapkan ke tagihan ", "").trim();
+      if (orderCode) {
+        captureKeys.add(`${orderCode}|${Number(tx.amount || 0).toFixed(2)}`);
+      }
+    }
+    return wallet.transactions.filter((tx) => {
+      const isReserve = tx.type === "payment_reserve" || tx.description.startsWith("Saldo dialokasikan untuk tagihan ");
+      if (!isReserve) return true;
+      const orderCode = tx.order?.order_id || tx.description.replace("Saldo dialokasikan untuk tagihan ", "").trim();
+      if (!orderCode) return true;
+      return !captureKeys.has(`${orderCode}|${Number(tx.amount || 0).toFixed(2)}`);
+    });
+  }, [wallet.transactions]);
+
+  const WALLET_MUTATIONS_PREVIEW_COUNT = 4;
+  const visibleWalletTransactions = showAllMutations
+    ? deduplicatedWalletTransactions
+    : deduplicatedWalletTransactions.slice(0, WALLET_MUTATIONS_PREVIEW_COUNT);
+
+  const toggleRefundExpanded = (refundId: number) => {
+    setExpandedRefundIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(refundId)) next.delete(refundId);
+      else next.add(refundId);
+      return next;
+    });
+  };
+
   const filtered = useMemo(
     () => filter === "all"
       ? orders
@@ -515,14 +552,34 @@ export default function TransactionHistory() {
           <div><p className="text-xs font-black uppercase tracking-[.2em] text-indigo-200">Keuangan murid</p><h1 className="mt-3 text-2xl font-black sm:text-3xl">Tagihan, transfer, refund, dan saldo</h1><p className="mt-2 text-sm text-indigo-100/70">Semua nominal dan status keputusan admin tercatat di sini.</p><Button onClick={() => void load()} variant="outline" className="mt-5 w-full rounded-xl border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white sm:w-auto"><RefreshCw size={16} className="mr-2" />Muat ulang</Button></div>
           <div className="rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-sm"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 text-indigo-200"><WalletCards size={20} /></span><div><p className="text-xs font-black uppercase tracking-wide text-indigo-200">Saldo BimbelKu</p><p className="mt-1 text-2xl font-black">{rupiah(wallet.balance)}</p></div></div>{wallet.reserved_balance > 0 && <p className="mt-3 rounded-xl bg-amber-300/10 px-3 py-2 text-xs font-bold text-amber-100">{rupiah(wallet.reserved_balance)} sedang ditahan untuk pembayaran yang diperiksa.</p>}<p className="mt-3 text-xs leading-5 text-indigo-100/70">Saldo kredit dari refund untuk Paket Belajar atau Kelas Bersama. Saldo tidak dapat ditarik tunai dan seluruh mutasinya tercatat otomatis.</p></div>
         </section>
-        {wallet.transactions.length > 0 && (
-          <section className="overflow-hidden rounded-[1.5rem] border border-indigo-100 bg-white">
-            <div className="border-b border-indigo-100 bg-indigo-50/70 px-4 py-3 sm:px-5">
-              <p className="text-sm font-black text-indigo-950">Riwayat mutasi Saldo BimbelKu</p>
-              <p className="mt-1 text-xs text-indigo-700">Setiap perubahan saldo dibuat oleh sistem dan tidak dapat diedit.</p>
+        {deduplicatedWalletTransactions.length > 0 && (
+          <section className="overflow-hidden rounded-[1.5rem] border border-indigo-100 bg-white" data-testid="wallet-mutations-section">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 bg-indigo-50/70 px-4 py-3 sm:px-5">
+              <div>
+                <p className="text-sm font-black text-indigo-950">Riwayat mutasi Saldo BimbelKu</p>
+                <p className="mt-1 text-xs text-indigo-700">Setiap perubahan saldo dibuat oleh sistem dan tidak dapat diedit.</p>
+              </div>
+              {deduplicatedWalletTransactions.length > WALLET_MUTATIONS_PREVIEW_COUNT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMutations((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-black text-indigo-700 hover:bg-indigo-50"
+                  data-testid="toggle-wallet-mutations"
+                >
+                  {showAllMutations ? (
+                    <>
+                      <ChevronUp size={14} />Tampilkan lebih ringkas
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown size={14} />Lihat semua mutasi ({deduplicatedWalletTransactions.length})
+                    </>
+                  )}
+                </button>
+              )}
             </div>
             <div className="divide-y divide-slate-100">
-              {wallet.transactions.slice(0, 20).map((transaction) => (
+              {visibleWalletTransactions.map((transaction) => (
                 <div key={transaction.id} className="flex flex-col justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
                   <div>
                     <p className="text-sm font-black text-slate-800">{transaction.description}</p>
@@ -557,6 +614,7 @@ export default function TransactionHistory() {
               // rejected attempts must not resurface refund destination cards.
               const showRefund = Boolean(refund) && !["cancelled", "rejected"].includes(refund!.status);
               const isSettledRefund = refund?.status === "paid";
+              const isRefundExpanded = Boolean(refund) && (!isSettledRefund || expandedRefundIds.has(refund!.id));
               const walletRefundAmount = isSettledRefund
                 ? (refund?.wallet_settled_amount ?? refund?.wallet_funded_amount ?? 0)
                 : (refund?.wallet_funded_amount ?? 0);
@@ -609,28 +667,32 @@ export default function TransactionHistory() {
                       </p>
                     )}
 
-                    {order.refund.timeline?.length ? (
-                      <RefundTimeline
-                        steps={order.refund.timeline.map((step, index) => (
-                          index === 0
-                          && (order.status === "refund_pending" || order.refund?.status === "pending")
-                          && !order.refund?.destination_method
-                          && !order.refund?.destination_selected_at
-                            ? {
-                                ...step,
-                                description: "Tiket refund dibuat · Menunggu pilihan tujuan pengembalian dana dari murid",
-                              }
-                            : step
-                        ))}
-                      />
-                    ) : (
-                      <dl className="mt-3 grid gap-2 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs sm:grid-cols-3">
-                        <div><dt className="font-bold text-slate-400">Diajukan</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.created_at)}</dd></div>
-                        <div><dt className="font-bold text-slate-400">Dikirim</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.gateway_submitted_at)}</dd></div>
-                        <div><dt className="font-bold text-slate-400">Diperbarui</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.last_reconciled_at || order.refund.gateway_processed_at || order.refund.updated_at)}</dd></div>
-                      </dl>
+                    {isRefundExpanded && (
+                      <>
+                        {order.refund.timeline?.length ? (
+                          <RefundTimeline
+                            steps={order.refund.timeline.map((step, index) => (
+                              index === 0
+                              && (order.status === "refund_pending" || order.refund?.status === "pending")
+                              && !order.refund?.destination_method
+                              && !order.refund?.destination_selected_at
+                                ? {
+                                    ...step,
+                                    description: "Tiket refund dibuat · Menunggu pilihan tujuan pengembalian dana dari murid",
+                                  }
+                                : step
+                            ))}
+                          />
+                        ) : (
+                          <dl className="mt-3 grid gap-2 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs sm:grid-cols-3">
+                            <div><dt className="font-bold text-slate-400">Diajukan</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.created_at)}</dd></div>
+                            <div><dt className="font-bold text-slate-400">Dikirim</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.gateway_submitted_at)}</dd></div>
+                            <div><dt className="font-bold text-slate-400">Diperbarui</dt><dd className="mt-1 font-black text-slate-700">{dateTime(order.refund.last_reconciled_at || order.refund.gateway_processed_at || order.refund.updated_at)}</dd></div>
+                          </dl>
+                        )}
+                        <p className="mt-2 text-[10px] font-bold text-slate-400">Terakhir diperiksa {dateTime(order.refund.last_reconciled_at || order.refund.updated_at)}</p>
+                      </>
                     )}
-                    <p className="mt-2 text-[10px] font-bold text-slate-400">Terakhir diperiksa {dateTime(order.refund.last_reconciled_at || order.refund.updated_at)}</p>
 
                     {order.refund.can_switch_to_balance && (
                       <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
@@ -712,7 +774,7 @@ export default function TransactionHistory() {
                       </div>
                     )}
 
-                    {order.refund.destination_selected_at && order.refund.status !== "failed" && (
+                    {order.refund.destination_selected_at && order.refund.status !== "failed" && isRefundExpanded && (
                       <div className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3">
                         <div className="flex items-start gap-2">
                           <ShieldCheck size={17} className="mt-0.5 shrink-0 text-violet-600" />
@@ -728,6 +790,25 @@ export default function TransactionHistory() {
                           </div>
                         </div>
                       </div>
+                    )}
+
+                    {isSettledRefund && (
+                      <button
+                        type="button"
+                        onClick={() => toggleRefundExpanded(order.refund!.id)}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-white px-3 py-1.5 text-xs font-black text-violet-800 hover:bg-violet-100/60"
+                        data-testid={`toggle-refund-timeline-${order.id}`}
+                      >
+                        {isRefundExpanded ? (
+                          <>
+                            <ChevronUp size={14} />Sembunyikan linimasa refund
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={14} />Lihat linimasa refund
+                          </>
+                        )}
+                      </button>
                     )}
                   </div>
                 )}
