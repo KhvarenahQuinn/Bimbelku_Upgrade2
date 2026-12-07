@@ -944,7 +944,7 @@ export default function PaymentPage() {
   }
 
   if (state === "refund_pending" || state === "refunded") {
-    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : "Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memilih tujuan: Saldo BimbelKu atau metode pembayaran asal. Pembayaran via Xendit (QRIS, e-wallet, VA) dikembalikan otomatis ke metode asal."} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
+    return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : "Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memilih tujuan: Saldo BimbelKu atau metode pembayaran asal. Auto-refund ke metode asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, dan OVO sekali bayar, pengembalian diproses ke Saldo BimbelKu (instan) atau transfer manual Admin."} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
   }
 
   if (state === "expired" || state === "cancelled" || !order || !settings) {
@@ -1073,7 +1073,24 @@ export default function PaymentPage() {
                   </div>
                 )}
                 <div className="flex items-center gap-3 text-[10px] font-black uppercase tracking-widest text-slate-400"><span className="h-px flex-1 bg-slate-200" />atau<span className="h-px flex-1 bg-slate-200" /></div>
-                {!useWallet && <button type="button" disabled={submitting || paymentExpired || !settings.xendit_configured} onClick={() => void openXenditCheckout()} className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition hover:border-[#d45e27] hover:bg-[#fff8f3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d45e27] disabled:cursor-not-allowed disabled:opacity-50"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#fff0e6] text-[#bb5526]"><CreditCard size={20} /></div><div className="min-w-0"><p className="font-bold text-slate-900">{submitting ? "Menyiapkan metode…" : "Lanjut ke Xendit"}</p><p className="text-xs leading-5 text-slate-500">Pilih QRIS, VA, atau e-wallet di halaman pembayaran aman</p></div>{submitting ? <Loader2 size={18} className="ml-auto shrink-0 animate-spin text-[#d45e27]" /> : <ArrowRight size={18} className="ml-auto shrink-0 text-[#d45e27]" />}</button>}
+                <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="xendit-payment-card">
+                  {!useWallet && <button type="button" disabled={submitting || paymentExpired || !settings.xendit_configured} onClick={() => void openXenditCheckout()} className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition hover:border-[#d45e27] hover:bg-[#fff8f3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d45e27] disabled:cursor-not-allowed disabled:opacity-50"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#fff0e6] text-[#bb5526]"><CreditCard size={20} /></div><div className="min-w-0"><p className="font-bold text-slate-900">{submitting ? "Menyiapkan metode…" : "Lanjut ke Xendit"}</p><p className="text-xs leading-5 text-slate-500">Pilih QRIS, VA, atau e-wallet di halaman pembayaran aman</p></div>{submitting ? <Loader2 size={18} className="ml-auto shrink-0 animate-spin text-[#d45e27]" /> : <ArrowRight size={18} className="ml-auto shrink-0 text-[#d45e27]" />}</button>}
+                  {(!useWallet || externalDue > 0.01) && (
+                    <div className={`${!useWallet ? "mt-3 " : ""}rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs leading-5 text-slate-700`} data-testid="xendit-refund-eligibility-notice">
+                      <p className="font-black text-[#102b3f]">Ketentuan pengembalian dana (refund) kanal Xendit</p>
+                      <ul className="mt-1.5 space-y-1">
+                        <li>
+                          <strong className="text-emerald-800">Auto-refund ke metode asal tersedia untuk:</strong>{" "}
+                          QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu.
+                        </li>
+                        <li>
+                          <strong className="text-amber-900">Tidak mendukung auto-refund penyedia (Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, OVO sekali bayar):</strong>{" "}
+                          jika terjadi pembatalan, pengembalian dana diproses ke <strong>Saldo BimbelKu (instan)</strong> atau <strong>transfer manual Admin</strong>.
+                        </li>
+                      </ul>
+                    </div>
+                  )}
+                </div>
                 <div className="flex items-start gap-3 rounded-xl bg-[#f4f7fa] p-4 text-sm leading-6 text-slate-600"><CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />Status diperbarui otomatis setelah pembayaran berhasil. Kamu tidak perlu mengunggah bukti transfer.</div>
               </div>
               {legacyCheckoutUrl && <><a href={legacyCheckoutUrl} target="_blank" rel="noopener noreferrer" className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#d45e27] px-4 text-sm font-black text-white hover:bg-[#b84b1b]">Lanjutkan ke halaman pembayaran<ArrowRight size={17} /></a><p className="mt-2 text-center text-xs leading-5 text-slate-500">Selesaikan pembayaran di halaman aman penyedia pembayaran. Setelah selesai, kembali ke sini untuk melihat status tagihan. Tautan ini membuka tagihan yang sama.</p></>}

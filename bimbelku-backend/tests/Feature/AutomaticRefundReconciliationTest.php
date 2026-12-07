@@ -123,7 +123,7 @@ class AutomaticRefundReconciliationTest extends TestCase
             'status' => 'refund_pending',
             'gateway_payment_request_id' => 'pr-'.$code, 'gateway_payment_id' => 'py-'.$code,
         ]);
-        $order->forceFill(['payment_provider' => 'xendit'])->save();
+        $order->forceFill(['payment_provider' => 'xendit', 'gateway_channel_code' => 'QRIS'])->save();
 
         $refund = Refund::create([
             'order_id' => $order->id,

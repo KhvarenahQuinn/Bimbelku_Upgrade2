@@ -354,10 +354,12 @@ class OrderController extends Controller
                     ->orWhere('order_id', 'not like', 'DEMO-RENEW-OLD-%');
             })
             ->with([
-                'refund',
-                'refunds' => fn ($query) => $query->where('status', 'paid')->orderBy('id'),
+                'refund.walletTransaction',
+                'refunds' => fn ($query) => $query->where('status', 'paid')->with('walletTransaction')->orderBy('id'),
                 'learningPackage.plan',
-                'cheapClassEnrollment.cheapClass',
+                'learningPackage.subjects.assignedTeacher:id,name',
+                'cheapClassEnrollment.cheapClass.teacher:id,name',
+                'booking.teacher:id,name',
             ])
             ->latest()
             ->paginate(20);
@@ -374,15 +376,33 @@ class OrderController extends Controller
             $orderKind = $isCheapClass ? 'cheap_class' : 'package';
             $cheapEnrollment = $order->cheapClassEnrollment;
             $cheapClass = $cheapEnrollment?->cheapClass;
-            $presentation = $this->buildReceiptPresentation($order, $xenditChannelCodes[$order->id] ?? null);
+            $channelCode = $xenditChannelCodes[$order->id] ?? null;
+            $presentation = $this->buildReceiptPresentation($order, $channelCode);
+            $isXendit = in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true);
+            $supportsAutoRefund = $isXendit && XenditPaymentChannel::supportsAutoRefund($channelCode);
+            $refundPolicyNote = $isXendit
+                ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $order->payment_provider)
+                : null;
             $refundPayload = null;
             if ($order->refund) {
                 $breakdown = $order->refund->tenderBreakdown();
-                $refundPayload = array_merge($order->refund->toArray(), RefundStatusPresenter::present($order->refund), [
-                    'wallet_funded_amount' => $breakdown['wallet_funded_amount'],
-                    'external_funded_amount' => $breakdown['external_funded_amount'],
-                ]);
+                $dest = $order->refund->destinationBreakdown();
+                $refundPayload = array_merge(
+                    $order->refund->toArray(),
+                    RefundStatusPresenter::present($order->refund, $channelCode, true),
+                    [
+                        'wallet_funded_amount' => $breakdown['wallet_funded_amount'],
+                        'external_funded_amount' => $breakdown['external_funded_amount'],
+                        'wallet_settled_amount' => $dest['wallet_settled_amount'],
+                        'external_settled_amount' => $dest['external_settled_amount'],
+                    ]
+                );
             }
+            $refundReceiptEligible = in_array((string) $order->status, self::REFUND_RECEIPT_ELIGIBLE_STATUSES, true)
+                && $order->refunds->contains(fn (Refund $refund) => (string) $refund->status === 'paid');
+            $refundSummary = $refundReceiptEligible
+                ? $this->buildRefundReceiptPresentation($order, $order->refunds, $channelCode)
+                : null;
 
             return [
                 'id' => $order->id,
@@ -395,7 +415,7 @@ class OrderController extends Controller
                 'paid_at' => $presentation['paid_at'],
                 'payment_proof_url' => $order->payment_proof_url,
                 'subject' => $details['subject'] ?? '-',
-                'tutor_name' => $details['teacher_name'] ?? '-',
+                'tutor_name' => $presentation['tutor_name'],
                 'type' => ucfirst((string) ($details['method'] ?? 'online')).' · '.(
                     $orderKind === 'cheap_class'
                         ? 'Kelas Kelompok'
@@ -419,11 +439,14 @@ class OrderController extends Controller
                 'external_received_amount' => $presentation['external_received_amount'],
                 'settled_external_amount' => $presentation['settled_external_amount'],
                 'payment_provider' => $order->payment_provider,
+                'gateway_channel_code' => $channelCode,
                 'payment_channel_label' => $presentation['payment_channel_label'],
+                'supports_auto_refund' => $supportsAutoRefund,
+                'refund_policy_note' => $refundPolicyNote,
                 'payment_reference' => $presentation['payment_reference'],
                 'receipt_eligible' => $presentation['receipt_eligible'],
-                'refund_receipt_eligible' => in_array((string) $order->status, self::REFUND_RECEIPT_ELIGIBLE_STATUSES, true)
-                    && $order->refunds->contains(fn (Refund $refund) => (string) $refund->status === 'paid'),
+                'refund_receipt_eligible' => $refundReceiptEligible,
+                'refund_summary' => $refundSummary,
                 'gateway_status' => $order->gateway_status,
                 'gateway_session_id' => $order->gateway_session_id,
                 'gateway_expires_at' => $order->gateway_expires_at?->toIso8601String(),
@@ -447,7 +470,14 @@ class OrderController extends Controller
                 $query->whereNull('order_id')
                     ->orWhere('order_id', 'not like', 'DEMO-RENEW-OLD-%');
             })
-            ->with(['user:id,name,email', 'learningPackage.plan', 'cheapClassEnrollment.cheapClass', 'refund'])
+            ->with([
+                'user:id,name,email',
+                'learningPackage.plan',
+                'learningPackage.subjects.assignedTeacher:id,name',
+                'cheapClassEnrollment.cheapClass.teacher:id,name',
+                'booking.teacher:id,name',
+                'refund',
+            ])
             ->firstOrFail();
 
         if (! in_array((string) $record->status, self::RECEIPT_ELIGIBLE_STATUSES, true)) {
@@ -515,7 +545,9 @@ class OrderController extends Controller
             ->with([
                 'user:id,name,email',
                 'learningPackage.plan',
-                'cheapClassEnrollment.cheapClass',
+                'learningPackage.subjects.assignedTeacher:id,name',
+                'cheapClassEnrollment.cheapClass.teacher:id,name',
+                'booking.teacher:id,name',
                 'refunds' => fn ($query) => $query
                     ->where('status', 'paid')
                     ->with('walletTransaction')
@@ -586,48 +618,38 @@ class OrderController extends Controller
      */
     private function resolveXenditChannelCodes(Collection $orders): array
     {
-        $orderIds = $orders
-            ->filter(fn (Order $order) => in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true))
-            ->pluck('id')
-            ->all();
-        if ($orderIds === []) {
-            return [];
+        return XenditPaymentChannel::resolveForOrders($orders);
+    }
+
+    /**
+     * Resolve live locked tutor name across Kelas Bersama, LearningPackage, and
+     * Booking while suppressing checkout-time placeholder strings.
+     */
+    private function resolveLiveTutorName(Order $order, array $details): string
+    {
+        $placeholders = [
+            '',
+            '-',
+            'tutor diumumkan setelah kelas dikonfirmasi',
+            'dicari setelah pembayaran',
+            'tutor ditentukan setelah pembayaran',
+        ];
+
+        $candidates = [
+            $order->cheapClassEnrollment?->cheapClass?->teacher?->name,
+            $order->learningPackage?->subjects?->pluck('assignedTeacher.name')->filter()->unique()->implode(', '),
+            $order->booking?->teacher?->name,
+            $details['teacher_name'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            $trimmed = trim((string) $candidate);
+            if ($trimmed !== '' && ! in_array(mb_strtolower($trimmed), $placeholders, true)) {
+                return $trimmed;
+            }
         }
 
-        $codes = [];
-        PaymentGatewayEvent::query()
-            ->whereIn('order_id', $orderIds)
-            ->where('provider', 'xendit')
-            // Only an accepted event proves how the money arrived. A failed or
-            // ignored attempt must not relabel a receipt.
-            ->where('status', 'processed')
-            ->orderByDesc('id')
-            ->get(['id', 'order_id', 'payload'])
-            ->each(function (PaymentGatewayEvent $event) use (&$codes) {
-                $orderId = (int) $event->order_id;
-                if (isset($codes[$orderId])) {
-                    return;
-                }
-                $code = XenditPaymentChannel::codeFromPayload(is_array($event->payload) ? $event->payload : null);
-                if ($code !== null) {
-                    $codes[$orderId] = $code;
-                }
-            });
-
-        // Orders settled by the return page or by polling have no webhook row:
-        // the settlement service stores the channel on the order instead.
-        $orders->each(function (Order $order) use (&$codes) {
-            $orderId = (int) $order->id;
-            if (isset($codes[$orderId])) {
-                return;
-            }
-            $stored = $order->gateway_channel_code;
-            if (is_string($stored) && trim($stored) !== '') {
-                $codes[$orderId] = trim($stored);
-            }
-        });
-
-        return $codes;
+        return '-';
     }
 
     /**
@@ -660,10 +682,13 @@ class OrderController extends Controller
                 ? round(max(0, $amount - $walletAppliedAmount), 2)
                 : 0.0);
 
+        $xenditLabel = XenditPaymentChannel::label($xenditChannelCode);
         $paymentChannelLabel = match ($order->payment_provider) {
             'bimbelku_wallet' => 'Saldo BimbelKu',
-            'xendit' => XenditPaymentChannel::label($xenditChannelCode),
-            'wallet_plus_xendit' => 'Saldo BimbelKu + Xendit',
+            'xendit' => $xenditLabel,
+            'wallet_plus_xendit' => ($xenditChannelCode !== null && $xenditLabel !== XenditPaymentChannel::FALLBACK)
+                ? 'Saldo BimbelKu + '.$xenditLabel
+                : 'Saldo BimbelKu + Xendit',
             'manual_transfer' => 'Transfer Manual',
             'wallet_plus_manual_transfer' => 'Saldo BimbelKu + Transfer Manual',
             default => $walletAppliedAmount > 0 && $settledExternalAmount <= 0 ? 'Saldo BimbelKu' : 'Pembayaran BimbelKu',
@@ -685,14 +710,14 @@ class OrderController extends Controller
             'paid' => ['label' => 'LUNAS', 'tone' => 'paid'],
             'refund_pending' => ['label' => 'PROSES REFUND', 'tone' => 'refund_pending'],
             'partially_refunded' => ['label' => 'REFUND SEBAGIAN', 'tone' => 'refunded'],
-            'refunded' => ['label' => 'DANA DIKEMBALIKAN', 'tone' => 'refunded'],
+            'refunded' => ['label' => 'REFUND SELESAI', 'tone' => 'refunded'],
             default => ['label' => strtoupper((string) $order->status), 'tone' => 'other'],
         };
 
         return [
             'order_code' => $order->order_id ?: 'ORD-'.$order->id,
             'subject' => trim((string) ($details['subject'] ?? '')) ?: 'Kelas BimbelKu',
-            'tutor_name' => trim((string) ($details['teacher_name'] ?? '')) ?: '-',
+            'tutor_name' => $this->resolveLiveTutorName($order, $details),
             'package_name' => $order->learningPackage?->plan?->name
                 ?? ($details['package_name'] ?? ($isCheapClass ? ($order->cheapClassEnrollment?->cheapClass?->title ?? 'Kelas Bersama') : null)),
             'learning_mode' => $learningMode,
@@ -735,14 +760,15 @@ class OrderController extends Controller
         $latestCompletedAt = null;
         $items = [];
         $destinations = [];
+        $externalDestinations = [];
         $references = [];
         $reasons = [];
 
         foreach ($paidRefunds as $refund) {
-            $breakdown = $refund->tenderBreakdown();
+            $breakdown = $refund->destinationBreakdown();
             $amount = round((float) $breakdown['total_amount'], 2);
-            $walletPart = round((float) $breakdown['wallet_funded_amount'], 2);
-            $externalPart = round((float) $breakdown['external_funded_amount'], 2);
+            $walletPart = round((float) $breakdown['wallet_settled_amount'], 2);
+            $externalPart = round((float) $breakdown['external_settled_amount'], 2);
 
             $totalRefunded = round($totalRefunded + $amount, 2);
             $totalWalletRefunded = round($totalWalletRefunded + $walletPart, 2);
@@ -755,6 +781,10 @@ class OrderController extends Controller
                 $originalExternalLabel
             );
             $destinations[] = $destinationLabel;
+
+            if ($externalPart > 0.009) {
+                $externalDestinations[] = $this->formatExternalRefundChannelLabel($refund, $originalExternalLabel);
+            }
 
             $reference = $refund->gateway_refund_id
                 ?: ($refund->refund_code
@@ -780,6 +810,8 @@ class OrderController extends Controller
                 'destination_label' => $destinationLabel,
                 'completed_at_wib_label' => $completedWib ? $completedWib->format('d M Y, H:i').' WIB' : '-',
                 'amount' => $amount,
+                'wallet_settled_amount' => $walletPart,
+                'external_settled_amount' => $externalPart,
                 'wallet_funded_amount' => $walletPart,
                 'external_funded_amount' => $externalPart,
                 'reason' => $reasonText !== '' ? $reasonText : 'Pengembalian dana transaksi',
@@ -791,16 +823,21 @@ class OrderController extends Controller
         $netPaidAmount = round(max(0, $originalAmount - $totalRefunded), 2);
 
         $uniqueDestinations = array_values(array_unique($destinations));
+        $uniqueExternalDestinations = array_values(array_unique($externalDestinations));
         $uniqueReferences = array_values(array_unique($references));
         $uniqueReasons = array_values(array_unique($reasons));
 
         return array_merge($base, [
-            'refund_status_label' => $isPartial ? 'REFUND SEBAGIAN' : 'DI-REFUND',
+            'refund_status_label' => $isPartial ? 'REFUND SEBAGIAN' : 'REFUND SELESAI',
             'refund_status_tone' => $isPartial ? 'partial' : 'full',
+            'original_payment_channel_label' => $base['payment_channel_label'],
             'original_amount' => $originalAmount,
             'total_refunded_amount' => $totalRefunded,
             'total_wallet_refunded_amount' => $totalWalletRefunded,
             'total_external_refunded_amount' => $totalExternalRefunded,
+            'external_destination_label' => $uniqueExternalDestinations !== []
+                ? implode('; ', $uniqueExternalDestinations)
+                : 'metode pembayaran asal / rekening',
             'net_paid_amount' => $netPaidAmount,
             'destination_label' => $uniqueDestinations !== [] ? implode('; ', $uniqueDestinations) : 'Saldo BimbelKu',
             'refund_reference' => $uniqueReferences !== [] ? implode(', ', $uniqueReferences) : '-',
@@ -808,6 +845,25 @@ class OrderController extends Controller
             'completed_at_wib_label' => $latestCompletedAt ? $latestCompletedAt->format('d M Y, H:i').' WIB' : '-',
             'refund_items' => $items,
         ]);
+    }
+
+    private function formatExternalRefundChannelLabel(Refund $refund, string $originalExternalLabel): string
+    {
+        if ((string) $refund->destination_method === 'bank_transfer') {
+            $rawAccount = preg_replace('/\s+/', '', (string) $refund->destination_account_number);
+            $maskedAccount = '';
+            if (is_string($rawAccount) && $rawAccount !== '') {
+                $maskedAccount = strlen($rawAccount) > 4
+                    ? '****'.substr($rawAccount, -4)
+                    : '****';
+            }
+            $bankName = trim((string) $refund->destination_bank_name);
+
+            return 'Transfer Bank '.($bankName !== '' ? $bankName : 'Rekening Tujuan')
+                .($maskedAccount !== '' ? ' ('.$maskedAccount.')' : '');
+        }
+
+        return 'Metode pembayaran asal ('.$originalExternalLabel.')';
     }
 
     private function formatRefundDestinationLabel(
@@ -822,24 +878,9 @@ class OrderController extends Controller
             return 'Saldo BimbelKu';
         }
 
-        if ($method === 'bank_transfer') {
-            $rawAccount = preg_replace('/\s+/', '', (string) $refund->destination_account_number);
-            $maskedAccount = '';
-            if (is_string($rawAccount) && $rawAccount !== '') {
-                $maskedAccount = strlen($rawAccount) > 4
-                    ? '****'.substr($rawAccount, -4)
-                    : '****';
-            }
-            $bankName = trim((string) $refund->destination_bank_name);
-            $bankLabel = 'Transfer Bank '.($bankName !== '' ? $bankName : 'Rekening Tujuan')
-                .($maskedAccount !== '' ? ' ('.$maskedAccount.')' : '');
+        $externalLabel = $this->formatExternalRefundChannelLabel($refund, $originalExternalLabel);
 
-            return $walletPart > 0.009 ? 'Saldo BimbelKu + '.$bankLabel : $bankLabel;
-        }
-
-        $originLabel = 'Metode pembayaran asal ('.$originalExternalLabel.')';
-
-        return $walletPart > 0.009 ? 'Saldo BimbelKu + '.$originLabel : $originLabel;
+        return $walletPart > 0.009 ? 'Saldo BimbelKu + '.$externalLabel : $externalLabel;
     }
 
     private function payCheapClass(Request $request, Order $order, array $validated, CheapClassService $cheapClassService, PaymentReconciliationService $reconciliation, UploadSecurityService $uploads)

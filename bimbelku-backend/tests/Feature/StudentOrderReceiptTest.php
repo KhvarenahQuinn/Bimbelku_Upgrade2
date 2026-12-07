@@ -824,7 +824,7 @@ class StudentOrderReceiptTest extends TestCase
 
         $this->assertStringContainsString('Nota Pengembalian Dana', $html);
         $this->assertStringContainsString('Bukti Refund Internal (Bukan Faktur Pajak)', $html);
-        $this->assertStringContainsString('DI-REFUND', $html);
+        $this->assertStringContainsString('REFUND SELESAI', $html);
         $this->assertStringContainsString('ORD-REF-FULL-001', $html);
         $this->assertStringContainsString('Siti Aisyah', $html);
         $this->assertStringContainsString('siti@example.com', $html);

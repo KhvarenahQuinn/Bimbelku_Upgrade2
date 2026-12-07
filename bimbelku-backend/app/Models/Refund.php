@@ -171,6 +171,44 @@ class Refund extends Model
         ];
     }
 
+    /**
+     * Derive settled wallet vs. external refund amounts from destination_method
+     * (cross-checked against walletTransaction) without altering tenderBreakdown().
+     *
+     * @return array{total_amount:float,wallet_settled_amount:float,external_settled_amount:float}
+     */
+    public function destinationBreakdown(): array
+    {
+        $tender = $this->tenderBreakdown();
+        $total = $tender['total_amount'];
+        $walletTxn = $this->relationLoaded('walletTransaction')
+            ? $this->getRelation('walletTransaction')
+            : $this->walletTransaction()->first();
+        $walletTxnAmount = $walletTxn ? round(max(0, (float) $walletTxn->amount), 2) : null;
+
+        $method = (string) $this->destination_method;
+        if ($method === 'bimbelku_balance') {
+            $walletSettled = $walletTxnAmount !== null
+                ? min($total, $walletTxnAmount)
+                : $total;
+        } elseif (in_array($method, ['xendit_original', 'bank_transfer'], true)) {
+            $walletSettled = $walletTxnAmount !== null
+                ? min($total, $walletTxnAmount)
+                : min($total, $tender['wallet_funded_amount']);
+        } else {
+            $walletSettled = $walletTxnAmount !== null
+                ? min($total, $walletTxnAmount)
+                : $tender['wallet_funded_amount'];
+        }
+        $externalSettled = round(max(0, $total - $walletSettled), 2);
+
+        return [
+            'total_amount' => $total,
+            'wallet_settled_amount' => $walletSettled,
+            'external_settled_amount' => $externalSettled,
+        ];
+    }
+
     public function getProofUrlAttribute(): ?string
     {
         return $this->proof ? "refunds/{$this->id}/proof" : null;

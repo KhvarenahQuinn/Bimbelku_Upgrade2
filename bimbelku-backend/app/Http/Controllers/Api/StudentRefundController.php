@@ -131,6 +131,8 @@ class StudentRefundController extends Controller
             'refund' => array_merge($selected->toArray(), $presented, [
                 'wallet_funded_amount' => $selected->tenderBreakdown()['wallet_funded_amount'],
                 'external_funded_amount' => $selected->tenderBreakdown()['external_funded_amount'],
+                'wallet_settled_amount' => $selected->destinationBreakdown()['wallet_settled_amount'],
+                'external_settled_amount' => $selected->destinationBreakdown()['external_settled_amount'],
             ]),
         ]);
     }

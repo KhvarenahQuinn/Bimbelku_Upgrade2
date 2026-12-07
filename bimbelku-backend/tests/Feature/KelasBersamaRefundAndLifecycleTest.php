@@ -16,7 +16,9 @@ use App\Models\TeacherProfile;
 use App\Models\TeacherSubject;
 use App\Models\User;
 use App\Services\CheapClassService;
+use App\Support\RefundStatusPresenter;
 use App\Support\WalletLedgerSignature;
+use App\Support\XenditPaymentChannel;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -228,6 +230,186 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
         ], ['Idempotency-Key' => "refund-d-complete-again-{$refund->id}"]);
         $this->assertSame(1, CustomerWalletTransaction::query()->where('refund_id', $refund->id)->count());
         $this->assertSame((float) $refund->amount, (float) CustomerWallet::query()->where('user_id', $order->user_id)->value('current_balance'));
+    }
+
+    public function test_23_channel_xendit_capability_matrix_and_refund_guard_never_call_xendit_when_unsupported(): void
+    {
+        $autoRefundChannels = [
+            'CARDS',
+            'DANA',
+            'JENIUSPAY',
+            'QRIS',
+            'SHOPEEPAY',
+            'GOPAY',
+            'GOPAY_RECURRING',
+        ];
+        foreach ($autoRefundChannels as $channel) {
+            $this->assertTrue(
+                XenditPaymentChannel::supportsAutoRefund($channel),
+                "Expected supportsAutoRefund=true for {$channel}"
+            );
+            $this->assertStringContainsString(
+                'auto-refund',
+                (string) XenditPaymentChannel::refundPolicyNote($channel, 'xendit')
+            );
+        }
+
+        $nonAutoRefundChannels = [
+            // 11 Virtual Accounts
+            'BCA_VIRTUAL_ACCOUNT',
+            'BNC_VIRTUAL_ACCOUNT',
+            'INA_VIRTUAL_ACCOUNT',
+            'BNI_VIRTUAL_ACCOUNT',
+            'BRI_VIRTUAL_ACCOUNT',
+            'BSI_VIRTUAL_ACCOUNT',
+            'BSS_VIRTUAL_ACCOUNT',
+            'CIMB_VIRTUAL_ACCOUNT',
+            'MANDIRI_VIRTUAL_ACCOUNT',
+            'MUAMALAT_VIRTUAL_ACCOUNT',
+            'PERMATA_VIRTUAL_ACCOUNT',
+            // 1 Direct Debit (and aliases; must never be confused with CARDS)
+            'DD_MANDIRI',
+            'DC_MANDIRI',
+            'MANDIRI_DIRECT_DEBIT',
+            'Direct Debit Mandiri',
+            // 2 Retail / OTC
+            'ALFAMART',
+            'INDOMARET',
+            // 1 Non-refundable e-Wallet
+            'ASTRAPAY',
+            // 1 MIT-only e-Wallet (one-time CIT unsupported)
+            'OVO',
+            // Display alias & fail-safe null/unknown
+            'Xendit (Virtual Account Permata)',
+            null,
+            'UNKNOWN_FUTURE_CHANNEL',
+        ];
+        foreach ($nonAutoRefundChannels as $channel) {
+            $this->assertFalse(
+                XenditPaymentChannel::supportsAutoRefund($channel),
+                'Expected supportsAutoRefund=false for '.var_export($channel, true)
+            );
+            $note = XenditPaymentChannel::refundPolicyNote($channel, 'xendit');
+            $this->assertNotNull($note);
+            $this->assertStringContainsString('Saldo BimbelKu', $note);
+        }
+        $this->assertSame('Xendit (Direct Debit Mandiri)', XenditPaymentChannel::label('DD_MANDIRI'));
+        $this->assertSame('Xendit (Direct Debit Mandiri)', XenditPaymentChannel::label('Direct Debit Mandiri'));
+        $this->assertSame('Xendit (Virtual Account Permata)', XenditPaymentChannel::label('Xendit (Virtual Account Permata)'));
+
+        Carbon::setTestNow(Carbon::parse('2026-12-07 10:00:00', 'Asia/Jakarta'));
+        [$class] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        foreach (['PERMATA_VIRTUAL_ACCOUNT', 'DD_MANDIRI', 'ALFAMART', 'INDOMARET', 'ASTRAPAY', 'OVO'] as $idx => $channel) {
+            Http::fake();
+            [, $order] = $this->enrollPaid($class, "INV-KM-GUARD-{$idx}", "py-guard-{$idx}");
+            $order->forceFill(['gateway_channel_code' => $channel])->save();
+            $refund = Refund::create([
+                'order_id' => $order->id,
+                'user_id' => $order->user_id,
+                'amount' => 25000,
+                'reason' => 'Jumlah peserta terverifikasi belum mencapai kuota minimum.',
+                'status' => 'pending',
+            ]);
+            $order->update(['status' => 'refund_pending']);
+
+            $presented = RefundStatusPresenter::present($refund->fresh('order'));
+            $this->assertFalse($presented['supports_auto_refund']);
+            $this->assertStringContainsString('Saldo BimbelKu', (string) $presented['refund_policy_note']);
+
+            Sanctum::actingAs($order->user);
+            $res = $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+                'destination_method' => 'xendit_original',
+            ], ['Idempotency-Key' => "guard-test-{$idx}-{$refund->id}"])->assertOk();
+
+            $res->assertJsonPath('refund.status', 'failed');
+            $res->assertJsonPath('refund.supports_auto_refund', false);
+            $this->assertSame('CHANNEL_AUTO_REFUND_UNSUPPORTED', $refund->fresh()->gateway_failure_code);
+
+            // Critical invariant: Xendit /v3/refunds must NEVER be called.
+            Http::assertNothingSent();
+        }
+    }
+
+    public function test_receipt_api_and_nota_refund_pdf_render_destination_breakdown_and_wib_for_settled_va_wallet_refund(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 11:30:00', 'Asia/Jakarta'));
+        [$class, $tutor] = $this->createClassWithLockedTutor(['minimum_participants' => 2, 'maximum_participants' => 4]);
+
+        [, $order] = $this->enrollPaid($class, 'INV-KM-RCPT-VA-01', 'py-va-permata-rcpt');
+        $order->forceFill([
+            'gateway_channel_code' => 'PERMATA_VIRTUAL_ACCOUNT',
+            'gateway_paid_at' => Carbon::parse('2026-12-07 09:15:00', 'Asia/Jakarta'),
+            'class_details_snapshot' => [
+                'kind' => 'cheap_class',
+                'subject' => 'Matematika',
+                'teacher_name' => 'Tutor diumumkan setelah kelas dikonfirmasi',
+                'start_at' => $class->starts_at->toIso8601String(),
+            ],
+        ])->save();
+
+        $class->forceFill(['registration_deadline' => now()->subMinute(), 'status' => 'registration_closed'])->save();
+        app(CheapClassService::class)->finalizeIfReady($class->fresh());
+
+        $refund = Refund::query()->where('order_id', $order->id)->firstOrFail();
+
+        // Origin tender remains frozen at 0 wallet / 25000 external.
+        $this->assertSame(0.0, $refund->tenderBreakdown()['wallet_funded_amount']);
+        $this->assertSame(25000.0, $refund->tenderBreakdown()['external_funded_amount']);
+
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/student/refunds/{$refund->id}/destination", [
+            'destination_method' => 'bimbelku_balance',
+        ], ['Idempotency-Key' => "rcpt-va-wallet-{$refund->id}"])->assertOk();
+
+        $refund->refresh()->load('walletTransaction');
+        $this->assertSame('paid', $refund->status);
+
+        // tenderBreakdown() stays frozen, while destinationBreakdown() reflects wallet settlement.
+        $this->assertSame(0.0, $refund->tenderBreakdown()['wallet_funded_amount']);
+        $this->assertSame(25000.0, $refund->tenderBreakdown()['external_funded_amount']);
+        $this->assertSame(25000.0, $refund->destinationBreakdown()['wallet_settled_amount']);
+        $this->assertSame(0.0, $refund->destinationBreakdown()['external_settled_amount']);
+
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $order->id);
+        $this->assertNotNull($row);
+        $this->assertFalse((bool) $row['supports_auto_refund']);
+        $this->assertSame('Xendit (Virtual Account Permata)', $row['payment_channel_label']);
+        $this->assertStringContainsString('Virtual Account Permata', (string) $row['refund_policy_note']);
+        $this->assertSame($tutor->name, $row['tutor_name']);
+        $this->assertSame('REFUND SELESAI', $row['refund_summary']['refund_status_label']);
+        $this->assertSame(25000.0, (float) $row['refund_summary']['total_wallet_refunded_amount']);
+        $this->assertSame(0.0, (float) $row['refund_summary']['total_external_refunded_amount']);
+
+        $pdf = $this->get("/api/student/orders/{$order->id}/refund-receipt")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+
+        $controller = app(\App\Http\Controllers\Api\OrderController::class);
+        $method = new \ReflectionMethod($controller, 'buildRefundReceiptPresentation');
+        $method->setAccessible(true);
+        $presentation = $method->invoke(
+            $controller,
+            $order->fresh(['learningPackage.plan', 'cheapClassEnrollment.cheapClass.teacher']),
+            collect([$refund->fresh('walletTransaction')]),
+            'PERMATA_VIRTUAL_ACCOUNT'
+        );
+
+        $html = view('reports.refund-receipt', [
+            'order' => $order,
+            'student' => $order->user,
+            'receipt' => $presentation,
+            'generatedAt' => now()->timezone('Asia/Jakarta'),
+        ])->render();
+
+        $this->assertStringContainsString('REFUND SELESAI', $html);
+        $this->assertStringContainsString('Xendit (Virtual Account Permata)', $html);
+        $this->assertStringContainsString('Dikembalikan ke Saldo BimbelKu', $html);
+        $this->assertStringNotContainsString('Dikembalikan ke metode pembayaran asal', $html);
+        $this->assertStringContainsString('07 Dec 2026, 11:30 WIB', $html);
+        $this->assertStringContainsString($tutor->name, $html);
+        $this->assertStringNotContainsString('Tutor diumumkan setelah kelas dikonfirmasi', $html);
     }
 
     private function admin(): User

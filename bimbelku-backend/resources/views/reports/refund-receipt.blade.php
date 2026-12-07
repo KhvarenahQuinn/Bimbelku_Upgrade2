@@ -94,6 +94,16 @@
   </tr>
   <tr>
     <td>
+      <span class="meta-label">Metode Pembayaran Awal</span>
+      <span class="meta-value">{{ $receipt['original_payment_channel_label'] ?? ($receipt['payment_channel_label'] ?? '-') }}</span>
+    </td>
+    <td>
+      <span class="meta-label">Waktu Pembayaran Awal</span>
+      <span class="meta-value">{{ $receipt['paid_at_wib_label'] ?? '-' }}</span>
+    </td>
+  </tr>
+  <tr>
+    <td>
       <span class="meta-label">Referensi Refund</span>
       <span class="meta-value">{{ $receipt['refund_reference'] ?? '-' }}</span>
     </td>
@@ -152,7 +162,7 @@
   @endif
   @if ((float) ($receipt['total_external_refunded_amount'] ?? 0) > 0)
     <tr>
-      <td>Dikembalikan ke metode pembayaran asal / rekening</td>
+      <td>Dikembalikan ke {{ $receipt['external_destination_label'] ?? 'metode pembayaran asal / rekening' }}</td>
       <td class="amount">Rp {{ number_format((float) $receipt['total_external_refunded_amount'], 0, ',', '.') }}</td>
     </tr>
   @endif

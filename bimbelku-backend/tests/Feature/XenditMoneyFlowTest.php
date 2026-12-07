@@ -180,7 +180,7 @@ class XenditMoneyFlowTest extends TestCase
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'payment_provider' => 'xendit', 'gateway_session_id' => 'ps-test-1']);
 
         $order->forceFill([
-            'status' => 'refund_pending', 'payment_provider' => 'xendit',
+            'status' => 'refund_pending', 'payment_provider' => 'xendit', 'gateway_channel_code' => 'QRIS',
             'gateway_payment_request_id' => 'pr-test-1', 'gateway_payment_id' => 'py-test-1',
         ])->save();
         $refund = Refund::create(['order_id' => $order->id, 'user_id' => $student->id, 'amount' => 150000, 'reason' => 'Test Xendit', 'status' => 'pending']);
@@ -234,7 +234,7 @@ class XenditMoneyFlowTest extends TestCase
             'status' => 'refund_pending',
         ]);
         $order->forceFill([
-            'payment_provider' => 'xendit', 'gateway_payment_request_id' => 'pr-auto-1',
+            'payment_provider' => 'xendit', 'gateway_channel_code' => 'QRIS', 'gateway_payment_request_id' => 'pr-auto-1',
             'gateway_payment_id' => 'py-auto-1',
         ])->save();
         $refund = Refund::create([

@@ -47,6 +47,10 @@ interface RefundItem {
   destination_selected_at?: string | null;
   wallet_funded_amount?: number;
   external_funded_amount?: number;
+  wallet_settled_amount?: number;
+  external_settled_amount?: number;
+  supports_auto_refund?: boolean;
+  refund_policy_note?: string | null;
   gateway_status?: string | null;
   gateway_refund_id?: string | null;
   gateway_failure_code?: string | null;
@@ -101,10 +105,28 @@ interface OrderItem {
   external_received_amount?: number;
   settled_external_amount?: number;
   payment_provider?: string | null;
+  gateway_channel_code?: string | null;
   payment_channel_label?: string | null;
+  supports_auto_refund?: boolean;
+  refund_policy_note?: string | null;
   payment_reference?: string | null;
   receipt_eligible?: boolean;
   refund_receipt_eligible?: boolean;
+  refund_summary?: {
+    refund_status_label?: string;
+    refund_status_tone?: "full" | "partial";
+    original_payment_channel_label?: string | null;
+    original_amount?: number;
+    total_refunded_amount?: number;
+    total_wallet_refunded_amount?: number;
+    total_external_refunded_amount?: number;
+    external_destination_label?: string | null;
+    net_paid_amount?: number;
+    destination_label?: string;
+    refund_reference?: string;
+    refund_reason?: string;
+    completed_at_wib_label?: string;
+  } | null;
   enrollment_status?: string | null;
   cheap_class_status?: string | null;
   cheap_class_cancellation_reason?: string | null;
@@ -142,6 +164,18 @@ const statusInfo: Record<string, { label: string; className: string; icon: typeo
   partially_refunded: { label: "Refund sebagian", className: "bg-violet-50 text-violet-700", icon: CheckCircle2 },
   refunded: { label: "Refund selesai", className: "bg-violet-50 text-violet-700", icon: CheckCircle2 },
 };
+
+const isPlaceholderTutor = (name?: string | null) => {
+  const normalized = (name || "").trim().toLowerCase();
+  return !normalized || [
+    "-",
+    "tutor diumumkan setelah kelas dikonfirmasi",
+    "dicari setelah pembayaran",
+    "tutor ditentukan setelah pembayaran",
+  ].includes(normalized);
+};
+
+const formatTutorDisplay = (name?: string | null) => (isPlaceholderTutor(name) ? "Belum ditentukan" : name!.trim());
 
 const rupiah = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const refundStage = (refund: RefundItem) => {
@@ -522,12 +556,22 @@ export default function TransactionHistory() {
               // Only real refund records belong in the history. Cancelled or
               // rejected attempts must not resurface refund destination cards.
               const showRefund = Boolean(refund) && !["cancelled", "rejected"].includes(refund!.status);
-              const walletRefundAmount = refund?.wallet_funded_amount ?? 0;
-              const externalRefundAmount = refund?.external_funded_amount ?? refund?.amount ?? 0;
-              const canBankRefund = externalRefundAmount > 0.009;
+              const isSettledRefund = refund?.status === "paid";
+              const walletRefundAmount = isSettledRefund
+                ? (refund?.wallet_settled_amount ?? refund?.wallet_funded_amount ?? 0)
+                : (refund?.wallet_funded_amount ?? 0);
+              const externalRefundAmount = isSettledRefund
+                ? (refund?.external_settled_amount ?? refund?.external_funded_amount ?? 0)
+                : (refund?.external_funded_amount ?? refund?.amount ?? 0);
+              const tenderExternalAmount = refund?.external_funded_amount ?? refund?.amount ?? 0;
+              const canBankRefund = tenderExternalAmount > 0.009;
+              const isXenditOrder = ["xendit", "wallet_plus_xendit"].includes(order.payment_provider || "");
+              const refundSupportsAuto = (refund?.supports_auto_refund ?? order.supports_auto_refund) !== false;
+              const refundPolicyNote = refund?.refund_policy_note ?? order.refund_policy_note;
+              const canReturnToXenditOrigin = canBankRefund && (order.payment_provider !== "xendit" || refundSupportsAuto);
               return <article key={order.id} className="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm sm:rounded-[2rem] sm:p-5">
                 <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
-                  <div className="flex min-w-0 gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Receipt /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{order.order_id}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">{orderKindLabel(order.order_kind, order.renewal_of_id)}</span></div><h2 className="mt-1 truncate text-lg font-black text-slate-900">{order.subject}</h2><p className="mt-1 text-sm text-slate-500">{order.tutor_name} · {order.type}</p></div></div>
+                  <div className="flex min-w-0 gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Receipt /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{order.order_id}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-slate-600">{orderKindLabel(order.order_kind, order.renewal_of_id)}</span></div><h2 className="mt-1 truncate text-lg font-black text-slate-900">{order.subject}</h2><p className="mt-1 text-sm text-slate-500">{isPlaceholderTutor(order.tutor_name) ? order.type : `${order.tutor_name} · ${order.type}`}</p></div></div>
                   <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end"><div><p className="text-left text-xl font-black text-slate-900 md:text-right">{rupiah(order.amount)}</p><p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400 md:justify-end"><CalendarDays size={12} />{formatWibDate(order.created_at, { day: "numeric", month: "short", year: "numeric" })}</p></div><span className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${status.className}`}><Icon size={14} />{status.label}</span></div>
                 </div>
                 {Boolean(walletAmountFor(order)) && (
@@ -557,6 +601,12 @@ export default function TransactionHistory() {
 
                     {order.refund.status_message && (
                       <p className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs font-semibold leading-5 text-violet-900">{order.refund.status_message}</p>
+                    )}
+
+                    {isXenditOrder && !refundSupportsAuto && refundPolicyNote && (
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900" data-testid={`refund-policy-note-${order.id}`}>
+                        {refundPolicyNote}
+                      </p>
                     )}
 
                     {order.refund.timeline?.length ? (
@@ -603,8 +653,14 @@ export default function TransactionHistory() {
 
                     {walletRefundAmount > 0 && (
                       <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/80 p-3 text-xs leading-5 text-indigo-950">
-                        <p className="font-black">Sumber pembayaran refund</p>
-                        {canBankRefund ? (
+                        <p className="font-black">{isSettledRefund ? "Rincian penyelesaian refund" : "Sumber pembayaran refund"}</p>
+                        {isSettledRefund ? (
+                          <p className="mt-1">
+                            {walletRefundAmount > 0 && externalRefundAmount > 0
+                              ? `${rupiah(walletRefundAmount)} dikembalikan ke Saldo BimbelKu · ${rupiah(externalRefundAmount)} ke metode asal / rekening.`
+                              : `${rupiah(walletRefundAmount)} dikembalikan ke Saldo BimbelKu.`}
+                          </p>
+                        ) : canBankRefund ? (
                           <p className="mt-1">{rupiah(walletRefundAmount)} berasal dari Saldo BimbelKu dan <strong>selalu kembali ke saldo</strong>. Hanya {rupiah(externalRefundAmount)} yang berasal dari transfer dan dapat dikembalikan ke rekening/e-wallet.</p>
                         ) : (
                           <p className="mt-1">Seluruh {rupiah(walletRefundAmount)} berasal dari Saldo BimbelKu, jadi refund wajib kembali ke Saldo BimbelKu dan tidak dapat dicairkan ke rekening/e-wallet.</p>
@@ -635,11 +691,22 @@ export default function TransactionHistory() {
                             type="button"
                             variant="outline"
                             onClick={() => order.payment_provider === "xendit" ? setRefundChoice({ refund: order.refund!, method: "xendit_original" }) : openBankRefund(order.refund!)}
-                            disabled={!canBankRefund}
+                            disabled={!canReturnToXenditOrigin}
                             className="min-h-12 justify-start rounded-xl border-violet-200 bg-white px-3 text-left text-violet-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                           >
                             <Building2 size={16} className="mr-2 shrink-0" />
-                            <span><span className="block font-black">{order.payment_provider === "xendit" ? "Metode pembayaran asal" : "Rekening / e-wallet"}</span><span className="block text-[10px] font-medium">{canBankRefund ? (order.payment_provider === "xendit" ? `${rupiah(externalRefundAmount)} kembali lewat penyedia pembayaran` : `Admin transfer ${rupiah(externalRefundAmount)} ke data yang kamu isi`) : "Tidak tersedia untuk pembayaran 100% saldo"}</span></span>
+                            <span>
+                              <span className="block font-black">{order.payment_provider === "xendit" ? "Metode pembayaran asal" : "Rekening / e-wallet"}</span>
+                              <span className="block text-[10px] font-medium">
+                                {!canBankRefund
+                                  ? "Tidak tersedia untuk pembayaran 100% saldo"
+                                  : order.payment_provider === "xendit"
+                                    ? (refundSupportsAuto
+                                        ? `${rupiah(tenderExternalAmount)} kembali lewat penyedia pembayaran`
+                                        : "Kanal ini tidak mendukung auto-refund penyedia")
+                                    : `Admin transfer ${rupiah(tenderExternalAmount)} ke data yang kamu isi`}
+                              </span>
+                            </span>
                           </Button>
                         </div>
                       </div>
@@ -809,7 +876,7 @@ export default function TransactionHistory() {
                 </div>
                 <div>
                   <dt className="font-bold text-slate-400">Tutor</dt>
-                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.tutor_name || "-"}</dd>
+                  <dd className="mt-1 font-black text-slate-900">{formatTutorDisplay(selectedOrder.tutor_name)}</dd>
                 </div>
                 <div>
                   <dt className="font-bold text-slate-400">Metode pembayaran</dt>
@@ -820,6 +887,63 @@ export default function TransactionHistory() {
                   <dd className="mt-1 font-black text-slate-900">{dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}</dd>
                 </div>
               </dl>
+
+              {["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "")
+                && selectedOrder.supports_auto_refund === false
+                && selectedOrder.refund_policy_note
+                && (isReceiptEligible(selectedOrder) || Boolean(selectedOrder.gateway_channel_code) || Boolean(selectedOrder.refund)) && (
+                  <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-950" data-testid="detail-modal-refund-policy-note">
+                    <p className="font-black text-amber-900">Kebijakan pengembalian dana kanal ini</p>
+                    <p className="mt-1">{selectedOrder.refund_policy_note}</p>
+                  </div>
+                )}
+
+              {selectedOrder.refund_summary && (
+                <div className="mt-4 rounded-2xl border border-violet-200 bg-violet-50/70 p-4 text-xs" data-testid="detail-modal-refund-summary">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-black uppercase tracking-wider text-violet-700">Rincian Pengembalian Dana</p>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-black uppercase text-violet-800 shadow-sm">
+                      {selectedOrder.refund_summary.refund_status_label || "REFUND SELESAI"}
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-2 text-slate-700">
+                    {selectedOrder.refund_summary.original_payment_channel_label && (
+                      <div className="flex justify-between gap-4">
+                        <span>Metode pembayaran awal</span>
+                        <span className="text-right font-bold text-slate-900">{selectedOrder.refund_summary.original_payment_channel_label}</span>
+                      </div>
+                    )}
+                    {selectedOrder.refund_summary.destination_label && (
+                      <div className="flex justify-between gap-4">
+                        <span>Tujuan pengembalian dana</span>
+                        <span className="text-right font-bold text-slate-900">{selectedOrder.refund_summary.destination_label}</span>
+                      </div>
+                    )}
+                    {selectedOrder.refund_summary.completed_at_wib_label && (
+                      <div className="flex justify-between gap-4">
+                        <span>Waktu refund selesai</span>
+                        <span className="text-right font-bold text-slate-900">{selectedOrder.refund_summary.completed_at_wib_label}</span>
+                      </div>
+                    )}
+                    {Number(selectedOrder.refund_summary.total_wallet_refunded_amount || 0) > 0 && (
+                      <div className="flex justify-between gap-4">
+                        <span>Dikembalikan ke Saldo BimbelKu</span>
+                        <span className="font-bold text-indigo-700">{rupiah(Number(selectedOrder.refund_summary.total_wallet_refunded_amount))}</span>
+                      </div>
+                    )}
+                    {Number(selectedOrder.refund_summary.total_external_refunded_amount || 0) > 0 && (
+                      <div className="flex justify-between gap-4">
+                        <span>Dikembalikan ke {selectedOrder.refund_summary.external_destination_label || "metode pembayaran asal / rekening"}</span>
+                        <span className="font-bold text-slate-900">{rupiah(Number(selectedOrder.refund_summary.total_external_refunded_amount))}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-4 border-t border-violet-200 pt-2 text-sm font-black text-violet-950">
+                      <span>Total dana dikembalikan</span>
+                      <span>{rupiah(Number(selectedOrder.refund_summary.total_refunded_amount || 0))}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="mt-4 rounded-2xl border border-slate-200 p-4 text-xs">
                 <p className="font-black uppercase tracking-wider text-slate-400">Rincian pembayaran</p>

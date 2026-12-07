@@ -351,6 +351,7 @@ class PaymentJourneyDemoTest extends TestCase
         $order = $package->orders()->firstOrFail();
         $order->forceFill([
             'payment_provider' => 'xendit',
+            'gateway_channel_code' => 'QRIS',
             'gateway_payment_id' => 'py-demo-refund-original',
             'gateway_payment_request_id' => 'pr-demo-refund-original',
             'external_received_amount' => $order->amount,

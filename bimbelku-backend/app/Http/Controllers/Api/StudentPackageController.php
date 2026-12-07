@@ -1635,6 +1635,8 @@ class StudentPackageController extends Controller
                 [
                     'wallet_funded_amount' => $latestOrder->refund->tenderBreakdown()['wallet_funded_amount'],
                     'external_funded_amount' => $latestOrder->refund->tenderBreakdown()['external_funded_amount'],
+                    'wallet_settled_amount' => $latestOrder->refund->destinationBreakdown()['wallet_settled_amount'],
+                    'external_settled_amount' => $latestOrder->refund->destinationBreakdown()['external_settled_amount'],
                 ]
             ) : null,
         ];

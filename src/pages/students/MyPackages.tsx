@@ -124,6 +124,10 @@ type PackageData = {
     gateway_failure_message?: string | null;
     wallet_funded_amount?: number;
     external_funded_amount?: number;
+    wallet_settled_amount?: number;
+    external_settled_amount?: number;
+    supports_auto_refund?: boolean;
+    refund_policy_note?: string | null;
   } | null;
 };
 
@@ -137,7 +141,7 @@ const labels: Record<string, string> = {
   active: "Aktif",
   completed: "Selesai",
   refund_pending: "Refund diproses",
-  refunded: "Dana dikembalikan",
+  refunded: "Refund selesai",
   payment_expired: "Pembayaran berakhir",
   cancelled: "Dibatalkan",
 };
@@ -544,7 +548,8 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
               const refundVisible = Boolean(refund) && refundChoiceStatuses.has(item.status);
               const refundNeedsDestination = Boolean(refundVisible && refund && refund.status === "pending" && !refund.destination_selected_at);
               const refundExternal = Number(refund?.external_funded_amount ?? refund?.amount ?? 0);
-              const canReturnToOriginal = refundExternal > 0.009 && item.latest_order?.payment_provider === "xendit";
+              const refundSupportsAuto = refund?.supports_auto_refund !== false;
+              const canReturnToOriginal = refundExternal > 0.009 && item.latest_order?.payment_provider === "xendit" && refundSupportsAuto;
               const searchWindowEndsAt = matchingWindowEndsAt(item);
               const matchingWindowOpen = Boolean(searchWindowEndsAt && searchWindowEndsAt.getTime() > clock);
               // Waiting for 60 minutes only gates the prompt before the student
@@ -655,6 +660,12 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                         <p className="mt-3 rounded-xl border border-violet-200 bg-white/80 p-3 text-xs font-semibold leading-5 text-violet-900">{refund.status_message}</p>
                       )}
 
+                      {item.latest_order?.payment_provider && ["xendit", "wallet_plus_xendit"].includes(item.latest_order.payment_provider) && !refundSupportsAuto && refund.refund_policy_note && (
+                        <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
+                          {refund.refund_policy_note}
+                        </p>
+                      )}
+
 {refundNeedsDestination && refundDestinationUnlocked && (
                         <div className="relative mt-3 rounded-xl border border-violet-200 bg-white p-3">
                           <div className="flex items-start justify-between gap-2">
@@ -710,7 +721,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                               className="flex min-h-12 items-center gap-2 rounded-xl border border-violet-200 bg-white px-3 py-2 text-left text-violet-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                             >
                               <Building2 size={17} className="shrink-0" />
-                              <span><span className="block font-black">Metode pembayaran asal</span><span className="block text-[10px] font-medium">{canReturnToOriginal ? `${rupiah(refundExternal)} kembali otomatis via penyedia pembayaran` : "Tersedia untuk pembayaran online terverifikasi"}</span></span>
+                              <span><span className="block font-black">Metode pembayaran asal</span><span className="block text-[10px] font-medium">{canReturnToOriginal ? `${rupiah(refundExternal)} kembali otomatis via penyedia pembayaran` : (item.latest_order?.payment_provider === "xendit" && !refundSupportsAuto ? "Kanal ini tidak mendukung auto-refund penyedia" : "Tersedia untuk pembayaran online terverifikasi")}</span></span>
                             </button>
                           </div>
                           {!canReturnToOriginal && <p className="mt-2 text-[11px] font-semibold leading-5 text-slate-500">Pengembalian ke metode asal tidak tersedia. Pilih Saldo BimbelKu agar dana tetap dapat digunakan.</p>}
@@ -755,7 +766,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                             {refund.destination_method === "bimbelku_balance" ? (
                               <p className="mt-1 text-xs leading-5 text-slate-600">Saldo BimbelKu · otomatis masuk ke saldo, dapat dipakai untuk belajar, dan tidak dapat ditarik kembali (non-cashable) ke rekening bank/e-wallet.</p>
                             ) : refund.destination_method === "xendit_original" ? (
-                              <p className="mt-1 text-xs leading-5 text-slate-600">Dana dikembalikan otomatis ke metode pembayaran asal (QRIS, e-wallet, atau VA). Tidak perlu menunggu bukti transfer admin.</p>
+                              <p className="mt-1 text-xs leading-5 text-slate-600">Dana dikembalikan otomatis ke metode pembayaran asal untuk kanal yang mendukung auto-refund (QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu).</p>
                             ) : (
                               <p className="mt-1 break-words text-xs leading-5 text-slate-600">{refund.destination_bank_name} · {refund.destination_account_number} · a.n. {refund.destination_account_name}</p>
                             )}
@@ -768,7 +779,7 @@ export default function PackageProcessList({ scope }: { scope: PackageScope }) {
                   {item.status === "no_teacher" && !refund && item.latest_order?.status === "paid" && !matchingWindowOpen && (
                     <div role="status" className="mx-4 mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950 sm:mx-6 sm:p-5">
                       <p className="font-black">Tutor belum ditemukan. Pilih tujuan pengembalian dana.</p>
-                      <p className="mt-1 text-xs leading-5 text-amber-900">Paket akan dibatalkan dan dana dikembalikan sesuai pilihanmu. Pembayaran via penyedia pembayaran (QRIS, e-wallet, VA) dikembalikan otomatis ke metode pembayaran asal tanpa menunggu bukti transfer admin.</p>
+                      <p className="mt-1 text-xs leading-5 text-amber-900">Paket akan dibatalkan dan dana dikembalikan sesuai pilihanmu. Auto-refund ke metode pembayaran asal tersedia untuk QRIS, GoPay, DANA, ShopeePay, Jenius Pay, dan Kartu; untuk Virtual Account, Direct Debit Mandiri, Alfamart/Indomaret, AstraPay, dan OVO sekali bayar, dana dikembalikan ke Saldo BimbelKu (instan) atau transfer manual Admin.</p>
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
                         <div className="min-w-0">
                           <button

@@ -7,6 +7,7 @@ use App\Models\Payout;
 use App\Models\Refund;
 use App\Models\TeacherPayoutRequest;
 use App\Models\User;
+use App\Support\XenditPaymentChannel;
 use App\Support\XenditPayoutChannelCatalog;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -71,6 +72,32 @@ class XenditMoneyMovementService
         }
         if (filled($refund->gateway_refund_id) && ! in_array($refund->gateway_status, ['FAILED', 'REJECTED'], true)) {
             return $this->refundPayload($refund);
+        }
+
+        $channelCode = $refund->order ? XenditPaymentChannel::resolveForOrder($refund->order) : null;
+        if (! XenditPaymentChannel::supportsAutoRefund($channelCode)) {
+            $policyNote = XenditPaymentChannel::refundPolicyNote($channelCode, 'xendit')
+                ?? 'Kanal pembayaran ini tidak mendukung auto-refund penyedia. Pilih Saldo BimbelKu atau hubungi admin untuk transfer manual.';
+            $refund = $this->storeRefundResponse($refund, [
+                'payment_provider' => 'xendit',
+                'destination_method' => 'xendit_original',
+                'destination_selected_at' => $refund->destination_selected_at ?: now(),
+                'gateway_status' => 'FAILED',
+                'gateway_failure_code' => 'CHANNEL_AUTO_REFUND_UNSUPPORTED',
+                'gateway_failure_message' => $policyNote,
+                'last_reconciled_at' => now(),
+            ]);
+            app(RefundSettlementService::class)->markGatewayFailure(
+                $refund,
+                'CHANNEL_AUTO_REFUND_UNSUPPORTED',
+                $policyNote
+            );
+            Log::channel('payments')->info('xendit_refund_blocked_unsupported_channel', [
+                'refund_id' => $refund->id,
+                'order_id' => $refund->order_id,
+                'channel_code' => $channelCode,
+            ]);
+            throw new RuntimeException($policyNote);
         }
 
         $reference = $refund->gateway_reference_id ?: $this->refundReference($refund);

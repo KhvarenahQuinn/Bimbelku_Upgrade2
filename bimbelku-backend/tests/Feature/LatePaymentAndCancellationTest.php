@@ -336,7 +336,7 @@ class LatePaymentAndCancellationTest extends TestCase
             'allocated_sessions' => 1, 'unit_price' => 50000, 'subtotal_amount' => 50000, 'status' => 'awaiting_payment']);
         $order = Order::create(['user_id' => $student->id, 'learning_package_id' => $package->id,
             'amount' => 50000, 'status' => 'pending']);
-        $order->forceFill(['payment_provider' => 'xendit', 'gateway_session_id' => 'ps-audit',
+        $order->forceFill(['payment_provider' => 'xendit', 'gateway_channel_code' => 'QRIS', 'gateway_session_id' => 'ps-audit',
             'gateway_reference_id' => 'ref-audit', 'gateway_status' => 'ACTIVE',
             'gateway_expected_amount' => 50000, 'gateway_expires_at' => now()->addHour()])->save();
 

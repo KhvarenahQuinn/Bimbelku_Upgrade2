@@ -153,7 +153,7 @@
     <td class="amount">Rp {{ number_format((float) $receipt['wallet_applied_amount'], 0, ',', '.') }}</td>
   </tr>
   <tr>
-    <td>{{ ($receipt['payment_provider'] ?? null) === 'xendit' ? 'Pembayaran Xendit' : 'Pembayaran via Xendit' }}</td>
+    <td>{{ ($receipt['payment_provider'] ?? null) === 'xendit' ? 'Pembayaran Xendit' : (in_array(($receipt['payment_provider'] ?? null), ['manual_transfer', 'wallet_plus_manual_transfer'], true) ? 'Pembayaran via Transfer Manual' : 'Pembayaran via Xendit') }}</td>
     <td class="amount">Rp {{ number_format((float) $receipt['settled_external_amount'], 0, ',', '.') }}</td>
   </tr>
 </table>

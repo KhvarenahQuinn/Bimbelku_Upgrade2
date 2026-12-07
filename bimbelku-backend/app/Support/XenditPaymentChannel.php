@@ -2,22 +2,49 @@
 
 namespace App\Support;
 
+use App\Models\Order;
+use App\Models\PaymentGatewayEvent;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 
 /**
- * Turns a raw Xendit channel code into the label a student reads on a receipt
- * ("Xendit (Virtual Account BNC)").
- *
- * The Indonesia catalog follows the official channel list at
- * https://docs.xendit.co/docs/available-payment-methods (30 IDR channels,
- * cross-checked against the per-method pages for display names and types).
- * Xendit accepts both the v3 bare code (`BNC`, `INA`, `DC_MANDIRI`) and the
- * longer legacy form (`BNC_VIRTUAL_ACCOUNT`), so every bank is keyed by the
- * short name after `_VIRTUAL_ACCOUNT` is stripped by normalize().
+ * Single authoritative catalog for Xendit Indonesia payment channels:
+ * - Maps raw/v3/display channel codes to student-facing receipt labels.
+ * - Defines the canonical 23-channel auto-refund capability matrix (7 true,
+ *   16 false, with fail-safe false for unknown/null channels).
+ * - Resolves channel codes across orders and processed PaymentGatewayEvents.
  */
 final class XenditPaymentChannel
 {
     public const FALLBACK = 'Xendit (Pembayaran Otomatis)';
+
+    /**
+     * Canonical 7 auto-refundable Xendit Indonesia channels (plus card brand
+     * and formatting aliases). Every other channel—including Direct Debit
+     * Mandiri, all Virtual Accounts, OTC retail, AstraPay, one-time OVO, and
+     * unknown/null values—is fail-safe false.
+     */
+    private const AUTO_REFUND_SUPPORTED = [
+        'CARDS',
+        'CARD',
+        'CREDIT_CARD',
+        'DEBIT_CARD',
+        'CARDS_CREDIT',
+        'VISA',
+        'MASTERCARD',
+        'JCB',
+        'AMEX',
+        'KARTU_KREDIT_DEBIT',
+        'KARTU_KREDIT',
+        'DANA',
+        'JENIUSPAY',
+        'JENIUS_PAY',
+        'QRIS',
+        'SHOPEEPAY',
+        'SHOPEE_PAY',
+        'GOPAY',
+        'GOPAY_RECURRING',
+    ];
 
     /**
      * BANK TRANSFER / Virtual Accounts. Value is the part after
@@ -30,10 +57,12 @@ final class XenditPaymentChannel
         'MANDIRI' => 'Mandiri',
         'PERMATA' => 'Permata',
         'CIMB' => 'CIMB Niaga',
+        'CIMB_NIAGA' => 'CIMB Niaga',
         'BSI' => 'BSI',
         'BJB' => 'BJB',
         'BNC' => 'BNC',
         'INA' => 'Bank Ina',
+        'BANK_INA' => 'Bank Ina',
         'BSS' => 'Sahabat Sampoerna',
         'SAHABAT_SAMPOERNA' => 'Sahabat Sampoerna',
         'MUAMALAT' => 'Muamalat',
@@ -73,7 +102,9 @@ final class XenditPaymentChannel
     private const DIRECT_DEBIT = [
         'BRI_DIRECT_DEBIT' => 'Direct Debit BRI',
         'DC_MANDIRI' => 'Direct Debit Mandiri',
+        'DD_MANDIRI' => 'Direct Debit Mandiri',
         'MANDIRI_DIRECT_DEBIT' => 'Direct Debit Mandiri',
+        'DIRECT_DEBIT_MANDIRI' => 'Direct Debit Mandiri',
         'BCA_ONEKLIK' => 'BCA OneKlik',
     ];
 
@@ -84,7 +115,7 @@ final class XenditPaymentChannel
      * brand as `channel_code` instead of the generic `CARDS` family. */
     private const CARDS = [
         'CARDS', 'CARD', 'CREDIT_CARD', 'DEBIT_CARD', 'CARDS_CREDIT',
-        'VISA', 'MASTERCARD', 'JCB', 'AMEX',
+        'VISA', 'MASTERCARD', 'JCB', 'AMEX', 'KARTU_KREDIT_DEBIT', 'KARTU_KREDIT',
     ];
 
     /**
@@ -180,6 +211,105 @@ final class XenditPaymentChannel
     }
 
     /**
+     * Whether a Xendit channel supports automated /v3/refunds API dispatch.
+     * Defaults fail-safe to false for unknown, generic, or null channels.
+     */
+    public static function supportsAutoRefund(?string $raw): bool
+    {
+        $channel = self::normalize($raw);
+        if ($channel === null || in_array($channel, self::GENERIC, true)) {
+            return false;
+        }
+
+        return in_array($channel, self::AUTO_REFUND_SUPPORTED, true);
+    }
+
+    /**
+     * Localized Indonesian refund policy note for student-facing APIs/UI.
+     */
+    public static function refundPolicyNote(?string $raw, ?string $paymentProvider = 'xendit'): ?string
+    {
+        if (! in_array((string) $paymentProvider, ['xendit', 'wallet_plus_xendit'], true)) {
+            return null;
+        }
+
+        if (self::supportsAutoRefund($raw)) {
+            $label = self::label($raw);
+
+            return "Kanal {$label} mendukung pengembalian dana otomatis (auto-refund) ke metode pembayaran asal jika terjadi pembatalan, atau dapat langsung masuk ke Saldo BimbelKu (instan).";
+        }
+
+        $channel = self::normalize($raw);
+        if ($channel === null || in_array($channel, self::GENERIC, true) || self::label($raw) === self::FALLBACK) {
+            return 'Kanal pembayaran ini tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.';
+        }
+
+        $label = self::label($raw);
+        if ($channel === 'OVO') {
+            return "Pembayaran {$label} sekali bayar tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.";
+        }
+
+        return "Pembayaran melalui {$label} tidak mendukung auto-refund penyedia. Jika terjadi pembatalan, pengembalian dana diproses ke Saldo BimbelKu (instan) atau transfer manual Admin.";
+    }
+
+    /**
+     * Resolve the actual Xendit channel code for a single order.
+     */
+    public static function resolveForOrder(Order $order): ?string
+    {
+        $resolved = self::resolveForOrders(collect([$order]));
+
+        return $resolved[$order->id] ?? null;
+    }
+
+    /**
+     * Batch-resolve paid Xendit channel codes for a collection of orders in a
+     * single PaymentGatewayEvent query (avoiding N+1 lookups).
+     *
+     * @param  Collection<int, Order>  $orders
+     * @return array<int, string>
+     */
+    public static function resolveForOrders(Collection $orders): array
+    {
+        $orderIds = $orders
+            ->filter(fn (Order $order) => in_array((string) $order->payment_provider, ['xendit', 'wallet_plus_xendit'], true))
+            ->pluck('id')
+            ->all();
+        $codes = [];
+        if ($orderIds !== []) {
+            PaymentGatewayEvent::query()
+                ->whereIn('order_id', $orderIds)
+                ->where('provider', 'xendit')
+                ->where('status', 'processed')
+                ->orderByDesc('id')
+                ->get(['id', 'order_id', 'payload'])
+                ->each(function (PaymentGatewayEvent $event) use (&$codes) {
+                    $orderId = (int) $event->order_id;
+                    if (isset($codes[$orderId])) {
+                        return;
+                    }
+                    $code = self::codeFromPayload(is_array($event->payload) ? $event->payload : null);
+                    if ($code !== null) {
+                        $codes[$orderId] = $code;
+                    }
+                });
+        }
+
+        $orders->each(function (Order $order) use (&$codes) {
+            $orderId = (int) $order->id;
+            if (isset($codes[$orderId])) {
+                return;
+            }
+            $stored = $order->gateway_channel_code;
+            if (is_string($stored) && trim($stored) !== '') {
+                $codes[$orderId] = trim($stored);
+            }
+        });
+
+        return $codes;
+    }
+
+    /**
      * First channel-ish value found in a stored gateway payload, or null when
      * the payload carries no channel at all.
      */
@@ -207,6 +337,10 @@ final class XenditPaymentChannel
             return null;
         }
         $value = trim((string) preg_replace('/[^A-Z0-9]+/', '_', $value), '_');
+
+        if (str_starts_with($value, 'XENDIT_') && strlen($value) > 7) {
+            $value = substr($value, 7);
+        }
 
         // Xendit decorates a channel with its category in either direction:
         // ID_DANA, EWALLET_OVO, VA_BCA, BCA_VIRTUAL_ACCOUNT, BCA_VA.

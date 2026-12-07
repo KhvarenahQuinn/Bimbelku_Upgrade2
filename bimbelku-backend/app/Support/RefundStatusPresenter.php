@@ -28,15 +28,26 @@ class RefundStatusPresenter
     public const STAGE_NEEDS_REVIEW = 'needs_review';
 
     /** @return array<string, mixed> */
-    public static function present(Refund $refund): array
+    public static function present(Refund $refund, ?string $channelCode = null, bool $channelResolved = false): array
     {
         $stage = self::stage($refund);
+        $provider = $refund->order?->payment_provider ?? $refund->payment_provider;
+        $isXendit = in_array((string) $provider, ['xendit', 'wallet_plus_xendit'], true);
+        if ($isXendit && ! $channelResolved && $channelCode === null && $refund->order) {
+            $channelCode = XenditPaymentChannel::resolveForOrder($refund->order);
+        }
+        $supportsAutoRefund = $isXendit && XenditPaymentChannel::supportsAutoRefund($channelCode);
+        $refundPolicyNote = $isXendit
+            ? XenditPaymentChannel::refundPolicyNote($channelCode, (string) $provider)
+            : null;
 
         return [
             'stage' => $stage,
             'stage_label' => self::label($stage),
             'status_message' => self::message($refund, $stage),
             'can_switch_to_balance' => self::canSwitchToBalance($refund),
+            'supports_auto_refund' => $supportsAutoRefund,
+            'refund_policy_note' => $refundPolicyNote,
             'timeline' => self::timeline($refund, $stage),
             'last_reconciled_at' => self::iso($refund->last_reconciled_at),
             'gateway_failure_message' => $refund->gateway_failure_message,
