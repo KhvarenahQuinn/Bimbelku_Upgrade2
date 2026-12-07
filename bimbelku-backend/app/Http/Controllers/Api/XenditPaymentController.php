@@ -12,6 +12,7 @@ use App\Services\PackageCheckoutService;
 use App\Services\PaymentPinService;
 use App\Services\XenditPaymentService;
 use App\Services\XenditWebhookService;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
@@ -149,10 +150,11 @@ class XenditPaymentController extends Controller
     ) {
         abort_unless((int) $order->user_id === (int) $request->user()->id, 403);
 
-        if (blank($order->gateway_session_id) || in_array($order->status, ['paid', 'refund_pending', 'refunded'], true)) {
+        if (blank($order->gateway_session_id) || in_array($order->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true)) {
             // An order settled before the channel was stored heals here: the sync
             // endpoint is the one place the student already opens on return.
-            if (in_array($order->status, ['paid', 'refund_pending', 'refunded'], true) && blank($order->gateway_channel_code)) {
+            if (in_array($order->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true)
+                && ! XenditPaymentChannel::isSpecific($order->gateway_channel_code)) {
                 app(GatewayPaymentSettlementService::class)->backfillChannelCode($order);
                 $order = $order->fresh();
             }

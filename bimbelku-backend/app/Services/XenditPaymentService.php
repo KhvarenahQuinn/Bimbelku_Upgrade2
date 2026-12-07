@@ -321,7 +321,7 @@ class XenditPaymentService
             if (is_array($data)) {
                 $result['channel_code'] = XenditPaymentChannel::codeFromPayload($data);
                 $result['payment_request_id'] = (string) $requestId;
-                if ($result['channel_code'] !== null) {
+                if (XenditPaymentChannel::isSpecific($result['channel_code'])) {
                     return $result;
                 }
             }

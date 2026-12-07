@@ -37,7 +37,7 @@ class GatewayPaymentSettlementService
                 || (filled($reference) && $reference !== $current->gateway_reference_id)) {
                 throw new RuntimeException('Identitas pembayaran tidak cocok dengan checkout tagihan.');
             }
-            if (in_array($current->status, ['paid', 'refund_pending', 'refunded'], true)) {
+            if (in_array($current->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true)) {
                 // A duplicate webhook or a later return-page sync is the only
                 // chance to label an order that was settled before the channel
                 // column existed. Resolve once, then it is cached on the row.
@@ -80,7 +80,7 @@ class GatewayPaymentSettlementService
 
                 DB::transaction(function () use ($current, $data, $paidAmount, $meta) {
                     $locked = Order::query()->lockForUpdate()->findOrFail($current->id);
-                    if (in_array($locked->status, ['paid', 'refund_pending', 'refunded'], true)) {
+                    if (in_array($locked->status, ['paid', 'refund_pending', 'partially_refunded', 'refunded'], true)) {
                         return;
                     }
                     if ($locked->status === 'submitted' && $locked->gateway_status === 'COMPLETED') {
@@ -93,13 +93,18 @@ class GatewayPaymentSettlementService
                         return;
                     }
                     abort_unless(in_array($locked->status, ['pending', 'rejected', 'partially_paid'], true), 409, 'Tagihan tidak lagi dapat diselesaikan.');
+                    $resolvedChannel = XenditPaymentChannel::isSpecific($meta['channel_code'])
+                        ? $meta['channel_code']
+                        : (XenditPaymentChannel::isSpecific($locked->gateway_channel_code)
+                            ? $locked->gateway_channel_code
+                            : ($locked->gateway_channel_code ?: $meta['channel_code']));
                     $locked->forceFill([
                         'payment_provider' => 'xendit',
-                        'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id'),
-                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'],
-                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'],
+                        'gateway_payment_id' => Arr::get($data, 'payment_id') ?? Arr::get($data, 'payment.id') ?? $locked->gateway_payment_id,
+                        'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $locked->gateway_payment_request_id,
+                        'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $locked->xendit_payment_request_id,
                         'gateway_status' => 'COMPLETED',
-                        'gateway_channel_code' => $meta['channel_code'],
+                        'gateway_channel_code' => $resolvedChannel,
                         'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $locked->gateway_session_id,
                         'gateway_creation_uncertain' => false,
                         'gateway_paid_at' => now(),
@@ -166,7 +171,9 @@ class GatewayPaymentSettlementService
             'gateway_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->gateway_payment_request_id,
             'xendit_payment_request_id' => Arr::get($data, 'payment_request_id') ?? Arr::get($data, 'payment_request.id') ?? $meta['payment_request_id'] ?? $order->xendit_payment_request_id,
             'gateway_status' => 'COMPLETED',
-            'gateway_channel_code' => $meta['channel_code'] ?? $order->gateway_channel_code,
+            'gateway_channel_code' => XenditPaymentChannel::isSpecific($meta['channel_code'])
+                ? $meta['channel_code']
+                : ($order->gateway_channel_code ?: $meta['channel_code']),
             'gateway_session_id' => Arr::get($data, 'payment_session_id') ?? Arr::get($data, 'session_id') ?? Arr::get($data, 'payment_session.id') ?? $order->gateway_session_id,
             'gateway_creation_uncertain' => false,
             'gateway_expected_amount' => $amount,
@@ -280,13 +287,14 @@ class GatewayPaymentSettlementService
      */
     public function backfillChannelCode(Order $order, array $data = []): bool
     {
-        if (filled($order->gateway_channel_code) && filled($order->xendit_payment_request_id)) {
+        $hasSpecificChannel = XenditPaymentChannel::isSpecific($order->gateway_channel_code);
+        if ($hasSpecificChannel && filled($order->xendit_payment_request_id)) {
             return false;
         }
 
         $meta = $this->channelMetadata($order, $data);
         $updates = [];
-        if (filled($order->gateway_channel_code) === false && $meta['channel_code'] !== null) {
+        if (! $hasSpecificChannel && XenditPaymentChannel::isSpecific($meta['channel_code'])) {
             $updates['gateway_channel_code'] = $meta['channel_code'];
         }
         // A Payment Session checkout can settle without storing the payment

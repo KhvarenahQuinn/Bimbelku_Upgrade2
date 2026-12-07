@@ -132,6 +132,8 @@ final class XenditPaymentChannel
         'OTC',
         'ONLINE_BANKING',
         'DIRECT_DEBIT',
+        'PAYLATER',
+        'PAY_LATER',
         'QR_CODE',
         'QRCODE',
         'QR',
@@ -144,14 +146,20 @@ final class XenditPaymentChannel
     ];
 
     /**
-     * Payload paths that carry the channel, most specific first. `type` is a
-     * last resort because it may hold a generic category such as EWALLET.
+     * Payload paths that carry the specific channel, most specific first.
+     * Generic category tokens (such as `payment_method.type`) must never
+     * shadow nested channel codes or overwrite a stored channel.
      */
     private const PAYLOAD_PATHS = [
         'payment_method.channel_code',
         'payment_method.channel',
         'payment_method.ewallet.channel_code',
         'payment_method.virtual_account.channel_code',
+        'payment_method.virtual_account.bank_code',
+        'payment_method.direct_debit.channel_code',
+        'payment_method.over_the_counter.channel_code',
+        'payment_method.paylater.channel_code',
+        'payment_method.bank_transfer.channel_code',
         'payment_method.card.channel_code',
         'payment_method.qr_code.channel_code',
         // Payments API v3 moved the channel to the top level of a payment
@@ -160,7 +168,7 @@ final class XenditPaymentChannel
         'payment_channel',
         'payment_channel_code',
         'gateway_channel',
-        'payment_method.type',
+        'bank_code',
     ];
 
     /**
@@ -208,6 +216,15 @@ final class XenditPaymentChannel
         }
 
         return self::FALLBACK;
+    }
+
+    /**
+     * Whether a raw code resolves to a specific Xendit payment channel (rather
+     * than null, a generic category like DIRECT_DEBIT/EWALLET, or fallback).
+     */
+    public static function isSpecific(?string $raw): bool
+    {
+        return self::label($raw) !== self::FALLBACK;
     }
 
     /**
@@ -289,7 +306,7 @@ final class XenditPaymentChannel
                         return;
                     }
                     $code = self::codeFromPayload(is_array($event->payload) ? $event->payload : null);
-                    if ($code !== null) {
+                    if (self::isSpecific($code)) {
                         $codes[$orderId] = $code;
                     }
                 });
@@ -297,7 +314,7 @@ final class XenditPaymentChannel
 
         $orders->each(function (Order $order) use (&$codes) {
             $orderId = (int) $order->id;
-            if (isset($codes[$orderId])) {
+            if (isset($codes[$orderId]) && self::isSpecific($codes[$orderId])) {
                 return;
             }
             $stored = $order->gateway_channel_code;
@@ -310,8 +327,9 @@ final class XenditPaymentChannel
     }
 
     /**
-     * First channel-ish value found in a stored gateway payload, or null when
-     * the payload carries no channel at all.
+     * First specific channel value found in a stored gateway payload, or null
+     * when the payload carries no specific channel (generic category tokens
+     * such as DIRECT_DEBIT or VIRTUAL_ACCOUNT are skipped).
      */
     public static function codeFromPayload(?array $payload): ?string
     {
@@ -321,7 +339,7 @@ final class XenditPaymentChannel
         foreach (self::PAYLOAD_PATHS as $path) {
             foreach (self::PAYLOAD_PREFIXES as $prefix) {
                 $value = Arr::get($payload, $prefix.$path);
-                if (is_string($value) && trim($value) !== '') {
+                if (is_string($value) && trim($value) !== '' && self::isSpecific($value)) {
                     return trim($value);
                 }
             }
@@ -364,9 +382,9 @@ final class XenditPaymentChannel
         if ($depth > 4) {
             return null;
         }
-        foreach (['channel_code', 'payment_channel', 'gateway_channel'] as $key) {
+        foreach (['channel_code', 'payment_channel', 'gateway_channel', 'bank_code'] as $key) {
             $value = $payload[$key] ?? null;
-            if (is_string($value) && trim($value) !== '') {
+            if (is_string($value) && trim($value) !== '' && self::isSpecific($value)) {
                 return trim($value);
             }
         }

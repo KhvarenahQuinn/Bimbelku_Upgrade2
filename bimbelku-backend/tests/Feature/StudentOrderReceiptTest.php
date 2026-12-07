@@ -922,6 +922,152 @@ class StudentOrderReceiptTest extends TestCase
         $this->assertStringContainsString('Sisa nilai transaksi aktif', $html);
     }
 
+    public function test_code_from_payload_never_shadows_specific_channel_with_generic_type_across_all_families(): void
+    {
+        $payloads = [
+            'virtual account nested channel_code' => [
+                ['payment_method' => ['type' => 'VIRTUAL_ACCOUNT', 'virtual_account' => ['channel_code' => 'PERMATA']]],
+                'PERMATA',
+                'Xendit (Virtual Account Permata)',
+            ],
+            'virtual account bank_code' => [
+                ['payment_method' => ['type' => 'VIRTUAL_ACCOUNT', 'virtual_account' => ['bank_code' => 'BRI']]],
+                'BRI',
+                'Xendit (Virtual Account BRI)',
+            ],
+            'direct debit mandiri' => [
+                ['payment_method' => ['type' => 'DIRECT_DEBIT', 'direct_debit' => ['channel_code' => 'DD_MANDIRI']]],
+                'DD_MANDIRI',
+                'Xendit (Direct Debit Mandiri)',
+            ],
+            'direct debit bri' => [
+                ['data' => ['payment_method' => ['type' => 'DIRECT_DEBIT', 'direct_debit' => ['channel_code' => 'BRI_DIRECT_DEBIT']]]],
+                'BRI_DIRECT_DEBIT',
+                'Xendit (Direct Debit BRI)',
+            ],
+            'over the counter alfamart' => [
+                ['payment_method' => ['type' => 'OVER_THE_COUNTER', 'over_the_counter' => ['channel_code' => 'ALFAMART']]],
+                'ALFAMART',
+                'Xendit (Alfamart)',
+            ],
+            'over the counter indomaret' => [
+                ['payment_method' => ['type' => 'OTC', 'over_the_counter' => ['channel_code' => 'INDOMARET']]],
+                'INDOMARET',
+                'Xendit (Indomaret)',
+            ],
+            'ewallet ovo' => [
+                ['payment_method' => ['type' => 'EWALLET', 'ewallet' => ['channel_code' => 'OVO']]],
+                'OVO',
+                'Xendit (OVO)',
+            ],
+            'qris' => [
+                ['payment_method' => ['type' => 'QR_CODE', 'qr_code' => ['channel_code' => 'QRIS']]],
+                'QRIS',
+                'Xendit (QRIS)',
+            ],
+            'cards' => [
+                ['payment_method' => ['type' => 'CARD', 'card' => ['channel_code' => 'VISA']]],
+                'VISA',
+                'Xendit (Kartu Kredit/Debit)',
+            ],
+            'paylater kredivo' => [
+                ['payment_method' => ['type' => 'PAYLATER', 'paylater' => ['channel_code' => 'KREDIVO']]],
+                'KREDIVO',
+                'Xendit (Kredivo)',
+            ],
+            'generic type only returns null' => [
+                ['payment_method' => ['type' => 'DIRECT_DEBIT']],
+                null,
+                XenditPaymentChannel::FALLBACK,
+            ],
+        ];
+
+        foreach ($payloads as $name => [$payload, $expectedCode, $expectedLabel]) {
+            $code = XenditPaymentChannel::codeFromPayload($payload);
+            $this->assertSame($expectedCode, $code, $name);
+            $this->assertSame($expectedLabel, XenditPaymentChannel::label($code), $name);
+        }
+    }
+
+    public function test_monotonic_channel_persistence_never_overwrites_specific_channel_and_heals_generic_on_partially_refunded(): void
+    {
+        config([
+            'xendit.enabled' => true,
+            'xendit.secret_key' => 'xnd_development_test',
+            'xendit.webhook_token' => 'test-webhook-token',
+            'xendit.base_url' => 'https://api.xendit.co',
+        ]);
+
+        $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
+
+        // 1. Existing specific channel must never be overwritten by a generic-only webhook or null.
+        $specificOrder = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-MONO-001',
+            'status' => 'partially_refunded',
+            'payment_provider' => 'xendit',
+            'gateway_channel_code' => 'PERMATA_VIRTUAL_ACCOUNT',
+            'gateway_session_id' => 'ps-mono-001',
+            'gateway_reference_id' => 'ORD-MONO-001',
+            'gateway_payment_id' => 'py-mono-001',
+            'xendit_payment_request_id' => 'pr-mono-001',
+        ]);
+        PaymentGatewayEvent::create([
+            'provider' => 'xendit',
+            'event_id' => 'xendit:mono-generic-event',
+            'event_type' => 'payment.capture',
+            'order_id' => $specificOrder->id,
+            'status' => 'processed',
+            'payload' => ['payment_method' => ['type' => 'VIRTUAL_ACCOUNT']],
+        ]);
+
+        app(\App\Services\GatewayPaymentSettlementService::class)->settle($specificOrder, [
+            'payment_session_id' => 'ps-mono-001',
+            'reference_id' => 'ORD-MONO-001',
+            'status' => 'COMPLETED',
+            'amount' => 90000,
+            'payment_method' => ['type' => 'VIRTUAL_ACCOUNT'],
+        ]);
+
+        $this->assertSame('PERMATA_VIRTUAL_ACCOUNT', $specificOrder->fresh()->gateway_channel_code);
+        $this->assertSame('PERMATA_VIRTUAL_ACCOUNT', XenditPaymentChannel::resolveForOrder($specificOrder->fresh()));
+
+        // 2. A generic stored value on a partially_refunded order heals via sync + /v3/payments fallback.
+        $genericOrder = $this->createPackageOrder($student, [
+            'order_id' => 'ORD-MONO-002',
+            'status' => 'partially_refunded',
+            'payment_provider' => 'xendit',
+            'gateway_channel_code' => 'DIRECT_DEBIT',
+            'gateway_session_id' => 'ps-mono-002',
+            'gateway_reference_id' => 'ORD-MONO-002',
+            'gateway_payment_id' => 'py-mono-002',
+            'gateway_payment_request_id' => 'pr-mono-002',
+            'xendit_payment_request_id' => null,
+        ]);
+
+        Http::fake([
+            'api.xendit.co/v3/payment_requests/pr-mono-002' => Http::response([
+                'id' => 'pr-mono-002',
+                'payment_method' => ['type' => 'DIRECT_DEBIT'],
+            ], 200),
+            'api.xendit.co/v3/payments/py-mono-002' => Http::response([
+                'payment_id' => 'py-mono-002',
+                'payment_request_id' => 'pr-mono-002',
+                'payment_method' => [
+                    'type' => 'DIRECT_DEBIT',
+                    'direct_debit' => ['channel_code' => 'DD_MANDIRI'],
+                ],
+                'status' => 'SUCCEEDED',
+            ], 200),
+        ]);
+
+        Sanctum::actingAs($student);
+        $this->postJson("/api/orders/{$genericOrder->id}/payment-status-sync")->assertOk();
+
+        $this->assertSame('DD_MANDIRI', $genericOrder->fresh()->gateway_channel_code);
+        $row = collect($this->getJson('/api/orders')->assertOk()->json('data'))->firstWhere('id', $genericOrder->id);
+        $this->assertSame('Xendit (Direct Debit Mandiri)', $row['payment_channel_label']);
+    }
+
     public function test_refund_receipt_returns_uniform_404_for_ineligible_demo_foreign_and_non_numeric_orders(): void
     {
         $owner = User::factory()->create(['role' => 'student', 'status' => 'active']);
