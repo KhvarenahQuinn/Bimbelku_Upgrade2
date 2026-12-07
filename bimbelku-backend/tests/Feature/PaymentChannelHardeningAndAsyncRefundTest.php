@@ -511,7 +511,6 @@ class PaymentChannelHardeningAndAsyncRefundTest extends TestCase
 
     public function test_checkout_refund_channel_policy_reflects_configured_and_settled_channels(): void
     {
-        config()->set('xendit.allowed_payment_channels', ['GOPAY', 'QRIS', 'BCA_VIRTUAL_ACCOUNT', 'DD_BRI']);
         $student = User::factory()->create(['role' => 'student', 'status' => 'active']);
         $order = Order::create([
             'user_id' => $student->id,
@@ -521,27 +520,73 @@ class PaymentChannelHardeningAndAsyncRefundTest extends TestCase
         ]);
 
         Sanctum::actingAs($student);
+
+        // 1. Default 25 canonical demo channels: exact Indonesian summaries, no NexCash / GoPay Recurring / PayLater / BRI,
+        // and POST /sessions must NOT send allowed_payment_channels unless strict mode is explicitly enabled.
+        $defaultSettings = $this->getJson('/api/payment-settings')->assertOk();
+        $defaultSettings->assertJsonPath('refund_channel_policy.config_source', 'default');
+        $defaultSettings->assertJsonPath(
+            'refund_channel_policy.auto_refund_summary',
+            'QRIS, Kartu Kredit/Debit (nomor kartu), GoPay, DANA, ShopeePay, LinkAja, dan Jenius Pay (khusus QRIS dan LinkAja hanya mendukung auto-refund pembatalan penuh 100%; pengembalian sisa sesi di tengah paket otomatis masuk ke Saldo BimbelKu).'
+        );
+        $defaultSettings->assertJsonPath(
+            'refund_channel_policy.wallet_refund_summary',
+            'Virtual Account (12 bank), OVO, AstraPay, Mandiri Direct Debit, dan Gerai Retail (Alfamart, Indomaret) (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% secara instan ke Saldo BimbelKu).'
+        );
+
+        $defaultAutoCodes = collect($defaultSettings->json('refund_channel_policy.auto_refund_channels'))->pluck('code')->all();
+        $defaultWalletCodes = collect($defaultSettings->json('refund_channel_policy.wallet_refund_channels'))->pluck('code')->all();
+        $this->assertNotContains('NEXCASH', $defaultWalletCodes);
+        $this->assertNotContains('GOPAY_RECURRING', $defaultAutoCodes);
+        $this->assertNotContains('BRI_DIRECT_DEBIT', $defaultAutoCodes);
+        $this->assertNotContains('KREDIVO', $defaultAutoCodes);
+
+        // 2. Explicit env channel configuration updates checkoutPolicy(), while POST /sessions stays isolated without strict mode.
+        config()->set('xendit.allowed_payment_channels', ['GOPAY', 'QRIS', 'BCA_VIRTUAL_ACCOUNT', 'DD_BRI']);
+        config()->set('xendit.enforce_allowed_payment_channels', false);
+
         $settings = $this->getJson('/api/payment-settings')->assertOk();
+        $settings->assertJsonPath('refund_channel_policy.config_source', 'env');
         $autoCodes = collect($settings->json('refund_channel_policy.auto_refund_channels'))->pluck('code')->all();
         $walletCodes = collect($settings->json('refund_channel_policy.wallet_refund_channels'))->pluck('code')->all();
         $this->assertEqualsCanonicalizing(['GOPAY', 'QRIS', 'BRI_DIRECT_DEBIT'], $autoCodes);
         $this->assertSame(['BCA_VIRTUAL_ACCOUNT'], $walletCodes);
 
-        // Session creation passes allowed_payment_channels when configured.
         Http::fake([
-            'https://api.xendit.test/sessions' => Http::response([
-                'payment_session_id' => 'ps-policy-1',
-                'status' => 'ACTIVE',
-                'payment_link_url' => 'https://checkout.xendit.test/ps-policy-1',
-            ]),
+            'https://api.xendit.test/sessions' => Http::sequence()
+                ->push([
+                    'payment_session_id' => 'ps-policy-1',
+                    'status' => 'ACTIVE',
+                    'payment_link_url' => 'https://checkout.xendit.test/ps-policy-1',
+                ])
+                ->push([
+                    'payment_session_id' => 'ps-policy-strict-1',
+                    'status' => 'ACTIVE',
+                    'payment_link_url' => 'https://checkout.xendit.test/ps-policy-strict-1',
+                ]),
         ]);
+
         $this->postJson("/api/orders/{$order->id}/xendit-session", ['mode' => 'payment_link'], [
             'Idempotency-Key' => 'policy-session-check-1',
         ])->assertOk();
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sessions')
-            && $request['allowed_payment_channels'] === ['GOPAY', 'QRIS', 'BCA_VIRTUAL_ACCOUNT', 'DD_BRI']);
+            && ! array_key_exists('allowed_payment_channels', $request->data()));
 
-        // Once settled with GOPAY, order status narrows refund_channel_policy to GOPAY.
+        // 3. When strict mode is enabled on a new order, allowed_payment_channels is sent to POST /sessions.
+        $strictOrder = Order::create([
+            'user_id' => $student->id,
+            'order_id' => 'ORD-POLICY-STRICT-1',
+            'amount' => 150000,
+            'status' => 'pending',
+        ]);
+        config()->set('xendit.enforce_allowed_payment_channels', true);
+        $this->postJson("/api/orders/{$strictOrder->id}/xendit-session", ['mode' => 'payment_link'], [
+            'Idempotency-Key' => 'policy-session-strict-check-1',
+        ])->assertOk();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sessions')
+            && ($request['allowed_payment_channels'] ?? null) === ['GOPAY', 'QRIS', 'BCA_VIRTUAL_ACCOUNT', 'DD_BRI']);
+
+        // 4. Once settled with GOPAY, order status narrows refund_channel_policy to GOPAY.
         $order->forceFill(['status' => 'paid', 'payment_provider' => 'xendit', 'gateway_channel_code' => 'GOPAY'])->saveQuietly();
         $statusRes = $this->getJson("/api/student/orders/{$order->id}/status")->assertOk();
         $statusRes->assertJsonPath('refund_channel_policy.mode', 'settled_channel');

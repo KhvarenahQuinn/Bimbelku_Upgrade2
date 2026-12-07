@@ -70,6 +70,7 @@ export const permissionForAdminPath = (pathname: string): AdminPermission | null
   const rules: Array<[RegExp, AdminPermission]> = [
     [/^finance\/report(?:\.(?:pdf|xlsx)|\/excel)?$/, ADMIN_PERMISSIONS.FINANCE_REPORTS],
     [/^finance\/payments(?:\/|$)/, ADMIN_PERMISSIONS.FINANCE_PAYMENTS],
+    [/^finance\/payment-channels(?:\/|$)/, ADMIN_PERMISSIONS.FINANCE_PAYMENTS],
     [/^finance\/refunds(?:\/|$)/, ADMIN_PERMISSIONS.FINANCE_REFUNDS],
     [/^finance\/payouts(?:\/|$)/, ADMIN_PERMISSIONS.FINANCE_PAYOUTS],
     [/^finance(?:\/|$)/, ADMIN_PERMISSIONS.FINANCE_PAYOUTS],

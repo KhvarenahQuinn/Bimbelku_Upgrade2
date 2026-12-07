@@ -386,6 +386,8 @@ Route::middleware(['auth:sanctum', 'active.account', 'persistent.session'])->gro
         Route::get('/orders', [AdminController::class, 'getOrders']);
         Route::get('/pending-payments', [AdminController::class, 'getPendingPayments']);
         Route::get('/finance/payments', [AdminFinanceOperationsController::class, 'payments']);
+        Route::get('/finance/payment-channels', [AdminFinanceOperationsController::class, 'paymentChannels']);
+        Route::put('/finance/payment-channels', [AdminFinanceOperationsController::class, 'updatePaymentChannels']);
         Route::get('/finance/report', [AdminFinanceReportController::class, 'index'])
             ->middleware('throttle:admin-finance-report');
         Route::get('/finance/report.pdf', [AdminFinanceReportController::class, 'pdf'])

@@ -9,7 +9,10 @@ import {
   FileWarning,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
+  SlidersHorizontal,
   X,
   XCircle,
 } from "lucide-react";
@@ -21,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ADMIN_PERMISSIONS, canAdmin, readStoredAdmin } from "@/lib/adminPermissions";
 import { formatWibDateTime } from "@/lib/date";
 import http, { getApiError, getApiErrorDetails } from "@/lib/http";
 import { formatStatusLabel } from "@/lib/statusLabels";
@@ -59,6 +63,38 @@ type Payment = {
   verifier?: { id: number; name: string } | null;
   refund?: { status: string; amount: number; destination_method?: string | null } | null;
   updated_at?: string;
+};
+
+type XenditChannelItem = {
+  code: string;
+  label: string;
+  public_label: string;
+  category: string;
+  supports_auto_refund: boolean;
+  supports_partial_refund: boolean;
+  is_sandbox_only: boolean;
+  enabled: boolean;
+  refund_capability: "full_and_partial" | "full_only" | "wallet_only";
+  refund_capability_label: string;
+};
+
+type XenditChannelCategory = {
+  key: string;
+  label: string;
+  channels: XenditChannelItem[];
+};
+
+type PaymentChannelsResponse = {
+  source: "database" | "env" | "default";
+  active_channels: string[];
+  default_channels: string[];
+  enforce_session_channels: boolean;
+  categories: XenditChannelCategory[];
+  checkout_policy: {
+    auto_refund_summary?: string | null;
+    wallet_refund_summary?: string | null;
+    refund_policy_note?: string | null;
+  };
 };
 
 type ResponseData = {
@@ -113,7 +149,14 @@ const statusMap: Record<string, { label: string; className: string }> = {
 
 export default function PaymentVerification({ embedded = false }: { embedded?: boolean }) {
   const confirm = useConfirmDialog();
+  const admin = useMemo(readStoredAdmin, []);
+  const canManagePaymentChannels = canAdmin(admin, ADMIN_PERMISSIONS.FINANCE_PAYMENTS);
+  const [section, setSection] = useState<"queue" | "channels">("queue");
   const [data, setData] = useState<ResponseData | null>(null);
+  const [channelConfig, setChannelConfig] = useState<PaymentChannelsResponse | null>(null);
+  const [selectedChannels, setSelectedChannels] = useState<string[]>([]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [savingChannels, setSavingChannels] = useState(false);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<number | null>(null);
   const [tab, setTab] = useState<"pending" | "history">("pending");
@@ -150,6 +193,82 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
       window.removeEventListener("bimbelku:data-changed", onDataChanged);
     };
   }, [load]);
+
+  const loadChannels = useCallback(async () => {
+    if (!canManagePaymentChannels) return;
+    setLoadingChannels(true);
+    try {
+      const response = await http.get<PaymentChannelsResponse>("/admin/finance/payment-channels");
+      setChannelConfig(response.data);
+      setSelectedChannels(response.data.active_channels || []);
+    } catch (error) {
+      notify.error(getApiError(error, "Konfigurasi kanal Xendit tidak dapat dimuat."));
+    } finally {
+      setLoadingChannels(false);
+    }
+  }, [canManagePaymentChannels]);
+
+  useEffect(() => {
+    if (section === "channels" && canManagePaymentChannels && !channelConfig && !loadingChannels) {
+      void loadChannels();
+    }
+  }, [section, canManagePaymentChannels, channelConfig, loadingChannels, loadChannels]);
+
+  const toggleChannel = (code: string) => {
+    setSelectedChannels((current) =>
+      current.includes(code) ? current.filter((item) => item !== code) : [...current, code],
+    );
+  };
+
+  const publicSelectedCount = useMemo(
+    () => selectedChannels.filter((code) => code !== "NEXCASH").length,
+    [selectedChannels],
+  );
+
+  const saveChannels = async () => {
+    if (publicSelectedCount === 0) {
+      notify.error("Pilih minimal satu kanal pembayaran publik yang aktif.");
+      return;
+    }
+    setSavingChannels(true);
+    try {
+      const response = await http.put<PaymentChannelsResponse & { message?: string }>("/admin/finance/payment-channels", {
+        channels: selectedChannels,
+      });
+      setChannelConfig(response.data);
+      setSelectedChannels(response.data.active_channels || []);
+      notify.success(response.data.message || "Daftar kanal Xendit aktif berhasil disimpan.");
+      window.dispatchEvent(new Event("bimbelku:data-changed"));
+    } catch (error) {
+      notify.error(getApiError(error, "Daftar kanal Xendit belum dapat disimpan."));
+    } finally {
+      setSavingChannels(false);
+    }
+  };
+
+  const resetChannelsToDefault = async () => {
+    const approved = await confirm({
+      title: "Reset kanal Xendit ke default?",
+      description: "Daftar kanal aktif di database akan dihapus sehingga kembali mengikuti pengaturan default server.",
+      confirmText: "Reset ke Default",
+      tone: "warning",
+    });
+    if (!approved) return;
+    setSavingChannels(true);
+    try {
+      const response = await http.put<PaymentChannelsResponse & { message?: string }>("/admin/finance/payment-channels", {
+        reset_to_default: true,
+      });
+      setChannelConfig(response.data);
+      setSelectedChannels(response.data.active_channels || []);
+      notify.success(response.data.message || "Kanal Xendit aktif dikembalikan ke pengaturan default.");
+      window.dispatchEvent(new Event("bimbelku:data-changed"));
+    } catch (error) {
+      notify.error(getApiError(error, "Pengaturan kanal belum dapat direset."));
+    } finally {
+      setSavingChannels(false);
+    }
+  };
 
   const filteredRows = useMemo(() => {
     const source = tab === "pending" ? data?.pending || [] : data?.history || [];
@@ -248,6 +367,130 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
   return (
     <FinanceSectionFrame embedded={embedded} title="Pembayaran murid" subtitle="Verifikasi dana masuk murid dan rekonsiliasi pembayaran">
       <div className="space-y-6 pb-16">
+        {canManagePaymentChannels && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSection("queue")}
+                className={`min-h-10 rounded-xl px-4 text-sm font-black transition ${section === "queue" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                Antrean &amp; Riwayat Pembayaran
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection("channels")}
+                className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-4 text-sm font-black transition ${section === "channels" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <SlidersHorizontal size={15} />
+                Kanal Xendit Aktif
+              </button>
+            </div>
+            {channelConfig && (
+              <span className="px-2 text-xs font-bold text-slate-500">
+                Sumber kebijakan checkout: <strong className="text-slate-800">{channelConfig.source === "database" ? "Pengaturan Admin (DB)" : channelConfig.source === "env" ? "Environment (.env)" : "Default Merchant (25 kode demo)"}</strong>
+              </span>
+            )}
+          </div>
+        )}
+
+        {section === "channels" && canManagePaymentChannels ? (
+          <section className="space-y-5 rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm sm:p-6" data-testid="admin-xendit-channels-panel">
+            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h2 className="text-lg font-black text-slate-950">Kanal Pembayaran Xendit Aktif (32 Kanal IDR)</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Mengatur daftar kanal yang tampil pada ketentuan pengembalian dana di checkout murid. Kapabilitas auto-refund bersifat tetap (<em>read-only</em>) mengikuti aturan gateway; payload sesi Xendit tetap terisolasi kecuali <em>strict mode</em> diaktifkan di server.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => void loadChannels()} disabled={loadingChannels || savingChannels} className="h-10 rounded-xl">
+                  <RefreshCw size={15} className={`mr-2 ${loadingChannels ? "animate-spin" : ""}`} />
+                  Muat ulang
+                </Button>
+                <Button type="button" variant="outline" onClick={() => void resetChannelsToDefault()} disabled={loadingChannels || savingChannels} className="h-10 rounded-xl border-amber-200 text-amber-800 hover:bg-amber-50">
+                  <RotateCcw size={15} className="mr-2" />
+                  Reset ke Default
+                </Button>
+                <Button type="button" onClick={() => void saveChannels()} disabled={loadingChannels || savingChannels || publicSelectedCount === 0} className="h-10 rounded-xl bg-slate-950 text-white hover:bg-slate-800">
+                  {savingChannels ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Save size={15} className="mr-2" />}
+                  Simpan perubahan ({selectedChannels.length})
+                </Button>
+              </div>
+            </div>
+
+            {channelConfig?.checkout_policy && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs leading-5 text-slate-700">
+                <p className="font-black text-slate-900">Pratinjau teks kebijakan refund pada checkout murid saat ini</p>
+                {channelConfig.checkout_policy.auto_refund_summary && (
+                  <p className="mt-1.5">
+                    <strong className="text-emerald-800">Auto-refund ke metode asal (diproses otomatis sesuai SLA penyedia):</strong>{" "}
+                    {channelConfig.checkout_policy.auto_refund_summary}
+                  </p>
+                )}
+                {channelConfig.checkout_policy.wallet_refund_summary && (
+                  <p className="mt-1">
+                    <strong className="text-amber-900">Pengembalian dana via Saldo BimbelKu (instan):</strong>{" "}
+                    {channelConfig.checkout_policy.wallet_refund_summary}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {loadingChannels && !channelConfig ? (
+              <div className="grid min-h-64 place-items-center"><Loader2 className="animate-spin text-indigo-600" /></div>
+            ) : (
+              <div className="space-y-5">
+                {(channelConfig?.categories || []).map((category) => (
+                  <div key={category.key} className="rounded-2xl border border-slate-200 p-4">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-black uppercase tracking-wide text-slate-700">{category.label}</h3>
+                      <span className="text-xs font-bold text-slate-400">
+                        {category.channels.filter((item) => selectedChannels.includes(item.code)).length} / {category.channels.length} aktif
+                      </span>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                      {category.channels.map((channel) => {
+                        const checked = selectedChannels.includes(channel.code);
+                        const capabilityTone = channel.refund_capability === "full_and_partial"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : channel.refund_capability === "full_only"
+                            ? "bg-sky-50 text-sky-800 border-sky-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200";
+                        return (
+                          <label
+                            key={channel.code}
+                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${checked ? "border-slate-900 bg-slate-50/80" : "border-slate-200 bg-white hover:bg-slate-50/40"}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleChannel(channel.code)}
+                              className="mt-1 h-4 w-4 rounded border-slate-300 text-slate-950 focus:ring-slate-500"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-sm font-bold text-slate-900">{channel.label}</span>
+                                {channel.is_sandbox_only && (
+                                  <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-black text-slate-700">Sandbox</span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 font-mono text-[11px] text-slate-400">{channel.code}</p>
+                              <span className={`mt-1.5 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${capabilityTone}`}>
+                                {channel.refund_capability_label}
+                              </span>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <SummaryCard icon={Clock3} label="Menunggu pemeriksaan" value={String(data?.summary.pending_count || 0)} detail={rupiah(data?.summary.pending_amount || 0)} tone="amber" />
           <SummaryCard icon={CheckCircle2} label="Diterima 30 hari" value={rupiah(data?.summary.accepted_30_days || 0)} detail="Transfer eksternal yang sudah diverifikasi" tone="emerald" />
@@ -314,6 +557,8 @@ export default function PaymentVerification({ embedded = false }: { embedded?: b
           )}
           {!loading && filteredRows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm"><span className="text-slate-500">Maksimal 25 data per halaman · total {filteredRows.length}</span><div className="flex items-center gap-2"><button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40">Sebelumnya</button><span className="font-black">{page} / {lastPage}</span><button type="button" disabled={page >= lastPage} onClick={() => setPage((value) => Math.min(lastPage, value + 1))} className="rounded-lg border px-3 py-2 font-bold disabled:opacity-40">Berikutnya</button></div></div>}
         </section>
+          </>
+        )}
       </div>
 
       {proof && <ProofModal payment={proof} onClose={() => setProof(null)} onAccept={() => void accept(proof)} onReject={() => { setRejecting(proof); setRejectReason(""); setProof(null); }} pending={tab === "pending"} />}

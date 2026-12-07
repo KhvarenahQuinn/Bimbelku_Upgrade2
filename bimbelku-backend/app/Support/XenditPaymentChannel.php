@@ -4,8 +4,10 @@ namespace App\Support;
 
 use App\Models\Order;
 use App\Models\PaymentGatewayEvent;
+use App\Models\Setting;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Single authoritative catalog for Xendit Indonesia payment channels:
@@ -19,6 +21,11 @@ use Illuminate\Support\Collection;
 final class XenditPaymentChannel
 {
     public const FALLBACK = 'Xendit (Pembayaran Otomatis)';
+
+    public const ACTIVE_CHANNELS_SETTING_KEY = 'xendit_active_payment_channels';
+
+    /** @var list<string> */
+    public const SANDBOX_ONLY_CHANNELS = ['NEXCASH'];
 
     /**
      * 10 auto-refundable channels supporting both full and partial /v3/refunds
@@ -337,6 +344,156 @@ final class XenditPaymentChannel
     ];
 
     /**
+     * All 32 canonical Xendit IDR channel codes.
+     *
+     * @return list<string>
+     */
+    public static function canonicalCodes(): array
+    {
+        return array_values(array_map(
+            static fn (array $item): string => $item['code'],
+            self::CANONICAL_CHANNELS
+        ));
+    }
+
+    /**
+     * Default active channels from config/xendit.php (falling back to all 32 if unset).
+     *
+     * @return list<string>
+     */
+    public static function defaultActiveChannels(): array
+    {
+        $configured = config('xendit.default_active_payment_channels', []);
+        $normalized = is_array($configured) ? self::sanitizeChannelList($configured) : [];
+
+        return $normalized !== [] ? $normalized : self::canonicalCodes();
+    }
+
+    /**
+     * Read custom active channel list directly from DB settings without stale caching.
+     *
+     * @return list<string>|null
+     */
+    public static function storedActiveChannels(): ?array
+    {
+        try {
+            if (! Schema::hasTable('settings')) {
+                return null;
+            }
+
+            $raw = Setting::query()
+                ->where('key', self::ACTIVE_CHANNELS_SETTING_KEY)
+                ->value('value');
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! is_string($raw) || trim($raw) === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $normalized = self::sanitizeChannelList($decoded);
+
+        return $normalized !== [] ? $normalized : null;
+    }
+
+    /**
+     * Resolve active channels with strict precedence:
+     * override -> DB settings -> env config -> default active channels.
+     *
+     * @param  list<string>|null  $overrideChannels
+     * @return array{source: 'override'|'database'|'env'|'default', channels: list<string>}
+     */
+    public static function activeChannelsWithSource(?array $overrideChannels = null): array
+    {
+        if ($overrideChannels !== null) {
+            $normalizedOverride = self::sanitizeChannelList($overrideChannels);
+            if ($normalizedOverride !== []) {
+                return ['source' => 'override', 'channels' => $normalizedOverride];
+            }
+        }
+
+        $stored = self::storedActiveChannels();
+        if ($stored !== null && $stored !== []) {
+            return ['source' => 'database', 'channels' => $stored];
+        }
+
+        $envChannels = config('xendit.allowed_payment_channels', []);
+        if (is_array($envChannels)) {
+            $normalizedEnv = self::sanitizeChannelList($envChannels);
+            if ($normalizedEnv !== []) {
+                return ['source' => 'env', 'channels' => $normalizedEnv];
+            }
+        }
+
+        return ['source' => 'default', 'channels' => self::defaultActiveChannels()];
+    }
+
+    /**
+     * Full 32-channel catalog grouped by 7 categories for the Admin Finance panel.
+     *
+     * @param  list<string>|null  $activeChannels
+     * @return list<array<string, mixed>>
+     */
+    public static function adminCatalog(?array $activeChannels = null): array
+    {
+        $active = $activeChannels !== null
+            ? self::sanitizeChannelList($activeChannels)
+            : self::activeChannelsWithSource()['channels'];
+        $activeLookup = array_flip($active);
+
+        $categoryMeta = [
+            'qr_code' => 'QR Code',
+            'card' => 'Kartu Kredit/Debit',
+            'ewallet' => 'E-Wallet',
+            'virtual_account' => 'Virtual Account',
+            'direct_debit' => 'Direct Debit',
+            'over_the_counter' => 'Gerai Retail',
+            'paylater' => 'PayLater',
+        ];
+
+        $grouped = [];
+        foreach ($categoryMeta as $key => $title) {
+            $grouped[$key] = [
+                'key' => $key,
+                'label' => $title,
+                'channels' => [],
+            ];
+        }
+
+        foreach (self::CANONICAL_CHANNELS as $item) {
+            $capability = $item['supports_auto_refund']
+                ? ($item['supports_partial_refund'] ? 'full_and_partial' : 'full_only')
+                : 'wallet_only';
+            $capabilityLabel = match ($capability) {
+                'full_and_partial' => 'Auto-refund penuh & parsial',
+                'full_only' => 'Auto-refund penuh saja',
+                default => 'Saldo BimbelKu (instan)',
+            };
+
+            $grouped[$item['category']]['channels'][] = [
+                'code' => $item['code'],
+                'label' => $item['label'],
+                'public_label' => self::publicCheckoutLabel($item['code'], $item['label']),
+                'category' => $item['category'],
+                'supports_auto_refund' => $item['supports_auto_refund'],
+                'supports_partial_refund' => $item['supports_partial_refund'],
+                'is_sandbox_only' => in_array($item['code'], self::SANDBOX_ONLY_CHANNELS, true),
+                'enabled' => isset($activeLookup[$item['code']]),
+                'refund_capability' => $capability,
+                'refund_capability_label' => $capabilityLabel,
+            ];
+        }
+
+        return array_values($grouped);
+    }
+
+    /**
      * Build dynamic refund-channel policy payload for checkout & order status
      * without making blocking external HTTP calls.
      *
@@ -345,58 +502,225 @@ final class XenditPaymentChannel
      */
     public static function checkoutPolicy(?array $allowedChannels = null, ?string $settledChannelCode = null, ?string $paymentProvider = 'xendit'): array
     {
-        $configured = $allowedChannels ?? config('xendit.allowed_payment_channels', []);
-        $configuredList = is_array($configured)
-            ? array_values(array_filter(array_map(fn ($v) => self::canonicalCode((string) $v), $configured)))
-            : [];
-
         $settledCanonical = self::isSpecific($settledChannelCode) ? self::canonicalCode($settledChannelCode) : null;
 
-        $channels = collect(self::CANONICAL_CHANNELS);
         if ($settledCanonical !== null) {
-            $matched = $channels->filter(fn (array $item) => self::canonicalCode($item['code']) === $settledCanonical);
-            if ($matched->isNotEmpty()) {
-                $channels = $matched;
-            }
-        } elseif ($configuredList !== []) {
-            $filtered = $channels->filter(fn (array $item) => in_array(self::canonicalCode($item['code']), $configuredList, true));
-            if ($filtered->isNotEmpty()) {
-                $channels = $filtered;
-            }
+            $matched = collect(self::CANONICAL_CHANNELS)
+                ->filter(fn (array $item) => self::canonicalCode($item['code']) === $settledCanonical);
+            $channels = $matched->isNotEmpty() ? $matched : collect(self::CANONICAL_CHANNELS);
+
+            $autoRefundChannels = $channels
+                ->where('supports_auto_refund', true)
+                ->map(fn (array $item) => [
+                    'code' => $item['code'],
+                    'label' => $item['label'],
+                    'category' => $item['category'],
+                    'supports_partial_refund' => $item['supports_partial_refund'],
+                ])
+                ->values()
+                ->all();
+
+            $walletRefundChannels = $channels
+                ->where('supports_auto_refund', false)
+                ->map(fn (array $item) => [
+                    'code' => $item['code'],
+                    'label' => $item['label'],
+                    'category' => $item['category'],
+                ])
+                ->values()
+                ->all();
+
+            return [
+                'mode' => 'settled_channel',
+                'config_source' => 'settled',
+                'settled_channel_code' => trim((string) $settledChannelCode),
+                'auto_refund_channels' => $autoRefundChannels,
+                'wallet_refund_channels' => $walletRefundChannels,
+                'auto_refund_summary' => null,
+                'wallet_refund_summary' => null,
+                'refund_policy_note' => self::refundPolicyNote($settledChannelCode, $paymentProvider),
+            ];
         }
 
-        $autoRefundChannels = $channels
+        $resolved = self::activeChannelsWithSource($allowedChannels);
+        $activeLookup = array_flip($resolved['channels']);
+        $hasGopay = isset($activeLookup['GOPAY']);
+
+        $publicChannels = collect(self::CANONICAL_CHANNELS)
+            ->filter(function (array $item) use ($activeLookup, $hasGopay): bool {
+                if (! isset($activeLookup[$item['code']])) {
+                    return false;
+                }
+                if (in_array($item['code'], self::SANDBOX_ONLY_CHANNELS, true)) {
+                    return false;
+                }
+                if ($hasGopay && $item['code'] === 'GOPAY_RECURRING') {
+                    return false;
+                }
+
+                return true;
+            })
+            ->map(function (array $item): array {
+                $item['public_label'] = self::publicCheckoutLabel($item['code'], $item['label']);
+
+                return $item;
+            })
+            ->values();
+
+        $autoOrder = [
+            'QRIS' => 1,
+            'CARDS' => 2,
+            'GOPAY' => 3,
+            'GOPAY_RECURRING' => 4,
+            'DANA' => 5,
+            'SHOPEEPAY' => 6,
+            'LINKAJA' => 7,
+            'JENIUSPAY' => 8,
+            'BRI_DIRECT_DEBIT' => 9,
+            'AKULAKU' => 10,
+            'ATOME' => 11,
+            'INDODANA' => 12,
+            'KREDIVO' => 13,
+        ];
+
+        $sortedAuto = $publicChannels
             ->where('supports_auto_refund', true)
+            ->sortBy(fn (array $item): int => $autoOrder[$item['code']] ?? 99)
+            ->values();
+
+        $autoRefundChannels = $sortedAuto
             ->map(fn (array $item) => [
                 'code' => $item['code'],
-                'label' => $item['label'],
+                'label' => $item['public_label'],
                 'category' => $item['category'],
                 'supports_partial_refund' => $item['supports_partial_refund'],
             ])
             ->values()
             ->all();
 
-        $walletRefundChannels = $channels
+        $walletRefundChannels = $publicChannels
             ->where('supports_auto_refund', false)
             ->map(fn (array $item) => [
                 'code' => $item['code'],
-                'label' => $item['label'],
+                'label' => $item['public_label'],
                 'category' => $item['category'],
             ])
             ->values()
             ->all();
 
+        $autoLabels = $sortedAuto->pluck('public_label')->values()->all();
+        $fullOnlyLabels = $sortedAuto
+            ->where('supports_partial_refund', false)
+            ->pluck('public_label')
+            ->values()
+            ->all();
+
+        $autoRefundSummary = null;
+        if ($autoLabels !== []) {
+            $autoRefundSummary = self::formatIndonesianList($autoLabels);
+            if ($fullOnlyLabels !== []) {
+                $autoRefundSummary .= ' (khusus '.self::formatIndonesianList($fullOnlyLabels).' hanya mendukung auto-refund pembatalan penuh 100%; pengembalian sisa sesi di tengah paket otomatis masuk ke Saldo BimbelKu).';
+            } else {
+                $autoRefundSummary .= '.';
+            }
+        }
+
+        $walletCollection = $publicChannels->where('supports_auto_refund', false)->values();
+        $vaCount = $walletCollection->where('category', 'virtual_account')->count();
+        $walletOtherOrder = ['OVO' => 1, 'ASTRAPAY' => 2, 'DD_MANDIRI' => 3];
+        $walletOtherLabels = $walletCollection
+            ->filter(fn (array $item): bool => ! in_array($item['category'], ['virtual_account', 'over_the_counter'], true))
+            ->sortBy(fn (array $item): int => $walletOtherOrder[$item['code']] ?? 99)
+            ->pluck('public_label')
+            ->values()
+            ->all();
+        $retailLabels = $walletCollection
+            ->where('category', 'over_the_counter')
+            ->pluck('public_label')
+            ->values()
+            ->all();
+
+        $walletParts = [];
+        if ($vaCount > 0) {
+            $walletParts[] = "Virtual Account ({$vaCount} bank)";
+        }
+        foreach ($walletOtherLabels as $label) {
+            $walletParts[] = $label;
+        }
+        if ($retailLabels !== []) {
+            $walletParts[] = 'Gerai Retail ('.implode(', ', $retailLabels).')';
+        }
+
+        $walletRefundSummary = $walletParts !== []
+            ? self::formatIndonesianList($walletParts).' (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% secara instan ke Saldo BimbelKu).'
+            : null;
+
+        $policyNote = $fullOnlyLabels !== []
+            ? 'Auto-refund ke metode asal berlaku untuk kanal bertanda otomatis; kanal lainnya (serta pengembalian sisa sesi di tengah paket pada '.self::formatIndonesianList($fullOnlyLabels).') dikembalikan instan ke Saldo BimbelKu.'
+            : 'Auto-refund ke metode asal berlaku untuk kanal bertanda otomatis; kanal lainnya dikembalikan instan ke Saldo BimbelKu.';
+
         return [
-            'mode' => $settledCanonical !== null
-                ? 'settled_channel'
-                : ($configuredList !== [] ? 'configured_channels' : 'all_active_channels'),
-            'settled_channel_code' => $settledCanonical !== null ? trim((string) $settledChannelCode) : null,
+            'mode' => 'configured_channels',
+            'config_source' => $resolved['source'],
+            'settled_channel_code' => null,
             'auto_refund_channels' => $autoRefundChannels,
             'wallet_refund_channels' => $walletRefundChannels,
-            'refund_policy_note' => $settledCanonical !== null
-                ? self::refundPolicyNote($settledChannelCode, $paymentProvider)
-                : 'Auto-refund ke metode asal berlaku untuk kanal bertanda otomatis; kanal lainnya (serta refund sebagian pada QRIS, LinkAja, dan Direct Debit BRI) dikembalikan instan ke Saldo BimbelKu.',
+            'auto_refund_summary' => $autoRefundSummary,
+            'wallet_refund_summary' => $walletRefundSummary,
+            'refund_policy_note' => $policyNote,
         ];
+    }
+
+    /**
+     * @param  array<int, mixed>  $values
+     * @return list<string>
+     */
+    private static function sanitizeChannelList(array $values): array
+    {
+        $valid = array_flip(self::canonicalCodes());
+        $result = [];
+        foreach ($values as $value) {
+            if (! is_string($value)) {
+                continue;
+            }
+            $canonical = self::canonicalCode($value);
+            if ($canonical !== null && isset($valid[$canonical]) && ! in_array($canonical, $result, true)) {
+                $result[] = $canonical;
+            }
+        }
+
+        return $result;
+    }
+
+    private static function publicCheckoutLabel(string $code, string $defaultLabel): string
+    {
+        return match ($code) {
+            'CARDS' => 'Kartu Kredit/Debit (nomor kartu)',
+            'DD_MANDIRI' => 'Mandiri Direct Debit',
+            'GOPAY_RECURRING' => 'GoPay',
+            default => $defaultLabel,
+        };
+    }
+
+    /**
+     * @param  list<string>  $items
+     */
+    private static function formatIndonesianList(array $items): string
+    {
+        $count = count($items);
+        if ($count === 0) {
+            return '';
+        }
+        if ($count === 1) {
+            return $items[0];
+        }
+        if ($count === 2) {
+            return $items[0].' dan '.$items[1];
+        }
+
+        $last = array_pop($items);
+
+        return implode(', ', $items).', dan '.$last;
     }
 
     /**

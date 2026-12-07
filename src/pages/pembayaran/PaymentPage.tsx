@@ -75,9 +75,12 @@ interface RefundPolicyWalletChannel {
 
 interface RefundChannelPolicy {
   mode: "all_active_channels" | "configured_channels" | "settled_channel";
+  config_source?: string | null;
   settled_channel_code?: string | null;
   auto_refund_channels: RefundPolicyAutoChannel[];
   wallet_refund_channels: RefundPolicyWalletChannel[];
+  auto_refund_summary?: string | null;
+  wallet_refund_summary?: string | null;
   refund_policy_note?: string | null;
 }
 
@@ -987,9 +990,15 @@ export default function PaymentPage() {
     const activePolicy = order?.refundChannelPolicy ?? settings?.refund_channel_policy ?? null;
     const autoList = activePolicy?.auto_refund_channels?.map((c) => c.supports_partial_refund ? c.label : `${c.label} (penuh saja)`).join(", ");
     const walletList = activePolicy?.wallet_refund_channels?.map((c) => c.label).join(", ");
+    const autoSummaryText = activePolicy?.auto_refund_summary
+      ? `Auto-refund ke metode asal (diproses otomatis sesuai SLA penyedia): ${activePolicy.auto_refund_summary}`
+      : autoList ? `Auto-refund ke metode asal tersedia untuk: ${autoList}.` : "";
+    const walletSummaryText = activePolicy?.wallet_refund_summary
+      ? `Pengembalian dana via Saldo BimbelKu (instan): ${activePolicy.wallet_refund_summary}`
+      : walletList ? `Pengembalian ke Saldo BimbelKu (instan) berlaku untuk: ${walletList}.` : "";
     const pendingFallbackText = activePolicy?.mode === "settled_channel" && activePolicy.refund_policy_note
       ? `Pembayaranmu (${order?.paymentChannelLabel || activePolicy.settled_channel_code || "Xendit"}) masuk antrean refund. ${activePolicy.refund_policy_note}`
-      : `Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memantau atau memilih tujuan pengembalian dana.${autoList ? ` Auto-refund ke metode asal tersedia untuk: ${autoList}.` : ""}${walletList ? ` Pengembalian ke Saldo BimbelKu (instan) berlaku untuk: ${walletList}.` : ""}`;
+      : `Pembayaranmu masuk antrean refund. Buka riwayat transaksi untuk memantau atau memilih tujuan pengembalian dana.${autoSummaryText ? ` ${autoSummaryText}` : ""}${walletSummaryText ? ` ${walletSummaryText}` : ""}`;
     return <StudentLayout title="Pembayaran"><Result icon={RefreshCw} color="amber" title={state === "refunded" ? "Refund selesai" : "Refund sedang diproses"} text={state === "refunded" ? "Pengembalian dana sudah selesai. Tujuan refund dan mutasi Saldo BimbelKu dapat dilihat pada riwayat transaksi." : pendingFallbackText} action={state === "refunded" ? "Lihat riwayat transaksi" : "Pilih tujuan refund"} onClick={() => navigate("/student/history")} /></StudentLayout>;
   }
 
@@ -1145,23 +1154,23 @@ export default function PaymentPage() {
                           <p className="mt-1.5 text-slate-700">{activePolicy.refund_policy_note}</p>
                         ) : (
                           <ul className="mt-1.5 space-y-1">
-                            {autoChannels.length > 0 && (
+                            {(activePolicy?.auto_refund_summary || autoChannels.length > 0) && (
                               <li>
-                                <strong className="text-emerald-800">Auto-refund ke metode asal:</strong>{" "}
-                                {[
+                                <strong className="text-emerald-800">Auto-refund ke metode asal (diproses otomatis sesuai SLA penyedia):</strong>{" "}
+                                {activePolicy?.auto_refund_summary || `${[
                                   ...fullAndPartialLabels,
-                                  ...(fullOnlyLabels.length > 0 ? [`${fullOnlyLabels.join(", ")} (refund penuh saja; sebagian ke Saldo BimbelKu)`] : []),
-                                ].join(", ")}.
+                                  ...(fullOnlyLabels.length > 0 ? [`${fullOnlyLabels.join(", ")} (khusus pembatalan penuh 100%; pengembalian sisa sesi di tengah paket otomatis masuk ke Saldo BimbelKu)`] : []),
+                                ].join(", ")}.`}
                               </li>
                             )}
-                            {walletSummaryParts.length > 0 && (
+                            {(activePolicy?.wallet_refund_summary || walletSummaryParts.length > 0) && (
                               <li>
                                 <strong className="text-amber-900">Pengembalian dana via Saldo BimbelKu (instan):</strong>{" "}
-                                {walletSummaryParts.join(", ")} (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% ke Saldo BimbelKu).
+                                {activePolicy?.wallet_refund_summary || `${walletSummaryParts.join(", ")} (tidak mendukung auto-refund ke penyedia asal; dana dikembalikan 100% secara instan ke Saldo BimbelKu).`}
                               </li>
                             )}
                             {!activePolicy && (
-                              <li>{activePolicy?.refund_policy_note || "Pengembalian dana mengikuti ketentuan kanal Xendit yang dipilih; bagian Saldo BimbelKu pada pembayaran campuran selalu kembali ke Saldo BimbelKu."}</li>
+                              <li>{"Pengembalian dana mengikuti ketentuan kanal Xendit yang dipilih; bagian Saldo BimbelKu pada pembayaran campuran selalu kembali ke Saldo BimbelKu."}</li>
                             )}
                             {useWallet && walletAmount > 0.009 && (
                               <li className="text-indigo-900">

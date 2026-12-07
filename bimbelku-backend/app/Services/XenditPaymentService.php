@@ -184,12 +184,14 @@ class XenditPaymentService
         } else {
             $sessionRequest = [...$sessionRequest, ...$this->returnUrls($locked)];
         }
-        $allowedChannels = array_values(array_filter(
-            (array) config('xendit.allowed_payment_channels', []),
-            static fn ($channel) => is_string($channel) && trim($channel) !== ''
-        ));
-        if ($allowedChannels !== []) {
-            $sessionRequest['allowed_payment_channels'] = $allowedChannels;
+        if ((bool) config('xendit.enforce_allowed_payment_channels', false)) {
+            $allowedChannels = array_values(array_filter(
+                (array) config('xendit.allowed_payment_channels', []),
+                static fn ($channel) => is_string($channel) && trim($channel) !== ''
+            ));
+            if ($allowedChannels !== []) {
+                $sessionRequest['allowed_payment_channels'] = $allowedChannels;
+            }
         }
 
         // Persist uncertainty BEFORE sending. The Session API does not document

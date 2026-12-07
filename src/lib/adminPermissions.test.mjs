@@ -44,6 +44,7 @@ test("finance report path is distinct from payouts and admin profile is not dash
   assert.equal(permissions.permissionForAdminPath("/admin/finance/report.pdf"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
   assert.equal(permissions.permissionForAdminPath("/admin/finance/report.xlsx"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
   assert.equal(permissions.permissionForAdminPath("/admin/finance/report/excel"), permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS);
+  assert.equal(permissions.permissionForAdminPath("/admin/finance/payment-channels"), permissions.ADMIN_PERMISSIONS.FINANCE_PAYMENTS);
   assert.equal(permissions.canAdmin(payoutAdmin, permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS), false);
   assert.equal(permissions.canAdmin(reportAdmin, permissions.ADMIN_PERMISSIONS.FINANCE_REPORTS), true);
   assert.equal(permissions.canAdmin(profileAdmin, "admin.profile"), true);
@@ -58,17 +59,24 @@ test("hourly amount validation matches the API range, including its endpoints", 
 });
 
 test("route, finance tab, profile menu, and hourly-rate UI remain permission-aware", async () => {
-  const [app, finance, layout, ratesPage] = await Promise.all([
+  const [app, finance, layout, ratesPage, paymentVerification, paymentPage] = await Promise.all([
     readFile(new URL("../App.tsx", import.meta.url), "utf8"),
     readFile(new URL("../pages/admin/FinanceCenter.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/AdminLayout.tsx", import.meta.url), "utf8"),
     readFile(new URL("../pages/admin/HourlyRates.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../pages/admin/PaymentVerification.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../pages/pembayaran/PaymentPage.tsx", import.meta.url), "utf8"),
   ]);
 
   assert.match(app, /requiredAnyPermissions=\{\[ADMIN_PERMISSIONS\.FINANCE_PAYMENTS, ADMIN_PERMISSIONS\.FINANCE_PAYOUTS, ADMIN_PERMISSIONS\.FINANCE_REFUNDS, ADMIN_PERMISSIONS\.FINANCE_REPORTS\]\}/);
   assert.match(finance, /allowedFinanceTabs\(admin\)/);
   assert.match(finance, /canAdmin\(admin, FINANCE_TAB_PERMISSIONS\.payments\)/);
   assert.match(finance, /canAdmin\(admin, FINANCE_TAB_PERMISSIONS\.refunds\)/);
+  assert.match(paymentVerification, /ADMIN_PERMISSIONS\.FINANCE_PAYMENTS/);
+  assert.match(paymentVerification, /useState<"queue" \| "channels">\("queue"\)/);
+  assert.match(paymentVerification, /Kanal Xendit Aktif/);
+  assert.match(paymentPage, /auto_refund_summary/);
+  assert.match(paymentPage, /wallet_refund_summary/);
   assert.match(layout, /profileTo="\/admin\/profile"/);
   assert.doesNotMatch(layout, /accountTo="\/admin\/settings-display"/);
   assert.match(ratesPage, /MAX_HOURLY_RATE/);

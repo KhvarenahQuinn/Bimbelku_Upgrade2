@@ -111,7 +111,7 @@ class AdminPermissionCatalog
 
         $rules = [
             '#^tutor-searches(?:/|$)#' => self::MATCHING_MANAGE,
-            '#^(?:pending-payments|finance/payments|verify-payment|orders|payment-settings)(?:/|$)#' => self::FINANCE_PAYMENTS,
+            '#^(?:pending-payments|finance/payments|finance/payment-channels|verify-payment|orders|payment-settings)(?:/|$)#' => self::FINANCE_PAYMENTS,
             '#^(?:finance/refunds|refunds)(?:/|$)#' => self::FINANCE_REFUNDS,
             '#^finance/report(?:\.(?:pdf|xlsx)|/excel)?$#' => self::FINANCE_REPORTS,
             '#^(?:finance|payout|commission-setting)(?:/|$)#' => self::FINANCE_PAYOUTS,

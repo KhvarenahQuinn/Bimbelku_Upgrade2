@@ -7,10 +7,12 @@ use App\Models\CustomerWallet;
 use App\Models\Order;
 use App\Models\Payout;
 use App\Models\Refund;
+use App\Models\Setting;
 use App\Services\RefundSettlementService;
 use App\Services\TeacherPayoutService;
 use App\Services\XenditMoneyMovementService;
 use App\Support\RefundStatusPresenter;
+use App\Support\XenditPaymentChannel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -100,6 +102,87 @@ class AdminFinanceOperationsController extends Controller
             'history' => $history,
             'generated_at' => now()->toIso8601String(),
         ]);
+    }
+
+    public function paymentChannels()
+    {
+        return response()->json($this->paymentChannelsPayload());
+    }
+
+    public function updatePaymentChannels(Request $request)
+    {
+        $validated = $request->validate([
+            'reset_to_default' => ['nullable', 'boolean'],
+            'channels' => ['required_without:reset_to_default', 'array', 'min:1'],
+            'channels.*' => ['string', 'max:60'],
+        ], [
+            'channels.required_without' => 'Pilih minimal satu kanal pembayaran yang aktif.',
+            'channels.min' => 'Pilih minimal satu kanal pembayaran yang aktif.',
+        ]);
+
+        if ($request->boolean('reset_to_default')) {
+            $existingSetting = Setting::query()
+                ->where('key', XenditPaymentChannel::ACTIVE_CHANNELS_SETTING_KEY)
+                ->first();
+            if ($existingSetting) {
+                $request->attributes->set('admin_audit_target_override', $existingSetting);
+                $existingSetting->delete();
+            }
+
+            return response()->json([
+                'message' => 'Kanal Xendit aktif dikembalikan ke pengaturan default.',
+                ...$this->paymentChannelsPayload(),
+            ]);
+        }
+
+        $validCanonical = array_flip(XenditPaymentChannel::canonicalCodes());
+        $normalized = [];
+        foreach ((array) ($validated['channels'] ?? []) as $rawCode) {
+            $canonical = XenditPaymentChannel::canonicalCode((string) $rawCode);
+            if ($canonical === null || ! isset($validCanonical[$canonical])) {
+                return response()->json([
+                    'message' => 'Terdapat kode kanal Xendit yang tidak dikenali.',
+                ], 422);
+            }
+            if (! in_array($canonical, $normalized, true)) {
+                $normalized[] = $canonical;
+            }
+        }
+
+        $publicChannels = array_values(array_diff($normalized, XenditPaymentChannel::SANDBOX_ONLY_CHANNELS));
+        if ($publicChannels === []) {
+            return response()->json([
+                'message' => 'Pilih minimal satu kanal pembayaran publik yang aktif.',
+            ], 422);
+        }
+
+        $setting = Setting::query()->updateOrCreate(
+            ['key' => XenditPaymentChannel::ACTIVE_CHANNELS_SETTING_KEY],
+            ['value' => json_encode($normalized, JSON_UNESCAPED_SLASHES)]
+        );
+        $request->attributes->set('admin_audit_target_override', $setting);
+
+        return response()->json([
+            'message' => 'Daftar kanal Xendit aktif berhasil disimpan.',
+            ...$this->paymentChannelsPayload(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function paymentChannelsPayload(): array
+    {
+        $resolved = XenditPaymentChannel::activeChannelsWithSource();
+
+        return [
+            'source' => $resolved['source'],
+            'active_channels' => $resolved['channels'],
+            'default_channels' => XenditPaymentChannel::defaultActiveChannels(),
+            'enforce_session_channels' => (bool) config('xendit.enforce_allowed_payment_channels', false),
+            'categories' => XenditPaymentChannel::adminCatalog($resolved['channels']),
+            'checkout_policy' => XenditPaymentChannel::checkoutPolicy(),
+        ];
     }
 
     public function refunds(Request $request, RefundSettlementService $settlement)
