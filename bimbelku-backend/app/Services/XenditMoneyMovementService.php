@@ -57,6 +57,9 @@ class XenditMoneyMovementService
     public function createRefund(Refund $refund): array
     {
         $refund->refresh()->loadMissing('order');
+        if (filled($refund->destination_method) && $refund->destination_method !== 'xendit_original') {
+            throw new RuntimeException('Refund ini tidak ditujukan ke metode pembayaran asal.');
+        }
         if ($refund->status === 'paid' || $refund->gateway_status === 'SUCCEEDED') {
             return $this->refundPayload($refund);
         }
@@ -91,7 +94,7 @@ class XenditMoneyMovementService
                 ?? 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pilih Saldo BimbelKu (instan).';
             $refund = $this->storeRefundResponse($refund, [
                 'payment_provider' => 'xendit',
-                'destination_method' => 'xendit_original',
+                'destination_method' => $refund->destination_method ?: 'xendit_original',
                 'destination_selected_at' => $refund->destination_selected_at ?: now(),
                 'gateway_status' => 'FAILED',
                 'gateway_failure_code' => 'CHANNEL_AUTO_REFUND_UNSUPPORTED',
@@ -124,7 +127,7 @@ class XenditMoneyMovementService
             $partialNote = "Kanal {$label} hanya mendukung auto-refund penuh ke metode asal. Untuk pengembalian dana sebagian, pilih Saldo BimbelKu (instan).";
             $refund = $this->storeRefundResponse($refund, [
                 'payment_provider' => 'xendit',
-                'destination_method' => 'xendit_original',
+                'destination_method' => $refund->destination_method ?: 'xendit_original',
                 'destination_selected_at' => $refund->destination_selected_at ?: now(),
                 'gateway_status' => 'FAILED',
                 'gateway_failure_code' => 'PARTIAL_AUTO_REFUND_UNSUPPORTED',
@@ -149,7 +152,7 @@ class XenditMoneyMovementService
         $reference = $refund->gateway_reference_id ?: $this->refundReference($refund);
         $refund = $this->storeRefundResponse($refund, [
             'payment_provider' => 'xendit',
-            'destination_method' => 'xendit_original',
+            'destination_method' => $refund->destination_method ?: 'xendit_original',
             'destination_selected_at' => $refund->destination_selected_at ?: now(),
             'gateway_reference_id' => $reference,
             'gateway_status' => 'SUBMITTING',
@@ -208,7 +211,7 @@ class XenditMoneyMovementService
         $data = $response->json();
         $refund = $this->storeRefundResponse($refund, [
             'payment_provider' => 'xendit',
-            'destination_method' => 'xendit_original',
+            'destination_method' => $refund->destination_method ?: 'xendit_original',
             'destination_selected_at' => $refund->destination_selected_at ?: now(),
             // v3 names the identifier `refund_id`; `id` is kept as a fallback
             // for any response that still uses the legacy field name.
@@ -284,6 +287,11 @@ class XenditMoneyMovementService
             if ($current->status === 'paid' || $current->gateway_status === 'SUCCEEDED') {
                 // A webhook may settle the refund while the HTTP request runs.
                 // Never undo its success, identifiers, or cleared failure code.
+                return $current;
+            }
+            if (filled($current->destination_method) && $current->destination_method !== 'xendit_original') {
+                // Never let an async/late Xendit response overwrite a refund
+                // whose destination has already switched to Saldo BimbelKu or bank transfer.
                 return $current;
             }
             if (filled($refund->gateway_refund_id) && $current->gateway_refund_id !== $refund->gateway_refund_id) {

@@ -354,7 +354,9 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                       <Button disabled={processing} onClick={() => void settleFailedToWallet(item)} className="h-10 rounded-xl bg-indigo-700 hover:bg-indigo-800"><WalletCards size={15} className="mr-2" />Pindahkan ke saldo</Button>
                     )}
                     {tab === "pending" ? item.destination_method === "xendit_original" ? (
-                      <Button disabled={processing} onClick={() => void automaticAction(item, ["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "retry" : "reconcile")} className={`h-10 rounded-xl ${["FAILED", "REJECTED"].includes(item.gateway_status || "") ? "bg-rose-700 hover:bg-rose-800" : "bg-sky-700 hover:bg-sky-800"}`}><RefreshCw size={15} className="mr-2" />{["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "Coba ulang" : "Periksa status"}</Button>
+                      !["CHANNEL_AUTO_REFUND_UNSUPPORTED", "PARTIAL_AUTO_REFUND_UNSUPPORTED"].includes((item.gateway_failure_code || "").toUpperCase()) && (
+                        <Button disabled={processing} onClick={() => void automaticAction(item, ["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "retry" : "reconcile")} className={`h-10 rounded-xl ${["FAILED", "REJECTED"].includes(item.gateway_status || "") ? "bg-rose-700 hover:bg-rose-800" : "bg-sky-700 hover:bg-sky-800"}`}><RefreshCw size={15} className="mr-2" />{["FAILED", "REJECTED", "SUBMITTING"].includes(item.gateway_status || "") ? "Coba ulang" : "Periksa status"}</Button>
+                      )
                     ) : (
                       <Button disabled={!item.destination_method || !item.destination_selected_at} onClick={() => openProcess(item)} className="h-10 rounded-xl bg-slate-950 disabled:bg-slate-300"><ArrowDownToLine size={15} className="mr-2" />{item.destination_method && item.destination_selected_at ? "Proses refund manual" : "Menunggu murid"}</Button>
                     ) : (

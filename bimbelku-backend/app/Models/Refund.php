@@ -80,9 +80,24 @@ class Refund extends Model
             || str_contains($reason, 'peserta terverifikasi');
     }
 
+    /** @var list<string> */
+    public const UNSUPPORTED_AUTO_REFUND_FAILURE_CODES = [
+        'CHANNEL_AUTO_REFUND_UNSUPPORTED',
+        'PARTIAL_AUTO_REFUND_UNSUPPORTED',
+    ];
+
     public function gatewayFailed(): bool
     {
         return in_array(strtoupper((string) $this->gateway_status), ['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'], true);
+    }
+
+    public function hasUnsupportedAutoRefundFailure(): bool
+    {
+        return in_array(
+            strtoupper(trim((string) $this->gateway_failure_code)),
+            self::UNSUPPORTED_AUTO_REFUND_FAILURE_CODES,
+            true
+        );
     }
 
     /**

@@ -273,7 +273,16 @@ class AdminFinanceOperationsController extends Controller
 
     public function reconcileRefund(Refund $refund, RefundSettlementService $settlement)
     {
-        abort_unless(in_array($refund->status, ['pending', 'failed'], true) && $refund->destination_method === 'xendit_original', 422, 'Refund ini tidak memerlukan rekonsiliasi otomatis.');
+        abort_unless(
+            in_array($refund->status, ['pending', 'failed'], true)
+                && $refund->destination_method === 'xendit_original'
+                && ! $refund->hasUnsupportedAutoRefundFailure()
+                && ! ($refund->status === 'failed' && blank($refund->gateway_refund_id)),
+            422,
+            $refund->hasUnsupportedAutoRefundFailure()
+                ? 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pindahkan refund ke Saldo BimbelKu.'
+                : 'Refund ini tidak memerlukan rekonsiliasi otomatis.'
+        );
         // A provider rejection is a normal business outcome, not a server
         // crash. Surface it as a 422 with actionable copy instead of letting
         // the RuntimeException escape as a 502 Bad Gateway.
@@ -358,10 +367,13 @@ class AdminFinanceOperationsController extends Controller
         abort_unless(
             in_array($refund->status, ['pending', 'failed'], true)
                 && $refund->destination_method === 'xendit_original'
+                && ! $refund->hasUnsupportedAutoRefundFailure()
                 && $settlement->isAutomatic($refund)
-                && in_array($refund->gateway_status, ['FAILED', 'REJECTED', 'SUBMITTING'], true),
+                && in_array(strtoupper((string) $refund->gateway_status), ['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'SUBMITTING'], true),
             422,
-            'Refund ini tidak dapat dicoba ulang.'
+            $refund->hasUnsupportedAutoRefundFailure()
+                ? 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pindahkan refund ke Saldo BimbelKu.'
+                : 'Refund ini tidak dapat dicoba ulang.'
         );
         try {
             $settlement->startAutomatic($refund);

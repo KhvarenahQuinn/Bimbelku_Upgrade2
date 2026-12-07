@@ -52,6 +52,9 @@ class RefundSettlementService
         if ($refund->destination_method !== 'xendit_original') {
             return false;
         }
+        if ($refund->hasUnsupportedAutoRefundFailure()) {
+            return false;
+        }
 
         $breakdown = $refund->tenderBreakdown();
         if ($breakdown['external_funded_amount'] <= 0.009) {
@@ -186,6 +189,12 @@ class RefundSettlementService
             return true;
         }
         if (! in_array($refund->status, ['pending', 'failed'], true) || $refund->destination_method !== 'xendit_original') {
+            return false;
+        }
+        if ($refund->hasUnsupportedAutoRefundFailure()) {
+            return false;
+        }
+        if ($refund->status === 'failed' && blank($refund->gateway_refund_id)) {
             return false;
         }
 

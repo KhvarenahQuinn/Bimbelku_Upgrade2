@@ -1257,7 +1257,21 @@ class SessionWorkflowController extends Controller
         // so a repeat click never double-credits and never trips the baseline
         // guard. It must run before the Xendit branch: a failed refund has no
         // remaining automatic path.
-        if ($refund->status === 'failed' && $request->input('destination_method') === 'bimbelku_balance') {
+        if (
+            ($refund->status === 'failed' || $refund->gatewayFailed())
+            && ! $refund->isGatewayInFlight()
+            && ($request->input('destination_method') === 'bimbelku_balance'
+                || ($refund->destination_method === 'bimbelku_balance' && ! $request->filled('destination_method')))
+        ) {
+            if ($request->filled('destination_selection_version')) {
+                $requestedVersion = (int) $request->input('destination_selection_version');
+                if ((int) $refund->destination_selection_version !== $requestedVersion) {
+                    return response()->json([
+                        'message' => 'Pilihan tujuan refund sudah diperbarui oleh murid. Muat ulang data refund sebelum memproses.',
+                    ], 409);
+                }
+            }
+
             $settled = $settlement->settle($refund, 'bimbelku_balance', (int) $request->user()->id, null, $request->input('notes'));
 
             return response()->json([
@@ -1268,14 +1282,86 @@ class SessionWorkflowController extends Controller
             ]);
         }
 
-        $breakdown = $refund->tenderBreakdown();
-        if ($refund->order?->usesXenditGateway() && $breakdown['external_funded_amount'] > 0.009) {
-            abort_unless(in_array($refund->status, ['pending', 'failed'], true), 422, 'Refund ini sudah diproses.');
+        if ($refund->destination_method === 'xendit_original') {
+            $dispatchCheck = DB::transaction(function () use ($request, $refund) {
+                $lockedRefund = Refund::query()
+                    ->with('order')
+                    ->lockForUpdate()
+                    ->findOrFail($refund->id);
+
+                if ($lockedRefund->status !== 'pending') {
+                    return [
+                        'error' => true,
+                        'status' => 422,
+                        'message' => $lockedRefund->status === 'failed'
+                            ? 'Refund ke metode pembayaran asal sebelumnya gagal. Pindahkan ke Saldo BimbelKu.'
+                            : 'Refund ini sudah diproses.',
+                    ];
+                }
+                if ($lockedRefund->destination_method !== 'xendit_original' || ! $lockedRefund->destination_selected_at) {
+                    return [
+                        'error' => true,
+                        'status' => 409,
+                        'message' => 'Tujuan refund berubah saat diproses. Muat ulang data refund lalu coba lagi.',
+                    ];
+                }
+                if ($request->filled('destination_selection_version')) {
+                    $requestedVersion = (int) $request->input('destination_selection_version');
+                    if ((int) $lockedRefund->destination_selection_version !== $requestedVersion) {
+                        return [
+                            'error' => true,
+                            'status' => 409,
+                            'message' => 'Pilihan tujuan refund sudah diperbarui oleh murid. Muat ulang data refund sebelum memproses.',
+                        ];
+                    }
+                }
+                if ($lockedRefund->hasUnsupportedAutoRefundFailure()) {
+                    return [
+                        'error' => true,
+                        'status' => 422,
+                        'message' => $lockedRefund->gateway_failure_message
+                            ?: 'Kanal pembayaran ini tidak mendukung auto-refund ke penyedia asal. Pindahkan ke Saldo BimbelKu.',
+                    ];
+                }
+
+                return [
+                    'error' => false,
+                    'refund' => $lockedRefund,
+                    'breakdown' => $lockedRefund->tenderBreakdown(),
+                    'uses_xendit' => (bool) $lockedRefund->order?->usesXenditGateway(),
+                ];
+            });
+
+            if ($dispatchCheck['error']) {
+                return response()->json(['message' => $dispatchCheck['message']], $dispatchCheck['status']);
+            }
+
+            /** @var Refund $lockedRefund */
+            $lockedRefund = $dispatchCheck['refund'];
+            $breakdown = $dispatchCheck['breakdown'];
+
+            if ($breakdown['external_funded_amount'] <= 0.009) {
+                $settled = $settlement->settle($lockedRefund, 'bimbelku_balance', (int) $request->user()->id, null, $request->input('notes'));
+
+                return response()->json([
+                    'message' => 'Refund sudah dikembalikan ke Saldo BimbelKu.',
+                    'wallet_balance' => $settled['wallet_transaction']?->balance_after,
+                    'wallet_funded_amount' => $settled['breakdown']['wallet_funded_amount'],
+                    'external_funded_amount' => $settled['breakdown']['external_funded_amount'],
+                ]);
+            }
+
+            if (! $dispatchCheck['uses_xendit']) {
+                return response()->json([
+                    'message' => 'Transaksi ini tidak memiliki pembayaran Xendit untuk auto-refund. Minta murid memilih Saldo BimbelKu atau rekening/e-wallet.',
+                ], 422);
+            }
+
             try {
-                $data = $xendit->createRefund($refund);
-                $refund->refresh();
-                if ($refund->gatewayFailed()) {
-                    $settlement->markGatewayFailure($refund);
+                $data = $xendit->createRefund($lockedRefund);
+                $lockedRefund->refresh();
+                if ($lockedRefund->gatewayFailed()) {
+                    $settlement->markGatewayFailure($lockedRefund);
 
                     // A provider rejection is a business outcome, not a server
                     // failure. Return 422 with actionable copy (never 502) so
@@ -1289,15 +1375,15 @@ class SessionWorkflowController extends Controller
                 }
 
                 return response()->json([
-                    'message' => RefundStatusPresenter::present($refund->fresh())['status_message'],
+                    'message' => RefundStatusPresenter::present($lockedRefund->fresh())['status_message'],
                     'data' => $data,
                     'wallet_funded_amount' => $breakdown['wallet_funded_amount'],
                     'external_funded_amount' => $breakdown['external_funded_amount'],
                 ], 202);
             } catch (\RuntimeException $exception) {
-                $refund->refresh();
-                if ($refund->gatewayFailed()) {
-                    $settlement->markGatewayFailure($refund);
+                $lockedRefund->refresh();
+                if ($lockedRefund->gatewayFailed()) {
+                    $settlement->markGatewayFailure($lockedRefund);
                 }
 
                 return response()->json(['message' => $exception->getMessage()], 422);
