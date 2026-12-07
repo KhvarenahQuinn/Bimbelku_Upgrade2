@@ -98,7 +98,11 @@ interface OrderItem {
   schedule?: string;
   payment_proof_url?: string;
   payment_rejection_reason?: string;
-  payment_due_at?: string;
+  payment_due_at?: string | null;
+  gateway_expires_at?: string | null;
+  gateway_session_id?: string | null;
+  gateway_payment_id?: string | null;
+  gateway_payment_request_id?: string | null;
   duration_hours?: number;
   total_learning_hours?: number;
   order_kind: "cheap_class" | "package" | "booking";
@@ -118,6 +122,7 @@ interface OrderItem {
   supports_partial_auto_refund?: boolean;
   refund_policy_note?: string | null;
   payment_reference?: string | null;
+  xendit_reference?: string | null;
   receipt_eligible?: boolean;
   refund_receipt_eligible?: boolean;
   refund_summary?: {
@@ -933,7 +938,18 @@ export default function TransactionHistory() {
             if (downloadingPdfKey !== null) event.preventDefault();
           }}
         >
-          {selectedOrder && (
+          {selectedOrder && (() => {
+            const isTerminalUnpaid = ["expired", "cancelled", "failed"].includes(selectedOrder.status);
+            const paymentDeadline = selectedOrder.payment_due_at || selectedOrder.gateway_expires_at || null;
+            const xenditRef = selectedOrder.xendit_reference
+              || selectedOrder.gateway_payment_id
+              || selectedOrder.gateway_payment_request_id
+              || selectedOrder.gateway_session_id
+              || (selectedOrder.payment_reference && selectedOrder.payment_reference !== selectedOrder.order_id
+                ? selectedOrder.payment_reference
+                : null);
+
+            return (
             <>
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -941,7 +957,11 @@ export default function TransactionHistory() {
                   <DialogTitle asChild>
                     <h2 className="mt-1 px-0 text-left text-xl font-black text-slate-950">Detail transaksi</h2>
                   </DialogTitle>
-                  <DialogDescription className="sr-only">Rincian pembayaran, referensi, dan unduhan kuitansi transaksi.</DialogDescription>
+                  <DialogDescription className="sr-only">
+                    {isTerminalUnpaid
+                      ? "Rincian tagihan dan referensi transaksi."
+                      : "Rincian pembayaran, referensi, dan unduhan kuitansi transaksi."}
+                  </DialogDescription>
                 </div>
                 <button type="button" aria-label="Tutup" onClick={() => setSelectedOrder(null)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100"><X size={18} /></button>
               </div>
@@ -970,16 +990,42 @@ export default function TransactionHistory() {
                 </div>
                 <div>
                   <dt className="font-bold text-slate-400">Tutor</dt>
-                  <dd className="mt-1 font-black text-slate-900">{formatTutorDisplay(selectedOrder.tutor_name)}</dd>
+                  <dd className="mt-1 font-black text-slate-900">
+                    {isTerminalUnpaid && isPlaceholderTutor(selectedOrder.tutor_name)
+                      ? (selectedOrder.status === "expired"
+                        ? "Tidak dilanjutkan (transaksi kedaluwarsa)"
+                        : "Tidak dilanjutkan (pencarian tutor dimulai setelah pembayaran)")
+                      : formatTutorDisplay(selectedOrder.tutor_name)}
+                  </dd>
                 </div>
                 <div>
                   <dt className="font-bold text-slate-400">Metode pembayaran</dt>
-                  <dd className="mt-1 font-black text-slate-900">{selectedOrder.payment_channel_label || "Pembayaran BimbelKu"}</dd>
+                  <dd className="mt-1 font-black text-slate-900">
+                    {isTerminalUnpaid && ["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "") && !selectedOrder.gateway_channel_code
+                      ? (selectedOrder.status === "expired"
+                        ? "Xendit (Belum dipilih sebelum kedaluwarsa)"
+                        : "Xendit (Belum dipilih)")
+                      : (selectedOrder.payment_channel_label || "Pembayaran BimbelKu")}
+                  </dd>
                 </div>
                 <div>
                   <dt className="font-bold text-slate-400">Waktu pembayaran</dt>
-                  <dd className="mt-1 font-black text-slate-900">{dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}</dd>
+                  <dd className="mt-1 font-black text-slate-900">
+                    {isTerminalUnpaid
+                      ? (selectedOrder.status === "expired"
+                        ? "Tidak dibayar (kedaluwarsa)"
+                        : selectedOrder.status === "cancelled"
+                          ? "Tidak dibayar (dibatalkan)"
+                          : "Pembayaran gagal")
+                      : dateTime(selectedOrder.paid_at || selectedOrder.gateway_paid_at || selectedOrder.verified_at)}
+                  </dd>
                 </div>
+                {isTerminalUnpaid && paymentDeadline && (
+                  <div className="sm:col-span-2">
+                    <dt className="font-bold text-slate-400">Batas waktu pembayaran</dt>
+                    <dd className="mt-1 font-black text-slate-900">{dateTime(paymentDeadline)}</dd>
+                  </div>
+                )}
               </dl>
 
               {["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "")
@@ -1059,7 +1105,21 @@ export default function TransactionHistory() {
                     <span className="font-bold text-indigo-700">{rupiah(walletAmountFor(selectedOrder))}</span>
                   </div>
                   <div className="flex justify-between gap-4 text-slate-600">
-                    <span>{isReceiptEligible(selectedOrder) ? (["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "") ? "Pembayaran Xendit" : externalAmountFor(selectedOrder) > 0 ? "Transfer / kanal pembayaran" : "Tidak ada") : "Sisa tagihan eksternal"}</span>
+                    <span>
+                      {isReceiptEligible(selectedOrder)
+                        ? (["xendit", "wallet_plus_xendit"].includes(selectedOrder.payment_provider || "")
+                          ? "Pembayaran Xendit"
+                          : externalAmountFor(selectedOrder) > 0
+                            ? "Transfer / kanal pembayaran"
+                            : "Tidak ada")
+                        : isTerminalUnpaid
+                          ? (selectedOrder.status === "expired"
+                            ? "Tagihan eksternal (kedaluwarsa)"
+                            : selectedOrder.status === "cancelled"
+                              ? "Tagihan eksternal (dibatalkan)"
+                              : "Tagihan eksternal (gagal)")
+                          : "Sisa tagihan eksternal"}
+                    </span>
                     <span className="font-bold text-slate-900">{rupiah(externalAmountFor(selectedOrder))}</span>
                   </div>
                   <div className="flex justify-between gap-4 border-t border-slate-100 pt-2 text-sm font-black text-slate-950">
@@ -1067,24 +1127,72 @@ export default function TransactionHistory() {
                     <span>{rupiah(selectedOrder.amount)}</span>
                   </div>
                 </div>
+                {isTerminalUnpaid && (
+                  <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
+                    {selectedOrder.status === "expired"
+                      ? "Tagihan ini sudah kedaluwarsa dan tidak perlu maupun tidak dapat dibayar lagi. Buat pesanan baru jika masih membutuhkan kelas."
+                      : selectedOrder.status === "cancelled"
+                        ? "Tagihan ini sudah dibatalkan dan tidak memerlukan pembayaran."
+                        : "Pembayaran tagihan ini gagal diproses dan tidak aktif."}
+                  </p>
+                )}
               </div>
 
-              {selectedOrder.payment_reference && (
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-bold text-slate-400">Referensi pembayaran / Xendit</p>
-                    <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.payment_reference}</p>
+              {isTerminalUnpaid ? (
+                <div className="mt-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-400">Nomor Invoice</p>
+                      <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.order_id}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 rounded-xl"
+                      onClick={() => void copyReference(selectedOrder.order_id)}
+                    >
+                      <Copy size={14} className="mr-1.5" />Salin
+                    </Button>
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 rounded-xl"
-                    onClick={() => void copyReference(selectedOrder.payment_reference!)}
-                  >
-                    <Copy size={14} className="mr-1.5" />Salin
-                  </Button>
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-400">Referensi Xendit</p>
+                      <p className="mt-0.5 truncate font-mono font-bold text-slate-800">
+                        {xenditRef || "Belum ada sesi pembayaran Xendit"}
+                      </p>
+                    </div>
+                    {xenditRef && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 rounded-xl"
+                        onClick={() => void copyReference(xenditRef)}
+                      >
+                        <Copy size={14} className="mr-1.5" />Salin
+                      </Button>
+                    )}
+                  </div>
                 </div>
+              ) : (
+                selectedOrder.payment_reference && (
+                  <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-400">Referensi pembayaran / Xendit</p>
+                      <p className="mt-0.5 truncate font-mono font-bold text-slate-800">{selectedOrder.payment_reference}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 rounded-xl"
+                      onClick={() => void copyReference(selectedOrder.payment_reference!)}
+                    >
+                      <Copy size={14} className="mr-1.5" />Salin
+                    </Button>
+                  </div>
+                )
               )}
 
               <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -1116,7 +1224,8 @@ export default function TransactionHistory() {
                 </Button>
               </div>
             </>
-          )}
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

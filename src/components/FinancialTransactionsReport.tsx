@@ -43,6 +43,14 @@ type Report = {
   filtered_summary?: {
     count: number;
     total_amount: number;
+    total_debit?: number;
+    total_credit?: number;
+    is_balanced?: boolean;
+  };
+  ledger_balance?: {
+    total_debit: number;
+    total_credit: number;
+    is_balanced: boolean;
   };
   event_types: string[];
   account_codes: string[];
@@ -494,13 +502,22 @@ export default function FinancialTransactionsReport() {
       </form>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm">
-        <span className="text-xs font-black uppercase tracking-wide text-blue-900">Ringkasan hasil filter</span>
-        <div className="flex flex-wrap items-center gap-5 text-xs sm:text-sm">
+        <div>
+          <span className="text-xs font-black uppercase tracking-wide text-blue-900">Ringkasan hasil filter</span>
+          <p className="mt-0.5 text-[11px] text-blue-800/80">Total nominal terfilter adalah akumulasi seluruh baris jurnal <em>double-entry</em> yang cocok (bukan omzet bersih).</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm">
           <span className="text-slate-700">
             Jumlah jurnal: <strong className="font-black text-slate-950 tabular-nums">{new Intl.NumberFormat("id-ID").format(filteredCount)} jurnal</strong>
           </span>
           <span className="text-slate-700">
             Total nominal terfilter: <strong className="font-black text-slate-950 tabular-nums">{money(filteredTotalAmount)}</strong>
+          </span>
+          <span className="text-slate-700">
+            Debit / Kredit: <strong className="font-black text-slate-950 tabular-nums">{money(data?.filtered_summary?.total_debit ?? filteredTotalAmount)} / {money(data?.filtered_summary?.total_credit ?? filteredTotalAmount)}</strong>
+          </span>
+          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-black ${(data?.filtered_summary?.is_balanced ?? true) && (data?.ledger_balance?.is_balanced ?? true) ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
+            {(data?.filtered_summary?.is_balanced ?? true) && (data?.ledger_balance?.is_balanced ?? true) ? "Seimbang · Debit = Kredit" : "Perlu audit saldo"}
           </span>
         </div>
       </div>
@@ -560,7 +577,7 @@ export default function FinancialTransactionsReport() {
                     </td>
                     <td className="max-w-sm px-4 py-4">
                       <p className="font-semibold text-slate-700">{row.description}</p>
-                      <p className="mt-1 truncate text-[10px] text-slate-400">{row.uuid}</p>
+                      <UuidWithCopy value={row.uuid} />
                     </td>
                     <td className="px-4 py-4">
                       {row.entries.map((entry) => (
@@ -639,6 +656,35 @@ function ExternalReference({ label, value }: { label: string; value: string }) {
         {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
       </button>
     </p>
+  );
+}
+
+function UuidWithCopy({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      notify.error("Gagal menyalin UUID.");
+    }
+  };
+
+  return (
+    <div className="mt-1 flex items-center gap-1.5">
+      <p className="min-w-0 truncate font-mono text-[10px] text-slate-400">{value}</p>
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label="Salin UUID jurnal"
+        title="Salin UUID jurnal"
+        className="shrink-0 rounded-md border border-slate-200 bg-white p-0.5 text-slate-400 transition hover:border-orange-300 hover:text-orange-600"
+      >
+        {copied ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+      </button>
+    </div>
   );
 }
 

@@ -17,6 +17,7 @@ import {
 import AdminLayout from "@/components/AdminLayout";
 import { useConfirmDialog } from "@/components/ConfirmDialogProvider";
 import { Button } from "@/components/ui/button";
+import { ResponsiveSelect } from "@/components/ResponsiveSelect";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,7 +29,10 @@ import { validateUpload } from "@/lib/validation";
 
 type RefundItem = {
   id: number;
+  refund_code?: string | null;
   order_id?: string | null;
+  payment_channel_label?: string | null;
+  is_partial_refund?: boolean;
   student?: { id: number; name: string; email: string } | null;
   subject?: string | null;
   amount: number;
@@ -114,6 +118,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
   const [tab, setTab] = useState<"pending" | "history">("pending");
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [destinationFilter, setDestinationFilter] = useState("all");
   const [selected, setSelected] = useState<RefundItem | null>(null);
   const [proof, setProof] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
@@ -194,14 +199,20 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
   const filteredRows = useMemo(() => {
     const source = tab === "pending" ? data?.pending || [] : data?.history || [];
     const needle = search.trim().toLowerCase();
-    if (!needle) return source;
-    return source.filter((item) => [item.order_id, item.student?.name, item.student?.email, item.subject, item.reason]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(needle)));
-  }, [data, search, tab]);
+    return source.filter((item) => {
+      const matchesSearch = !needle || [item.refund_code, item.order_id, item.student?.name, item.student?.email, item.subject, item.reason]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(needle));
+      const isSelected = Boolean(item.destination_method && item.destination_selected_at);
+      const matchesDestination = destinationFilter === "all"
+        || (destinationFilter === "unselected" && !isSelected)
+        || (destinationFilter !== "unselected" && isSelected && item.destination_method === destinationFilter);
+      return matchesSearch && matchesDestination;
+    });
+  }, [data, destinationFilter, search, tab]);
   const pendingActionCount = data?.pending.filter((item) => item.needs_action).length || 0;
 
-  useEffect(() => setPage(1), [search, tab]);
+  useEffect(() => setPage(1), [destinationFilter, search, tab]);
   const lastPage = Math.max(1, Math.ceil(filteredRows.length / 25));
   const rows = filteredRows.slice((page - 1) * 25, page * 25);
 
@@ -288,10 +299,10 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
           <Metric icon={Clock3} label="Menunggu" value={String(data?.summary.pending_count || 0)} detail={rupiah(data?.summary.pending_amount || 0)} tone="amber" />
           <Metric icon={XCircle} label="Gagal" value={String(data?.summary.failed_count || 0)} detail="Perlu coba ulang atau pemeriksaan" tone="rose" />
-          <Metric icon={Landmark} label="Transfer 30 hari" value={rupiah(data?.summary.bank_paid_30_days || 0)} detail="Hanya bagian yang semula dibayar lewat transfer" tone="emerald" />
+          <Metric icon={Landmark} label="Metode asal / transfer (30 hari)" value={rupiah(data?.summary.bank_paid_30_days || 0)} detail="Auto-refund metode asal & transfer rekening" tone="emerald" />
           <Metric icon={WalletCards} label="Masuk saldo 30 hari" value={rupiah(data?.summary.wallet_credited_30_days || 0)} detail="Termasuk pengembalian bagian saldo dari refund campuran" tone="indigo" />
           <Metric icon={CreditCard} label="Total Saldo BimbelKu murid" value={rupiah(data?.summary.wallet_liability || 0)} detail="Saldo tersedia + saldo tertahan" tone="slate" />
-          <Metric icon={CheckCircle2} label="Aturan nominal" value="Refund penuh" detail="Admin tidak dapat mengganti nominal atau tujuan" tone="rose" />
+          <Metric icon={CheckCircle2} label="Aturan nominal" value="Sesuai sistem" detail="Penuh atau proporsional sisa sesi sesuai kasus" tone="rose" />
         </section>
 
         <section className="overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
@@ -301,7 +312,20 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
               <button type="button" onClick={() => setTab("history")} className={`min-h-10 rounded-lg px-4 text-sm font-black ${tab === "history" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>Riwayat</button>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <label className="relative sm:w-72"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari Invoice atau nama murid" className="h-11 rounded-xl pl-9" /></label>
+              <label className="relative sm:w-64"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari RFD, Invoice, atau murid" className="h-11 rounded-xl pl-9" /></label>
+              <ResponsiveSelect
+                value={destinationFilter}
+                ariaLabel="Filter tujuan refund"
+                className="h-11 min-w-44 rounded-xl border-slate-200 bg-white text-sm text-slate-600"
+                options={[
+                  { value: "all", label: "Semua tujuan" },
+                  { value: "xendit_original", label: "Metode pembayaran asal" },
+                  { value: "bimbelku_balance", label: "Saldo BimbelKu" },
+                  { value: "bank_transfer", label: "Rekening/e-wallet" },
+                  { value: "unselected", label: "Belum dipilih" },
+                ]}
+                onValueChange={setDestinationFilter}
+              />
               <Button variant="outline" onClick={() => void load()} disabled={loading} className="h-11 rounded-xl"><RefreshCw size={16} className={loading ? "mr-2 animate-spin" : "mr-2"} />Muat ulang</Button>
             </div>
           </div>
@@ -315,8 +339,8 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
               {rows.map((item) => (
                 <article key={item.id} className={`grid gap-4 p-4 sm:p-5 xl:grid-cols-[1fr_.9fr_.8fr_auto] xl:items-center ${tab === "pending" && item.needs_action ? "border-l-4 border-l-rose-500 bg-rose-50/30" : ""}`}>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{item.student?.name || "Murid"}</p><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">{item.order_id || `Refund #${item.id}`}</span>{tab === "pending" && item.needs_action && <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-black text-rose-700"><span className="h-2 w-2 rounded-full bg-rose-600" />{item.action_label || "Perlu tindakan"}</span>}</div>
-                    <p className="mt-1 truncate text-sm font-semibold text-slate-600">{item.subject || "Pesanan belajar"}</p>
+                    <div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{item.student?.name || "Murid"}</p>{item.refund_code && <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-mono text-[11px] font-black text-indigo-700">{item.refund_code}</span>}<span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">{item.order_id || `Refund #${item.id}`}</span>{tab === "pending" && item.needs_action && <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-black text-rose-700"><span className="h-2 w-2 rounded-full bg-rose-600" />{item.action_label || "Perlu tindakan"}</span>}</div>
+                    <p className="mt-1 truncate text-sm font-semibold text-slate-600">{item.subject || "Pesanan belajar"}{item.payment_channel_label ? ` · ${item.payment_channel_label}` : ""}</p>
                     <p className="mt-2 text-xs leading-5 text-slate-500">{item.reason}</p>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-black">
                       {item.is_under_quota_cancellation ? (
@@ -331,7 +355,7 @@ export default function RefundManagement({ embedded = false }: { embedded?: bool
                     {item.decision_notes && <p className="mt-1 text-[11px] leading-5 text-slate-400">Catatan keputusan: {item.decision_notes}</p>}
                   </div>
                   <div>
-                    <p className="text-xs font-black uppercase tracking-wide text-slate-400">Nominal penuh</p>
+                    <p className="text-xs font-black uppercase tracking-wide text-slate-400">{item.is_partial_refund ? "Nominal sebagian (sisa sesi)" : "Nominal penuh"}</p>
                     <p className="mt-1 text-lg font-black text-rose-700">{rupiah(item.amount)}</p>
                     {item.wallet_funded_amount > 0 && <p className="mt-1 text-xs leading-5 text-indigo-600">Asal pembayaran: {rupiah(item.wallet_funded_amount)} saldo + {rupiah(item.external_funded_amount)} transfer.</p>}
                     <p className="mt-1 text-xs text-slate-400">Dibuat {dateTime(item.created_at)}</p>
