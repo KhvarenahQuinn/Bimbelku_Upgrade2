@@ -478,6 +478,35 @@ class KelasBersamaRefundAndLifecycleTest extends TestCase
         return User::factory()->create(['role' => 'admin', 'status' => 'active']);
     }
 
+    public function test_cancelled_class_student_payload_preserves_refunded_participant_count_and_marks_sessions_cancelled(): void
+    {
+        [$class] = $this->createClassWithLockedTutor(['session_count' => 2]);
+        [$enrollment, $order] = $this->enrollPaid($class, 'INV-CANCELLED-HIST-1');
+
+        $class->update(['status' => 'cancelled', 'cancellation_reason' => 'Jumlah peserta minimum tidak terpenuhi.']);
+        $enrollment->update(['status' => 'refunded']);
+        $order->update(['status' => 'refunded']);
+
+        $student = User::findOrFail($enrollment->student_id);
+
+        $this->actingAs($student)
+            ->getJson('/api/student/cheap-classes')
+            ->assertOk()
+            ->assertJsonPath('0.id', $class->id)
+            ->assertJsonPath('0.status', 'cancelled')
+            ->assertJsonPath('0.occupied_seat_count', 0)
+            ->assertJsonPath('0.confirmed_participant_count', 0)
+            ->assertJsonPath('0.refunded_participant_count', 1)
+            ->assertJsonPath('0.sessions.0.status', 'cancelled')
+            ->assertJsonPath('0.sessions.1.status', 'cancelled');
+
+        $this->actingAs($student)
+            ->getJson("/api/student/cheap-classes/{$class->id}")
+            ->assertOk()
+            ->assertJsonPath('refunded_participant_count', 1)
+            ->assertJsonPath('sessions.0.status', 'cancelled');
+    }
+
     /**
      * Create a real Kelas Bersama package through the service so the tutor is
      * locked by the same code path production uses.

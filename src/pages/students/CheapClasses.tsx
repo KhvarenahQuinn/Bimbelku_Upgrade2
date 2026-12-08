@@ -46,6 +46,7 @@ type CheapClass = {
   participant_count: number;
   occupied_seat_count: number;
   confirmed_participant_count: number;
+  refunded_participant_count?: number;
   pending_payment_count: number;
   registration_opens_at: string;
   registration_deadline: string;
@@ -203,7 +204,15 @@ function ClassCard({ item, working, onJoin, onCancel }: { item: CheapClass; work
   const hasPriceDiscount = normalPackagePrice > item.price_per_student + 0.009;
   const hasLearningAccess = ["confirmed", "completed"].includes(item.status) && hasAcceptedPayment;
   const waitingForClassConfirmation = hasAcceptedPayment && !["confirmed", "completed"].includes(item.status);
-  const sessions = item.sessions.length ? item.sessions : [{ id: item.id, session_number: 1, starts_at: item.starts_at, ends_at: item.ends_at, status: "scheduled" }];
+  const refundedCount = item.refunded_participant_count ?? 0;
+  const showCancelledRefundHistory = item.status === "cancelled" && refundedCount > 0;
+  const occupiedSeatLabel = showCancelledRefundHistory
+    ? `${item.occupied_seat_count + refundedCount}/${item.maximum_participants} (${refundedCount} di-refund)`
+    : `${item.occupied_seat_count}/${item.maximum_participants}`;
+  const verifiedParticipantLabel = showCancelledRefundHistory
+    ? `${item.confirmed_participant_count + refundedCount} peserta (${item.confirmed_participant_count === 0 ? "di-refund" : `${refundedCount} di-refund`}) · minimum ${item.minimum_participants}`
+    : `${item.confirmed_participant_count} · minimum ${item.minimum_participants}`;
+  const sessions = item.sessions.length ? item.sessions : [{ id: item.id, session_number: 1, starts_at: item.starts_at, ends_at: item.ends_at, status: item.status === "cancelled" ? "cancelled" : "scheduled" }];
   const hasActions = Boolean(item.can_join || (payable && enrollment) || hasLearningAccess || enrollment?.can_cancel || (!item.can_join && !payable && !needsProofReview && !hasAcceptedPayment && item.status !== "cancelled" && !["cancellation_pending", "refund_pending", "refunded", "cancelled", "payment_expired"].includes(enrollment?.status || "")));
 
   return <article className="overflow-hidden rounded-[2rem] border border-slate-100 bg-white shadow-sm transition hover-rise-half hover-shadow-lg">
@@ -219,8 +228,8 @@ function ClassCard({ item, working, onJoin, onCancel }: { item: CheapClass; work
       <div className="grid grid-cols-1 gap-2.5 text-sm min-[360px]:grid-cols-2">
         <Meta icon={CalendarDays} label="Sesi pertama" value={dateTime(item.starts_at)} />
         <Meta icon={Clock3} label="Paket belajar" value={`${item.session_count} sesi · 1 jam/sesi`} />
-        <Meta icon={Users} label="Kursi terisi" value={`${item.occupied_seat_count}/${item.maximum_participants}`} />
-        <Meta icon={CheckCircle2} label="Pembayaran terverifikasi" value={`${item.confirmed_participant_count} · minimum ${item.minimum_participants}`} />
+        <Meta icon={Users} label="Kursi terisi" value={occupiedSeatLabel} />
+        <Meta icon={CheckCircle2} label="Pembayaran terverifikasi" value={verifiedParticipantLabel} />
       </div>
 
       <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 to-white p-4">
@@ -236,7 +245,10 @@ function ClassCard({ item, working, onJoin, onCancel }: { item: CheapClass; work
       <div className="rounded-2xl border border-indigo-100 bg-indigo-50/45 p-4">
         <div className="flex items-center justify-between gap-3"><p className="text-xs font-black text-indigo-950">{sessions.length > 1 ? "Jadwal semua sesi" : "Jadwal sesi"}</p><span className="text-[10px] font-black uppercase tracking-wider text-indigo-500">{sessions.length} sesi</span></div>
         <div className="mt-3 grid gap-2">
-          {sessions.map((session) => <div key={session.id} className="flex items-start gap-3 rounded-xl border border-indigo-100/80 bg-white px-3 py-2.5"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-100 text-[11px] font-black text-indigo-700">{session.session_number}</span><div className="min-w-0"><p className="text-xs font-black leading-5 text-slate-800">{dateTime(session.starts_at)}</p><p className="mt-0.5 text-[11px] font-semibold text-slate-500">{sessionStateLabel[session.status] || session.status}</p></div></div>)}
+          {sessions.map((session) => {
+            const effectiveStatus = item.status === "cancelled" && session.status !== "completed" ? "cancelled" : session.status;
+            return <div key={session.id} className="flex items-start gap-3 rounded-xl border border-indigo-100/80 bg-white px-3 py-2.5"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-100 text-[11px] font-black text-indigo-700">{session.session_number}</span><div className="min-w-0"><p className="text-xs font-black leading-5 text-slate-800">{dateTime(session.starts_at)}</p><p className={`mt-0.5 text-[11px] font-semibold ${effectiveStatus === "cancelled" ? "text-rose-600" : "text-slate-500"}`}>{sessionStateLabel[effectiveStatus] || effectiveStatus}</p></div></div>;
+          })}
         </div>
       </div>
 

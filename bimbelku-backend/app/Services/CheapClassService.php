@@ -1396,6 +1396,9 @@ class CheapClassService
         $confirmedCount = isset($class->confirmed_participant_count)
             ? (int) $class->confirmed_participant_count
             : $class->enrollments()->where('status', 'confirmed')->count();
+        $refundedCount = isset($class->refunded_participant_count)
+            ? (int) $class->refunded_participant_count
+            : $class->enrollments()->whereIn('status', ['refund_pending', 'refunded'])->count();
         $pendingPaymentCount = isset($class->pending_payment_count)
             ? (int) $class->pending_payment_count
             : $class->enrollments()->whereIn('status', ['seat_held', 'payment_submitted', 'payment_rejected', 'partially_paid'])->count();
@@ -1445,7 +1448,8 @@ class CheapClassService
                 'session_number' => $session->session_number,
                 'starts_at' => $session->starts_at,
                 'ends_at' => $session->ends_at,
-                'status' => $session->status,
+                // Presentation-only: uncompleted sessions under a cancelled class display as cancelled.
+                'status' => $class->status === 'cancelled' && $session->status !== 'completed' ? 'cancelled' : $session->status,
                 'teacher_started_at' => $hasAccess ? $session->teacher_started_at : null,
                 // Laporan tutor belum menjadi progress resmi sampai admin memverifikasi sesi.
                 'progress_updates' => $hasAccess && $session->status === 'completed' ? ($session->progress_updates ?? []) : [],
@@ -1467,6 +1471,7 @@ class CheapClassService
             'participant_count' => $activeCount,
             'occupied_seat_count' => $activeCount,
             'confirmed_participant_count' => $confirmedCount,
+            'refunded_participant_count' => $refundedCount,
             'pending_payment_count' => $pendingPaymentCount,
             'registration_opens_at' => $class->registration_opens_at,
             'registration_deadline' => $class->registration_deadline,

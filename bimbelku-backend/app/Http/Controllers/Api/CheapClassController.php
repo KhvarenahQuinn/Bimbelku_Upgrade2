@@ -31,6 +31,8 @@ class CheapClassController extends Controller
                     ->whereIn('status', ['seat_held', 'payment_submitted', 'payment_rejected', 'confirmed']),
                 'enrollments as confirmed_participant_count' => fn ($items) => $items
                     ->where('status', 'confirmed'),
+                'enrollments as refunded_participant_count' => fn ($items) => $items
+                    ->whereIn('status', ['refund_pending', 'refunded']),
                 'enrollments as pending_payment_count' => fn ($items) => $items
                     ->whereIn('status', ['seat_held', 'payment_submitted', 'payment_rejected']),
             ])
@@ -115,6 +117,8 @@ class CheapClassController extends Controller
                 ->whereIn('status', ['seat_held', 'payment_submitted', 'payment_rejected', 'confirmed']),
             'enrollments as confirmed_participant_count' => fn ($items) => $items
                 ->where('status', 'confirmed'),
+            'enrollments as refunded_participant_count' => fn ($items) => $items
+                ->whereIn('status', ['refund_pending', 'refunded']),
             'enrollments as pending_payment_count' => fn ($items) => $items
                 ->whereIn('status', ['seat_held', 'payment_submitted', 'payment_rejected']),
         ]);
